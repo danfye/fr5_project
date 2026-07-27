@@ -1,0 +1,52 @@
+{
+  "date": "2026-07-15",
+  "status": "confirmed_zero_pose_draft_not_integrated",
+  "coordinate_frame": "web_csv_kinematics_mm",
+  "zero_pose_joint_angles_deg": {
+    "J1": 0.0,
+    "J2": 0.0,
+    "J3": 0.0,
+    "J4": 0.0,
+    "J5": 0.0,
+    "J6": 0.0
+  },
+  "joint_centers_mm": {
+    "J1": {"x": 0.0, "y": 0.0, "z": 152.0},
+    "J2": {"x": 0.0, "y": -138.0, "z": 152.0},
+    "J3": {"x": -425.0, "y": -138.0, "z": 152.0},
+    "J4": {"x": -820.0, "y": 0.0, "z": 152.0},
+    "J5": {"x": -820.0, "y": -102.0, "z": 152.0},
+    "J6": {"x": -820.0, "y": -102.0, "z": 50.0}
+  },
+  "tentative_rotation_axes_zero_pose": {
+    "J1": {"x": 0.0, "y": 0.0, "z": 1.0, "label": "+Z"},
+    "J2": {"x": 0.0, "y": -1.0, "z": 0.0, "label": "-Y"},
+    "J3": {"x": 0.0, "y": -1.0, "z": 0.0, "label": "-Y"},
+    "J4": {"x": 0.0, "y": -1.0, "z": 0.0, "label": "-Y"},
+    "J5": {"x": 0.0, "y": 0.0, "z": -1.0, "label": "-Z"},
+    "J6": {"x": 0.0, "y": -1.0, "z": 0.0, "label": "-Y"}
+  },
+  "chrono_conversion_mm": {
+    "formula": {
+      "chrono_x": "CHRONO_DH_ORIGIN_X_MM - ui_y",
+      "chrono_y": "ui_z - 152 + CHRONO_DH_ORIGIN_Y_MM",
+      "chrono_z": "CHRONO_DH_ORIGIN_Z_MM - ui_x"
+    },
+    "CHRONO_DH_ORIGIN_X_MM": 17.017112,
+    "CHRONO_DH_ORIGIN_Y_MM": 722.390424,
+    "CHRONO_DH_ORIGIN_Z_MM": 39.200295
+  },
+  "joint_centers_chrono_mm": {
+    "J1": {"x": 17.017112, "y": 722.390424, "z": 39.200295},
+    "J2": {"x": 155.017112, "y": 722.390424, "z": 39.200295},
+    "J3": {"x": 155.017112, "y": 722.390424, "z": 464.200295},
+    "J4": {"x": 17.017112, "y": 722.390424, "z": 859.200295},
+    "J5": {"x": 119.017112, "y": 722.390424, "z": 859.200295},
+    "J6": {"x": 119.017112, "y": 620.390424, "z": 859.200295}
+  },
+  "audit_image": "/home/fengyeshan/my_python_project/joint_center_axis_audit_20260715.png",
+  "notes": [
+    "This file records the user-confirmed draft only.",
+    "The web app, CSV generation, theoretical calculation, and actual reconstruction still use the previous cad_face_probe data until explicitly changed."
+  ]
+}
