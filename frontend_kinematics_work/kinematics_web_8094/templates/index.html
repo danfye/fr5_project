@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FR5 运动学实验 8094</title>
+    <link rel="stylesheet" href="/static/styles.css?v=20260727-8094-layout6-tight-viewer">
+</head>
+<body>
+<div class="container">
+    <div class="left">
+        <div class="top-action-bar">
+            <button id="startExperimentBtn" type="button">开始实验</button>
+            <button id="stopExperimentBtn" class="secondary" type="button">停止实验</button>
+        </div>
+
+        <div class="left-status-panel">
+            <div class="status-grid simulation-status-grid">
+                <div class="status-card"><span>状态</span><strong id="statusText" class="idle-text">空闲</strong></div>
+                <div class="status-card secondary-status"><span>结果</span><strong id="jobId">-</strong></div>
+                <div class="status-card"><span>虚拟时间</span><strong id="simTime">0.000 s</strong></div>
+                <div class="status-card secondary-status"><span>帧序号</span><strong id="frameIndex">0</strong></div>
+            </div>
+
+            <div id="collisionAlert" class="collision-alert"></div>
+
+            <div class="experiment-status-strip">
+                <h3>实际实验</h3>
+                <div class="experiment-status-values">
+                    <span>状态 <strong id="kinematicsStatusText" class="idle-text">空闲</strong></span>
+                    <span class="secondary-status">任务 <strong id="kinematicsJobId">-</strong></span>
+                    <span class="secondary-status">返回码 <strong id="kinematicsReturnCode">-</strong></span>
+                </div>
+                <details class="experiment-log-details">
+                    <summary>日志</summary>
+                    <pre id="kinematicsLog" class="log-box compact-log">等待实际实验。</pre>
+                    <details class="detail-log-wrap">
+                        <summary>详细日志</summary>
+                        <pre id="kinematicsDetailLog" class="log-box detail-log">等待实际实验。</pre>
+                    </details>
+                </details>
+            </div>
+        </div>
+
+        <h2>输入参数</h2>
+        <section class="input-section">
+            <h3>共用运动输入</h3>
+            <div class="preset-panel">
+                <div class="option-row">
+                    <label for="presetPlan">预设方案：</label>
+                    <select id="presetPlan">
+                        <option value="plan1">方案1</option>
+                        <option value="plan2">方案2</option>
+                        <option value="plan3">方案3</option>
+                        <option value="plan4">方案4</option>
+                        <option value="plan5">方案5</option>
+                    </select>
+                </div>
+                <div class="option-row">
+                    <label for="presetLevel">难度等级：</label>
+                    <select id="presetLevel">
+                        <option value="level1">Level1</option>
+                        <option value="level2">Level2</option>
+                        <option value="level3">Level3</option>
+                    </select>
+                </div>
+                <button id="applyPresetBtn" type="button">应用</button>
+            </div>
+            <table class="joint-table">
+                <thead>
+                <tr>
+                    <th>关节</th>
+                    <th>初始角度 °</th>
+                    <th>角速度 deg/s</th>
+                    <th>开始时间 s</th>
+                    <th>结束时间 s</th>
+                </tr>
+                </thead>
+                <tbody id="jointRows"></tbody>
+            </table>
+            <input id="duration" type="hidden" value="1" data-round="6">
+        </section>
+
+        <form id="experimentForm" novalidate>
+        <div id="simulationPanel" class="mode-panel active">
+            <section class="input-section">
+                <h3>虚拟仿真参数</h3>
+                <div class="option-grid">
+                    <div class="option-row">
+                        <label for="stepDt">虚拟仿真步长：</label>
+                        <input id="stepDt" type="number" step="0.0005" value="0.002" min="0.0005" max="0.005" data-round="6">
+                    </div>
+                    <div class="option-row">
+                        <label for="frameInterval">状态保存间隔：</label>
+                        <input id="frameInterval" type="number" step="0.001" value="0.05" min="0.001" max="2" data-round="6">
+                    </div>
+                    <div class="option-row">
+                        <label for="renderFps">画面刷新率：</label>
+                        <input id="renderFps" type="number" step="1" value="20" min="5" max="60">
+                    </div>
+                </div>
+
+                <div id="simulationValidation" class="form-alert" role="alert"></div>
+            </section>
+        </div>
+
+        <div id="kinematicsPanel" class="mode-panel active">
+            <section class="input-section">
+                <h3>实际实验参数</h3>
+                <div class="option-grid">
+                    <div class="option-row">
+                        <label for="experimentName">实验名称：</label>
+                        <input id="experimentName" type="text" value="fr5_web_input">
+                    </div>
+                    <div class="option-row">
+                        <label for="kinematicsMode">执行模式：</label>
+                        <select id="kinematicsMode">
+                            <option value="theory-only">只生成理论结果</option>
+                            <option value="full">完整实际实验</option>
+                        </select>
+                    </div>
+                    <input id="kinematicsSpeedRamp" type="hidden" value="0.15" data-round="6">
+                </div>
+
+                <label class="check-row">
+                    <input id="skipStartMove" type="checkbox">
+                    跳过 MoveJ 到轨迹起点
+                </label>
+                <label class="check-row">
+                    <input id="confirmRealRobot" type="checkbox">
+                    我确认执行真实机械臂运动
+                </label>
+
+                <div id="kinematicsValidation" class="form-alert" role="alert"></div>
+            </section>
+        </div>
+        </form>
+
+        <div id="instructionsContent" hidden></div>
+    </div>
+
+    <div class="right">
+        <div class="preview-section simulation-section">
+            <div class="simulation-view">
+                <h3>虚拟仿真画面</h3>
+                <div class="vnc-frame-wrap">
+                    <img id="framePreview" class="frame-preview" alt="FR5 虚拟仿真帧预览">
+                    <img class="preview-logo" src="/assets/sjtu_logo.png" alt="上海交通大学标识">
+                    <div id="viewerOverlay" class="viewer-overlay">
+                        <div>
+                            <strong>等待虚拟仿真启动</strong>
+                            <span>点击“开始实验”后，这里会显示初始化进度和首帧预览。</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="right-scroll">
+            <pre id="log" class="hidden-default">等待启动。</pre>
+
+            <div class="preview-section experiment-section">
+                <div class="section-heading-row">
+                    <h3>结果对比图</h3>
+                    <div class="artifact-view-tabs" role="group" aria-label="结果图类别">
+                        <button id="artifactViewPosition" class="artifact-view-tab active" type="button" data-artifact-category="position">位置</button>
+                        <button id="artifactViewVelocity" class="artifact-view-tab" type="button" data-artifact-category="velocity">速度</button>
+                        <button id="artifactViewAcceleration" class="artifact-view-tab" type="button" data-artifact-category="acceleration">加速度</button>
+                    </div>
+                    <label class="check-row artifact-toggle">
+                        <input id="showAllArtifacts" type="checkbox" aria-label="show all artifacts">
+                        显示全部图
+                    </label>
+                    <button id="clearKinematicsArtifactsBtn" class="compact secondary" type="button">清空当前显示</button>
+                </div>
+                <p id="kinematicsResultHint" class="viewer-hint">运行后每个类别默认显示 J4 的 X/Z 两张分量图。</p>
+                <div id="theoryCheckPanel" class="theory-check-panel result-theory-check">
+                    <div class="theory-check-summary">
+                        <span>理论计算验证</span>
+                        <span class="summary-note">跟随当前结果分类</span>
+                    </div>
+                    <div id="theoryChallengeText" class="challenge-box">
+                        系统会在理论 CSV 生成后自动选择当前分类题目。
+                    </div>
+                    <div class="theory-check-grid">
+                        <div class="option-row theory-value-row">
+                            <label id="theoryCheckValueLabel" for="theoryCheckPositionX">计算结果：</label>
+                            <div id="theoryScalarInputGroup" class="theory-scalar-input">
+                                <input id="theoryCheckSpeed" type="number" step="0.001" data-round="6">
+                            </div>
+                            <div id="theoryPositionInputGroup" class="theory-position-inputs">
+                                <label>X <input id="theoryCheckPositionX" type="number" step="0.001" data-round="6"></label>
+                                <label>Z <input id="theoryCheckPositionZ" type="number" step="0.001" data-round="6"></label>
+                            </div>
+                            <button id="theoryCheckBtn" type="button" disabled>验证当前分类</button>
+                        </div>
+                    </div>
+                    <div id="theoryCheckResult" class="theory-check-result pending">
+                        运行实验并生成理论 CSV 后，可在这里提交计算结果。
+                    </div>
+                </div>
+                <div id="kinematicsArtifacts" class="artifact-grid"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="/static/app.js?v=20260728-8094-theory-inputs-per-category"></script>
+</body>
+</html>
