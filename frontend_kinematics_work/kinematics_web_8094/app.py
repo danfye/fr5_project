@@ -62,7 +62,7 @@ NUM_JOINTS = 6
 JOINT_NAMES = [f"J{index}" for index in range(1, NUM_JOINTS + 1)]
 DEFAULT_SMOOTH_WINDOW = 15
 SIMULATION_COMPARISON_VERSION = "2026-07-21_direct_chrono_joint_fields_v9"
-STUDENT_OBSERVATION_VERSION = f"{SIMULATION_COMPARISON_VERSION}_student_observation_v9_axis_xz"
+STUDENT_OBSERVATION_VERSION = f"{SIMULATION_COMPARISON_VERSION}_student_observation_v10_actual_acceleration_axis_xz"
 THEORY_STYLE = {"color": "#1f77b4", "linewidth": 1.5, "linestyle": "-"}
 SIMULATION_STYLE = {"color": "#2ca02c", "linewidth": 1.35, "linestyle": "--"}
 ACTUAL_RAW_STYLE = {"color": "#F2A6A6", "linewidth": 0.8, "alpha": 0.45, "linestyle": "-"}
@@ -3776,7 +3776,7 @@ def plot_three_way_single_axis(output_path, theoretical, actual, simulation, fie
     plt.close(fig)
 
 
-def plot_observation_acceleration_single_axis(output_path, frame_dir, fieldname, title, ylabel):
+def plot_observation_acceleration_single_axis(output_path, actual, frame_dir, fieldname, title, ylabel, smooth_window):
     import matplotlib
 
     matplotlib.use("Agg")
@@ -3785,15 +3785,27 @@ def plot_observation_acceleration_single_axis(output_path, frame_dir, fieldname,
     times, components = simulation_acceleration_component_series(frame_dir)
     if fieldname not in components:
         raise ValueError(f"{fieldname} is not available for simulation acceleration.")
+    actual_times = []
+    actual_components = {}
+    if actual:
+        actual_times, actual_components = wide_joint_center_acceleration_component_series(actual, "actual joint center velocities")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig, axis = plt.subplots(figsize=(10, 5.8))
     axis.plot(times, components[fieldname], label="virtual simulation", **SIMULATION_STYLE)
+    if actual and fieldname in actual_components:
+        axis.plot(actual_times, actual_components[fieldname], label="actual raw", **ACTUAL_RAW_STYLE)
+        axis.plot(
+            actual_times,
+            smooth_series(actual_components[fieldname], smooth_window),
+            label="actual smooth",
+            **ACTUAL_SMOOTH_STYLE,
+        )
     axis.set_title(title)
     axis.set_xlabel("Time (s)")
     axis.set_ylabel(ylabel)
     axis.grid(True, alpha=0.35)
-    axis.legend(ncol=1, fontsize=8)
+    axis.legend(ncol=3 if actual and fieldname in actual_components else 1, fontsize=8)
     fig.tight_layout()
     fig.savefig(output_path, dpi=150)
     plt.close(fig)
@@ -3806,6 +3818,13 @@ def plot_observation_acceleration_grid(output_path, actual, frame_dir, smooth_wi
     import matplotlib.pyplot as plt
 
     simulation_times, simulation_accelerations = simulation_acceleration_series(frame_dir)
+    actual_times = []
+    actual_accelerations = []
+    if actual:
+        actual_times, actual_accelerations = wide_joint_center_acceleration_series(
+            actual,
+            "actual joint center velocities",
+        )
 
     fig, axes = plt.subplots(NUM_JOINTS, 1, figsize=(10, 12), sharex=True)
     axes_list = [axes] if NUM_JOINTS == 1 else list(axes)
@@ -3818,13 +3837,25 @@ def plot_observation_acceleration_grid(output_path, actual, frame_dir, smooth_wi
             label="virtual simulation",
             **SIMULATION_STYLE,
         )
+        if actual and joint_index < len(actual_accelerations):
+            axis.plot(actual_times, actual_accelerations[joint_index], label="actual raw", **ACTUAL_RAW_STYLE)
+            axis.plot(
+                actual_times,
+                smooth_series(actual_accelerations[joint_index], smooth_window),
+                label="actual smooth",
+                **ACTUAL_SMOOTH_STYLE,
+            )
         axis.set_ylabel(f"{joint_name} mm/s^2")
         axis.grid(True, alpha=0.35)
         if joint_index == 0:
-            axis.legend(ncol=1, fontsize=8)
+            axis.legend(ncol=3 if actual else 1, fontsize=8)
 
     axes_list[-1].set_xlabel("Time (s)")
-    title = "Observation: Virtual Simulation Joint Center Accelerations"
+    title = (
+        "Observation: Virtual Simulation vs Actual Joint Center Accelerations"
+        if actual
+        else "Observation: Virtual Simulation Joint Center Accelerations"
+    )
     fig.suptitle(title)
     fig.tight_layout()
     fig.savefig(output_path, dpi=150)
@@ -3839,6 +3870,13 @@ def plot_observation_j4_center_acceleration(output_path, actual, frame_dir, smoo
 
     joint_index = 3
     simulation_times, simulation_accelerations = simulation_acceleration_series(frame_dir)
+    actual_times = []
+    actual_accelerations = []
+    if actual:
+        actual_times, actual_accelerations = wide_joint_center_acceleration_series(
+            actual,
+            "actual joint center velocities",
+        )
 
     fig, axis = plt.subplots(figsize=(10, 4.8))
     axis.plot(
@@ -3847,11 +3885,23 @@ def plot_observation_j4_center_acceleration(output_path, actual, frame_dir, smoo
         label="virtual simulation",
         **SIMULATION_STYLE,
     )
-    axis.set_title("J4 Observation: Joint Center Acceleration")
+    if actual and joint_index < len(actual_accelerations):
+        axis.plot(actual_times, actual_accelerations[joint_index], label="actual raw", **ACTUAL_RAW_STYLE)
+        axis.plot(
+            actual_times,
+            smooth_series(actual_accelerations[joint_index], smooth_window),
+            label="actual smooth",
+            **ACTUAL_SMOOTH_STYLE,
+        )
+    axis.set_title(
+        "J4 Observation: Virtual Simulation vs Actual Joint Center Acceleration"
+        if actual
+        else "J4 Observation: Joint Center Acceleration"
+    )
     axis.set_xlabel("Time (s)")
     axis.set_ylabel("J4 acceleration (mm/s^2)")
     axis.grid(True, alpha=0.35)
-    axis.legend(ncol=1, fontsize=8)
+    axis.legend(ncol=3 if actual else 1, fontsize=8)
     fig.tight_layout()
     fig.savefig(output_path, dpi=150)
     plt.close(fig)
@@ -3925,7 +3975,7 @@ def write_student_observation_metadata(output_dir, actual_csv, simulation_csv, s
         f"实际 CSV: {actual_csv}" if has_actual else "实际 CSV: 未生成，当前只显示虚拟仿真观察图。",
         "说明：本目录图像不包含理论曲线，用于学生完成理论计算前观察实验现象。",
         "说明：理论曲线和理论/仿真/实际完整对比图需要通过理论计算验证后在页面解锁。",
-        "说明：观察图包含关节中心位置分量、速度分量；加速度图只显示虚拟仿真曲线，不显示实际加速度。",
+        "说明：观察图包含关节中心位置、速度、加速度分量；实际实验完成后，未解锁理论前的观察图也会显示实际曲线。",
         "说明：虚拟仿真关节角来自 web-control 输出的 kinematics.csv；关节中心位置/速度/加速度优先使用 Chrono 直接输出字段，缺失时回退到已确认中心点模型重算或差分。",
         f"说明：{SIMULATION_COORDINATE_NOTE}",
     ]
@@ -4102,17 +4152,21 @@ def generate_student_observation_artifacts(job):
             )
             plot_observation_acceleration_single_axis(
                 observation_dir / "joint_center_acceleration_axis_observation" / "J4_ax_acceleration_observation.png",
+                actual,
                 CURRENT_JOB["frame_dir"],
                 "J4_ax_mm_s2",
                 "J4 Observation: X Acceleration Component",
                 "J4 ax (mm/s^2)",
+                smooth_window,
             )
             plot_observation_acceleration_single_axis(
                 observation_dir / "joint_center_acceleration_axis_observation" / "J4_az_acceleration_observation.png",
+                actual,
                 CURRENT_JOB["frame_dir"],
                 "J4_az_mm_s2",
                 "J4 Observation: Z Acceleration Component",
                 "J4 az (mm/s^2)",
+                smooth_window,
             )
         write_student_observation_metadata(observation_dir, actual_csv, simulation_csv, smooth_window)
         return observation_dir
@@ -4514,10 +4568,10 @@ def list_kinematics_artifacts(job, force_theory_unlocked=None):
             "student_observation/joint_center_velocity_components_observation/J6_velocity_components_observation.png": "观察图：J6 虚拟仿真/实际速度分量",
             "student_observation/joint_center_velocity_axis_observation/J4_vx_velocity_observation.png": "观察图：J4 X 速度分量",
             "student_observation/joint_center_velocity_axis_observation/J4_vz_velocity_observation.png": "观察图：J4 Z 速度分量",
-            "student_observation/J4_joint_center_acceleration_observation.png": "观察图：J4 虚拟仿真关节中心加速度",
-            "student_observation/joint_center_acceleration_observation.png": "观察图：虚拟仿真关节中心加速度",
-            "student_observation/joint_center_acceleration_axis_observation/J4_ax_acceleration_observation.png": "观察图：J4 X 加速度分量",
-            "student_observation/joint_center_acceleration_axis_observation/J4_az_acceleration_observation.png": "观察图：J4 Z 加速度分量",
+            "student_observation/J4_joint_center_acceleration_observation.png": "观察图：J4 虚拟仿真/实际关节中心加速度",
+            "student_observation/joint_center_acceleration_observation.png": "观察图：虚拟仿真/实际关节中心加速度",
+            "student_observation/joint_center_acceleration_axis_observation/J4_ax_acceleration_observation.png": "观察图：J4 X 虚拟仿真/实际加速度分量",
+            "student_observation/joint_center_acceleration_axis_observation/J4_az_acceleration_observation.png": "观察图：J4 Z 虚拟仿真/实际加速度分量",
         }
         if not has_actual_observation:
             observation_labels.update(

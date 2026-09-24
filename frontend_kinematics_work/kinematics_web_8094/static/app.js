@@ -3,10 +3,10 @@
         { initial: 0, speed: 0, start: 0, end: 0 },
         { initial: 0, speed: 0, start: 0, end: 0 },
         { initial: 0, speed: 0, start: 0, end: 0 },
-        { initial: 0, speed: 0, start: 0, end: 0 },
+        { initial: 20, speed: 0, start: 0, end: 0 },
         { initial: 0, speed: 0, start: 0, end: 0 }
     ];
-    const presetInitialAngles = [0, -90, 90, 0, 0, 0];
+    const presetInitialAngles = [0, -90, 90, 0, 20, 0];
     const presetSegmentDuration = 10;
     const presetSecondSegmentStart = 11;
     const presetSecondSegmentEnd = presetSecondSegmentStart + presetSegmentDuration;
