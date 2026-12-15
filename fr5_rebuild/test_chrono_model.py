@@ -1,8 +1,17 @@
 import json
+import sys
 import unittest
 from pathlib import Path
 
 import numpy as np
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from chrono_env import use_vendored_chrono
+
+use_vendored_chrono()
 
 try:
     from chrono_model import ChronoModel

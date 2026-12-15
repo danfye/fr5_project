@@ -5,7 +5,7 @@
 
 - 最近更新：2026-12-14
 - 一句话状态：补充包内容已纳入 Git，`fr5_rebuild/` 恢复版仿真已在本机跑通；Project Chrono 8.0
-  Python 绑定已构建安装，8094 页面默认使用 Chrono 8 刚体/FK 引擎；原始 C++ 工程仍未恢复。
+  最小核心运行库已随仓库分发，8094 页面默认使用 Chrono 8 刚体/FK 引擎；原始 C++ 工程仍未恢复。
 
 ## 归档整合记录
 
@@ -33,13 +33,13 @@
 | 8094 后端启动、页面与静态资源 | 可用 | `fr5_rebuild/run_local.sh` 或 8094 启动脚本启动恢复版适配器 |
 | 页面布局渲染 | 可用 | 无头 Chrome 截图核对，页面标题显示 `Chrono 8 刚体/FK` |
 | 理论计算（theory-only） | 可用 | SDK 替身随仓库提供，流程不连接机械臂 |
-| PyChrono 8 仿真 | 可用 | 从 release 8.0 源码构建安装；`test_chrono_model` 通过 |
+| PyChrono 8 仿真 | 可用 | 最小核心运行库、库文件和许可证随仓库 `fr5_rebuild/vendor/chrono8/` 提供；`test_chrono_model` 通过 |
 | PyBullet 预览仿真 | 可用 | 无 PyChrono 时自动回退使用 |
 | 理论/仿真图片与 CSV 输出 | 可用 | 输出 `state.json`、`latest.jpg`、三类 CSV 和 PNG |
 | 答题解锁 | 可用 | 位置、速度、加速度三类验证接口存在 |
 | 原始 C++ Chrono 工程 | 未恢复 | 历史 Docker/C++ 可执行文件仍不在仓库，属于外部依赖 |
 | 实机（完整实际实验） | 跳过 | 恢复服务拒绝同步实机控制；厂商 SDK 未安装 |
-| FreeCAD/OpenCASCADE | 未安装 | 仅重新提取 STEP 网格时需要，已有 STL 可用 |
+| FreeCAD/OpenCASCADE | 默认不安装 | 仅重新提取 STEP 网格时需要；STL 与 geometry.json 已导出并随仓库提供 |
 
 ## 2. 本机仿真渲染链路
 
@@ -99,7 +99,7 @@ Chrono 引擎只创建刚体和转动副并同步位姿，不做动力学积分�
 2. 修复 P-3，让理论计算不依赖仿真启动成功。
 3. 如需原始动力学，继续寻找原 C++ 工程、CCD 模型和完整惯量参数；当前 Chrono 模型不能替代。
 4. 如需批量/多人使用，可考虑浏览器端 three.js 渲染替代 PyBullet 离屏渲染。
-5. 实机方向需要安装厂商 `akai_fr_xmlrpc` SDK 并完成安全确认，不在本机验证范围。
+5. 实机方向需要获取并安装厂商 `akai_fr_xmlrpc` SDK、确认控制器网络/固件/参数并完成安全确认；所需包、接口和配置清单见仓库根目录 `实机控制依赖与配置说明.md`，不在本机验证范围。
 
 ## 6. 工作边界
 

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from chrono_env import pychrono_available, use_vendored_chrono
 from collision import CollisionChecker
 from kinematics import motion_angle
 from reported_kinematics import recursive_motion
@@ -58,12 +59,7 @@ def parse_args():
     if args.speed_ramp < 0 or args.collision_clearance < 0:
         parser.error("Ramp and clearance must be nonnegative")
     if args.engine == "auto":
-        try:
-            import pychrono  # noqa: F401
-        except ImportError:
-            args.engine = "preview"
-        else:
-            args.engine = "chrono"
+        args.engine = "chrono" if pychrono_available() else "preview"
     return args
 
 
@@ -107,6 +103,7 @@ def main():
     collision = CollisionChecker(renderer.geometry, args.collision_clearance)
     chrono_model = None
     if args.engine == "chrono":
+        use_vendored_chrono()
         from chrono_model import ChronoModel
         chrono_model = ChronoModel(renderer.geometry)
 

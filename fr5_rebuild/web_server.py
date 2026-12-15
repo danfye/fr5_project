@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
+from chrono_env import pychrono_available, use_vendored_chrono
 from recovery_history import matching_frame
 
 
@@ -21,7 +22,9 @@ ENGINE = os.environ.get(
     os.environ.get("FR5_RECOVERY_ENGINE", "auto"),
 ).strip().lower()
 if ENGINE in {"", "auto"}:
-    ENGINE = "chrono" if importlib.util.find_spec("pychrono") else "preview"
+    ENGINE = "chrono" if pychrono_available() else "preview"
+else:
+    use_vendored_chrono()
 if ENGINE not in {"preview", "chrono"}:
     raise ValueError("FR5_SIM_ENGINE must be 'preview' or 'chrono'.")
 os.environ["FR5_SIM_ENGINE"] = ENGINE

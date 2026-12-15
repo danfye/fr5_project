@@ -4,8 +4,9 @@
 虚拟仿真、误差对比和浏览器实验界面；同时保留原始实机控制脚本（本机未启用实机控制）。
 
 2026-12-14 已从补充包 `fr5_missing_from_github_20261210.zip` 恢复 `fr5_rebuild/`，
-并在本机构建安装 Project Chrono 8.0 的 Python 绑定；理论计算、虚拟仿真和页面渲染均
-已在本机走通，虚拟仿真默认使用 Chrono 8 引擎，缺少 PyChrono 时自动回退到 PyBullet 预览。
+并将 Project Chrono 8.0 的最小运行库和许可证纳入 `fr5_rebuild/vendor/chrono8/`；
+理论计算、虚拟仿真和页面渲染均已在本机走通，虚拟仿真默认使用 Chrono 8 引擎，
+运行库不可用时自动回退到 PyBullet 预览。
 
 ## 快速开始
 
@@ -45,9 +46,11 @@ python3 fr5_launcher/fr5_launcher.py stop
 - 其他环境变量：`FR5_WEB_HOST`（默认 `127.0.0.1`）、`FR5_WEB_PORT`（默认 `8094`）、
   `FR5_PYTHON`、`FR5_KINEMATICS_PYTHON`、`FR5_CHRONO_PROJECT_ROOT`。
 
-本机 Chrono 8.0 的构建、安装和 `PYTHONPATH`/库路径说明见
-[fr5_rebuild/README.md](fr5_rebuild/README.md)。即使没有 PyChrono，`preview` 引擎仍可完成
-理论计算、虚拟仿真和页面渲染；它不需要 Docker、Xvfb、x11vnc 或 noVNC。
+仓库自带的 Chrono 8.0 运行库由启动脚本、仿真进程和测试自动加载，不需要全局安装或
+修改 `.pth`；说明见 [fr5_rebuild/README.md](fr5_rebuild/README.md) 和
+[fr5_rebuild/vendor/chrono8/README.md](fr5_rebuild/vendor/chrono8/README.md)。
+如果运行库在当前平台无法加载，`preview` 引擎仍可完成理论计算、虚拟仿真和页面渲染；
+它不需要 Docker、Xvfb、x11vnc 或 noVNC。
 
 ## 功能与入口
 
@@ -77,16 +80,17 @@ python3 fr5_launcher/fr5_launcher.py check
 | 依赖 | 本机状态 | 说明 |
 | --- | --- | --- |
 | numpy / matplotlib / pandas / Pillow / PyBullet | 已安装 | 记录在 `fr5_rebuild/requirements.txt`，可从 PyPI 安装 |
-| Project Chrono release 8.0（PyChrono） | 已从源码构建安装 | 不在 PyPI；构建步骤、SWIG 4.1 要求和安装路径见 `fr5_rebuild/README.md` |
+| Project Chrono release 8.0（PyChrono） | 最小核心运行库已随仓库提供 | 位于 `fr5_rebuild/vendor/chrono8/`（含 BSD-3-Clause 许可证，Linux x86_64/Python 3.12 构建）；自动加载，不满足时回退 `preview`；源码重建步骤见 `fr5_rebuild/README.md` |
 | Docker / Xvfb / x11vnc / noVNC | 未使用 | 恢复版本的网页适配器不需要；历史 C++ 容器链路才需要 |
-| FreeCAD / OpenCASCADE Python 绑定 | 未安装 | 仅在用 STEP 重新提取网格（`extract_step.py`）时需要；仓库已带 STL 网格 |
-| 机械臂 SDK `akai_fr_xmlrpc` | 未安装 | 实机控制跳过；`fr5_rebuild/akai_fr_xmlrpc/` 提供拒绝实机连接的替身，仅用于理论流程 |
+| FreeCAD / OpenCASCADE Python 绑定 | 默认不安装 | 网格已从 STEP 导出并随仓库提供；仅重新提取网格（`extract_step.py`）时才需要 |
+| 机械臂 SDK `akai_fr_xmlrpc` | 未安装，实机控制未启用 | 需要向厂商/原开发机获取；实机相关配置和接入条件见 [实机控制依赖与配置说明.md](实机控制依赖与配置说明.md) |
 
 ## 项目内容与目录
 
 - `run_*.py`、`generate_*.py`、`calculate_*.py`、`compare_*.py`：轨迹、理论运动学和对比工具
 - `frontend_kinematics_work/`：网页前端及历史版本副本
 - `fr5_rebuild/`：恢复版仿真、Chrono 模型、PyBullet 渲染、网页适配器、测试与网格资源
+- `fr5_rebuild/vendor/chrono8/`：随仓库分发的 Project Chrono 8.0 最小核心运行库和许可证
 - `fr5_launcher/`：启动与迁移工具
 - `simulation_assets/`：补充包中的 STEP 输入、远程素材、历史结果和归档清单
 - `sim_render_work/`：仿真与渲染方向的现状、复现手册、工作日志和截图证据
@@ -98,9 +102,12 @@ python3 fr5_launcher/fr5_launcher.py check
 项目保留了真实 FR5 机械臂控制脚本，但本机恢复服务明确拒绝同步实机控制和移动实机。
 在安装厂商 SDK、确认机械臂周围无人无障碍、急停可用并核对关节限位和速度参数之前，
 不要运行实机控制脚本。当前 `akai_fr_xmlrpc` 替身只用于让理论流程不依赖实机库。
+所需 SDK、接口、网络/控制器配置和安全检查清单见
+[实机控制依赖与配置说明.md](实机控制依赖与配置说明.md)。
 
 ## 版本库与运行产物
 
-仓库纳入源码、配置、文档、网格/STEP 素材、历史验证快照和 `fr5_rebuild/verified_*` 证据；
+仓库纳入源码、配置、文档、网格/STEP 素材、Chrono 最小运行库（含许可证）、历史验证快照和 `fr5_rebuild/verified_*` 证据；
 运行日志、`web_runs/`、`kinematics_results/`、缓存和临时文件由 `.gitignore` 忽略。
-大型原始 C++ Chrono 工程、Docker 镜像和厂商机械臂 SDK 仍未纳入本仓库，属于已记录的外部依赖。
+大型原始 C++ Chrono 工程、Docker 镜像和厂商机械臂 SDK 仍未纳入本仓库，属于已记录的外部依赖；
+其中实机 SDK 的获取和配置要求见 [实机控制依赖与配置说明.md](实机控制依赖与配置说明.md)。

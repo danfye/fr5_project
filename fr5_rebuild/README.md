@@ -26,8 +26,8 @@ Open `http://127.0.0.1:8094/`. Stop the local service with:
 ```
 
 `run_local.sh` discovers the project root from its own location. The default engine is `auto`:
-it selects `chrono` when `import pychrono` succeeds and falls back to `preview` otherwise.
-On this host Project Chrono 8.0 is installed, so the page header shows `Chrono 8 刚体/FK`.
+it uses the bundled Project Chrono 8.0 runtime when its `pychrono` module can be loaded and
+falls back to `preview` otherwise. On this host the page header shows `Chrono 8 刚体/FK`.
 Force an engine or change the listener with environment variables:
 
 ```bash
@@ -53,31 +53,35 @@ The maintained `frontend_kinematics_work/kinematics_web_8094/start_kinematics_we
 adapter by default when `web_server.py` exists. Set `FR5_USE_RECOVERY=0` to start the legacy
 `app.py` Docker/noVNC path instead.
 
-## Project Chrono 8.0
+## Project Chrono 8.0 runtime (bundled)
 
-This host has the official Project Chrono release 8.0 built with its Python binding:
+The repository carries the minimal runtime needed by `chrono_model.py` under
+`vendor/chrono8/`: the SWIG core wrapper, `_core.so`, `libChronoEngine.so`, and the
+Project Chrono BSD-3-Clause `LICENSE`. The wrapper uses only paths relative to the checkout,
+and `chrono_env.py` puts the vendored directory first on `sys.path` for the web server,
+simulation subprocess, and tests. No global `pip`/conda install and no `.pth` registration are
+required; an external PyChrono installation is not used.
 
-- Source: `/home/andy/chrono_release8.0_src_8.0` (version 8.0.0)
-- Build tree: `/home/andy/chrono_release8.0_py_build`
-- Install tree: `/home/andy/chrono_release8.0_py_install`
-- Python: `/home/andy/miniconda3/bin/python3` (3.12)
-
-Verify with:
+Verify from the repository:
 
 ```bash
-python3 -c "import pychrono; print(pychrono.__file__)"
 cd path/to/fr5_project/fr5_rebuild
+python3 -c "from chrono_env import pychrono_available; print(pychrono_available())"
 python3 -m unittest -v test_chrono_model
 ```
 
-The install tree is registered for the active Python with
-`/home/andy/miniconda3/lib/python3.12/site-packages/chrono8_fr5.pth` (pointing at
-`.../chrono_release8.0_py_install/share/chrono/python`) and its three extension modules were given
-a RUNPATH pointing at `.../chrono_release8.0_py_install/lib` and the conda `lib` directory.
-On another machine, either rebuild as below or export the equivalent `PYTHONPATH` and
-`LD_LIBRARY_PATH` before starting the server and tests.
+The vendored extension was built for **Linux x86_64 with the CPython 3.12 ABI** from Project
+Chrono release 8.0.0 (`ENABLE_MODULE_PYTHON=ON`, Release, SWIG 4.1.0). Only the Chrono core
+module is bundled; FEA, robot, vehicle, Cascade, Irrlicht, and sensor modules are not. Its
+`libpython3.12.so` dependency was removed with `patchelf` so it resolves Python symbols from the
+running interpreter instead of a machine-specific library path. See `vendor/chrono8/README.md`
+for file hashes, provenance, and licensing. On an incompatible platform/Python the startup
+scripts automatically fall back to the PyBullet preview engine.
 
-Reproduction outline (Chrono release 8.0 source, `ENABLE_MODULE_PYTHON=ON`):
+### Rebuilding Chrono 8 (optional)
+
+If a different platform or Python version needs the Chrono engine, rebuild Chrono release 8.0
+from source with `ENABLE_MODULE_PYTHON=ON`:
 
 ```bash
 # Prerequisites: cmake, ninja, a C++14 compiler, Eigen3, Python headers, SWIG 4.1.x.
@@ -95,10 +99,9 @@ cmake --build "$CHRONO_BUILD" -j8
 cmake --install "$CHRONO_BUILD"
 ```
 
-On this host the preinstalled conda `swig` (4.5.1) was incompatible, so SWIG 4.1.0 was
-unpacked at `/home/andy/swig-4.1.0` and passed through `SWIG_EXECUTABLE`/`SWIG_DIR`.
-Chrono modules from the build tree can also be used directly with
-`PYTHONPATH="/home/andy/chrono_release8.0_py_build/bin"`.
+SWIG 4.1.x is required: Chrono 8 does not compile with SWIG 4.5. After building, copy the
+corresponding core wrapper, `_core.so`, and `libChronoEngine.so` into `vendor/chrono8/` and
+adjust its RUNPATH for the new library layout. The rest of the project requires no code changes.
 
 ## Tests
 
@@ -108,16 +111,21 @@ Run the recovered unit tests with:
 python3 -m unittest -v test_kinematics test_reported_kinematics test_recovery_history test_chrono_model
 ```
 
-With PyChrono available, 12 of 13 tests run and the `test_chrono_model` revolute-constraint test
+With the bundled runtime, 12 of 13 tests run and the `test_chrono_model` revolute-constraint test
 passes; one original center-model test is skipped when its source model is unavailable.
 
 ## Other files
 
 `extract_step.py` rebuilds the STL meshes and `geometry.json` from the two STEP files using
-FreeCAD/OpenCASCADE. Those Python packages are not installed on this host and are not needed for
-normal operation because the generated meshes are already bundled under `assets/`.
+FreeCAD/OpenCASCADE. They are **not installed by default** and are not needed for normal
+operation because the generated meshes are already bundled under `assets/`.
 By default it reads the STEP files from `../simulation_assets/source_inputs/`; override
 `FREECAD_LIB`, `FR5_STEP_DIR`, `FR5_ARM_STEP`, or `FR5_BASE_STEP` for another FreeCAD/STEP layout.
 The supplied STEP files, historical screenshots/videos, and extra results are stored under the
 repository-level `simulation_assets/` directory. `install_user_service.sh` writes a per-user
 systemd unit and environment file for an optional background service.
+
+Real-robot control is intentionally disabled in this recovery adapter. The project expects the
+vendor `akai_fr_xmlrpc` package, controller network access, and matching robot configuration;
+the required package, interfaces, and safety checklist are documented in
+`../实机控制依赖与配置说明.md`.

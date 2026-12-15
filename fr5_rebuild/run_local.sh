@@ -15,7 +15,7 @@ if ! command -v "${PYTHON_BIN}" >/dev/null 2>&1 && [[ ! -x "${PYTHON_BIN}" ]]; t
 fi
 
 if [[ "${SIM_ENGINE}" == "auto" ]]; then
-  if "${PYTHON_BIN}" -c 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec("pychrono") else 1)' >/dev/null 2>&1; then
+  if "${PYTHON_BIN}" -c 'import importlib.util, sys; sys.path.insert(0, sys.argv[1]); sys.exit(0 if importlib.util.find_spec("pychrono") else 1)' "${SCRIPT_DIR}/vendor/chrono8" >/dev/null 2>&1; then
     SIM_ENGINE="chrono"
   else
     SIM_ENGINE="preview"
@@ -27,7 +27,7 @@ case "${SIM_ENGINE}" in
   *) echo "FR5_SIM_ENGINE must be preview or chrono, got ${SIM_ENGINE}" >&2; exit 1 ;;
 esac
 
-if [[ "${SIM_ENGINE}" == "chrono" ]] && ! "${PYTHON_BIN}" -c 'import pychrono' >/dev/null 2>&1; then
+if [[ "${SIM_ENGINE}" == "chrono" ]] && ! "${PYTHON_BIN}" -c 'import sys; sys.path.insert(0, sys.argv[1]); import pychrono' "${SCRIPT_DIR}/vendor/chrono8" >/dev/null 2>&1; then
   echo "FR5_SIM_ENGINE=chrono requires an importable Project Chrono 8 Python binding (pychrono)." >&2
   echo "Use FR5_SIM_ENGINE=preview to run without PyChrono, or follow fr5_rebuild/README.md to install it." >&2
   exit 1
