@@ -1,10 +1,13 @@
 """Extract the FR5 STEP assembly into mesh files and record CAD properties."""
 
 import json
+import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, "/Applications/FreeCAD.app/Contents/Resources/lib")
+freecad_lib = os.environ.get("FREECAD_LIB")
+if freecad_lib:
+    sys.path.insert(0, freecad_lib)
 import FreeCAD
 import MeshPart
 import numpy as np
@@ -18,8 +21,16 @@ from OCC.Core.TopoDS import TopoDS_Iterator
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "assets"
-ARM_PATH = Path("/Users/shanfengye/Downloads/FRCobots-V6.0 STEP Models/FR5-V6.0 Model.STEP")
-BASE_PATH = Path("/Users/shanfengye/Downloads/FR5基座模型-上海交大-70cm高-V20260410.STEP")
+SOURCE_DIR = Path(
+    os.environ.get("FR5_STEP_DIR", ROOT.parent / "simulation_assets" / "source_inputs")
+)
+ARM_PATH = Path(os.environ.get("FR5_ARM_STEP", SOURCE_DIR / "FR5-V6.0 Model.STEP"))
+BASE_PATH = Path(
+    os.environ.get(
+        "FR5_BASE_STEP",
+        SOURCE_DIR / "FR5基座模型-上海交大-70cm高-V20260410.STEP",
+    )
+)
 
 
 def load_occt(path):

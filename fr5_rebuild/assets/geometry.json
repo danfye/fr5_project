@@ -1,6 +1,6 @@
 {
-  "arm_source": "/Users/shanfengye/Downloads/FRCobots-V6.0 STEP Models/FR5-V6.0 Model.STEP",
-  "base_source": "/Users/shanfengye/Downloads/FR5\u57fa\u5ea7\u6a21\u578b-\u4e0a\u6d77\u4ea4\u5927-70cm\u9ad8-V20260410.STEP",
+  "arm_source": "simulation_assets/source_inputs/FR5-V6.0 Model.STEP",
+  "base_source": "simulation_assets/source_inputs/FR5\u57fa\u5ea7\u6a21\u578b-\u4e0a\u6d77\u4ea4\u5927-70cm\u9ad8-V20260410.STEP",
   "arm_volume_m3": 0.011807337814002165,
   "obb_method": "OpenCASCADE BRepBndLib.AddOBB",
   "base": {

@@ -116,6 +116,8 @@ passes; one original center-model test is skipped when its source model is unava
 `extract_step.py` rebuilds the STL meshes and `geometry.json` from the two STEP files using
 FreeCAD/OpenCASCADE. Those Python packages are not installed on this host and are not needed for
 normal operation because the generated meshes are already bundled under `assets/`.
+By default it reads the STEP files from `../simulation_assets/source_inputs/`; override
+`FREECAD_LIB`, `FR5_STEP_DIR`, `FR5_ARM_STEP`, or `FR5_BASE_STEP` for another FreeCAD/STEP layout.
 The supplied STEP files, historical screenshots/videos, and extra results are stored under the
 repository-level `simulation_assets/` directory. `install_user_service.sh` writes a per-user
 systemd unit and environment file for an optional background service.
