@@ -1,6 +1,6 @@
 # FR5 Launcher
 
-这个目录放一个轻量的迁移 + 启动器工具，不把网页逻辑封死。
+启动器管理 8094 页面和项目迁移包。以下命令从 `fr5_launcher/` 执行，一次只选一种启动方式。详见[运行手册](../sim_render_work/本机运行与复现手册.md)。
 
 ## 用法
 
@@ -10,21 +10,20 @@ python3 fr5_launcher.py status
 python3 fr5_launcher.py start
 python3 fr5_launcher.py stop
 python3 fr5_launcher.py logs -n 120
-python3 fr5_launcher.py configure --home /home/newuser
 python3 fr5_launcher.py export --mode full --dry-run
 python3 fr5_launcher.py export --mode full
-python3 fr5_launcher.py import /path/to/package.tar.gz --target-home /home/newuser
+python3 fr5_launcher.py import "$PACKAGE" --target-home "$NEW_PROJECT_ROOT"
 ```
 
 ## 配置
 
-只保留一个 `home_root`，其余路径都按相对路径计算。这样换机器时通常只要改一次 home。
+默认 `home_root=.` 相对启动器目录的父目录解析，指向 Git 仓库根目录。使用默认布局时，移动整个仓库无需改配置。
 
 ## 迁移包
 
 - `full`：尽量打全，适合完整迁移。
 - `code`：排除运行结果、缓存和日志，适合轻量迁移。
 
-导入后默认会把 `config.json` 里的 `home_root` 改成目标主目录。
+导入示例中，`PACKAGE` 为迁移包路径，`NEW_PROJECT_ROOT` 应指向专用的空项目目录。导入后默认会将 `home_root` 改为该目录的绝对路径。
 
-正式导出前先运行 `--dry-run` 看预计大小。当前项目包含 Chrono 工程和 Python 运行环境，完整包可能很大。
+正式导出前先运行 `--dry-run` 看预计大小。默认范围是项目目录，包含最小 PyChrono 运行库和素材。目标机还需按 [README](../README.md) 配置 Python 依赖。

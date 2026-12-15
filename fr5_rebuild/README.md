@@ -26,8 +26,9 @@ Open `http://127.0.0.1:8094/`. Stop the local service with:
 ```
 
 `run_local.sh` discovers the project root from its own location. The default engine is `auto`:
-it uses the bundled Project Chrono 8.0 runtime when its `pychrono` module can be loaded and
-falls back to `preview` otherwise. On this host the page header shows `Chrono 8 刚体/FK`.
+it selects Chrono when it finds the `pychrono` package and preview when the package is absent.
+If the package exists but its native library fails to load, the script exits. Set
+`FR5_SIM_ENGINE=preview` to bypass the native library. On this host the page header shows `Chrono 8 刚体/FK`.
 Force an engine or change the listener with environment variables:
 
 ```bash
@@ -60,7 +61,7 @@ The repository carries the minimal runtime needed by `chrono_model.py` under
 Project Chrono BSD-3-Clause `LICENSE`. The wrapper uses only paths relative to the checkout,
 and `chrono_env.py` puts the vendored directory first on `sys.path` for the web server,
 simulation subprocess, and tests. No global `pip`/conda install and no `.pth` registration are
-required; an external PyChrono installation is not used.
+required; the bundled package takes precedence over external installations.
 
 Verify from the repository:
 
@@ -75,8 +76,8 @@ Chrono release 8.0.0 (`ENABLE_MODULE_PYTHON=ON`, Release, SWIG 4.1.0). Only the 
 module is bundled; FEA, robot, vehicle, Cascade, Irrlicht, and sensor modules are not. Its
 `libpython3.12.so` dependency was removed with `patchelf` so it resolves Python symbols from the
 running interpreter instead of a machine-specific library path. See `vendor/chrono8/README.md`
-for file hashes, provenance, and licensing. On an incompatible platform/Python the startup
-scripts automatically fall back to the PyBullet preview engine.
+for file hashes, provenance, and licensing. On other platforms or Python versions, use
+`FR5_SIM_ENGINE=preview ./run_local.sh` for PyBullet rendering.
 
 ### Rebuilding Chrono 8 (optional)
 
@@ -105,14 +106,15 @@ adjust its RUNPATH for the new library layout. The rest of the project requires 
 
 ## Tests
 
-Run the recovered unit tests with:
+From `fr5_rebuild/`, run the full suite with the calibrated center model enabled.
 
 ```bash
-python3 -m unittest -v test_kinematics test_reported_kinematics test_recovery_history test_chrono_model
+FR5_KINEMATICS_PROJECT_ROOT="$(cd .. && pwd)" python3 -m unittest discover -v
 ```
 
-With the bundled runtime, 12 of 13 tests run and the `test_chrono_model` revolute-constraint test
-passes; one original center-model test is skipped when its source model is unavailable.
+All 13 tests passed on the reviewed Linux x86_64 host with CPython 3.12.2. Omitting
+`FR5_KINEMATICS_PROJECT_ROOT` skips the calibrated-chain finite-difference test even when
+the model is present. Check the test summary for skips if PyChrono is unavailable.
 
 ## Other files
 

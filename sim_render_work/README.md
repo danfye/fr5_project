@@ -1,9 +1,9 @@
 # 仿真与渲染工作区（sim_render_work）
 
 本目录记录 FR5 项目“仿真与渲染工具”方向的现状、复现方法和后续计划。
-上游仓库：<https://github.com/danfye/fr5_project>，本地基线为 commit `29b8f18`。
+上游仓库：<https://github.com/danfye/fr5_project>，初始基线为 `29b8f18`，本轮审查版本为 `6910c7a`。
 
-- 最近更新：2026-12-14
+- 最近更新：2026-12-15
 - 一句话状态：补充包内容已纳入 Git，`fr5_rebuild/` 恢复版仿真已在本机跑通；Project Chrono 8.0
   最小核心运行库已随仓库分发，8094 页面默认使用 Chrono 8 刚体/FK 引擎；原始 C++ 工程仍未恢复。
 
@@ -21,12 +21,13 @@
 
 | 文件 | 用途 |
 | --- | --- |
+| [项目审查报告 · 2026-12-15](项目审查报告_20261215.md) | 补充包逐文件核对、13 项测试、方案 1 复验和风险分级 |
 | `README.md`（本文件） | 现状、仿真渲染链路、外部依赖、已知问题、后续路线 |
 | `本机运行与复现手册.md` | 本机启动、理论/仿真验证、基准值和清理方法 |
 | `工作日志.md` | 本方向按日期记录的工作日志 |
-| `evidence/` | 页面截图证据（早期基线，最新验证记录见工作日志） |
+| `evidence/` | [最新页面截图](evidence/20261215_8094_chrono8_review.png)和早期基线 |
 
-## 1. 现状结论（2026-12-14 实测）
+## 1. 现状结论（2026-12-15 复验）
 
 | 环节 | 本机结果 | 说明 |
 | --- | --- | --- |
@@ -34,9 +35,9 @@
 | 页面布局渲染 | 可用 | 无头 Chrome 截图核对，页面标题显示 `Chrono 8 刚体/FK` |
 | 理论计算（theory-only） | 可用 | SDK 替身随仓库提供，流程不连接机械臂 |
 | PyChrono 8 仿真 | 可用 | 最小核心运行库、库文件和许可证随仓库 `fr5_rebuild/vendor/chrono8/` 提供；`test_chrono_model` 通过 |
-| PyBullet 预览仿真 | 可用 | 无 PyChrono 时自动回退使用 |
+| PyBullet 预览仿真 | 可用 | 指定 `FR5_SIM_ENGINE=preview` 已验证，原生库加载失败时需手动指定 |
 | 理论/仿真图片与 CSV 输出 | 可用 | 输出 `state.json`、`latest.jpg`、三类 CSV 和 PNG |
-| 答题解锁 | 可用 | 位置、速度、加速度三类验证接口存在 |
+| 答题解锁 | 可用 | 位置错答未解锁，三类正确输入均解锁。加速度选点见 P-1 |
 | 原始 C++ Chrono 工程 | 未恢复 | 历史 Docker/C++ 可执行文件仍不在仓库，属于外部依赖 |
 | 实机（完整实际实验） | 跳过 | 恢复服务拒绝同步实机控制；厂商 SDK 未安装 |
 | FreeCAD/OpenCASCADE | 默认不安装 | 仅重新提取 STEP 网格时需要；STL 与 geometry.json 已导出并随仓库提供 |
@@ -49,7 +50,7 @@
        ├─ POST /api/start ──> simulate.py --engine chrono|preview
        │     ├─ kinematics.py / calculate_fr5_joint_centers_chrono_cad.py 解析运动学
        │     ├─ chrono_model.py（Chrono 8 刚体 + 6 个转动副，仅作位姿/约束模型）
-       │     ├─ collision.py（OpenCASCADE 保守 OBB 碰撞筛选）
+       │     ├─ collision.py（NumPy 使用预先导出的有向包围盒筛查重叠）
        │     ├─ render.py（PyBullet 软件渲染 960×540 画面）
        │     └─ 输出 web_runs/<job>/：state.json, latest.jpg, kinematics.csv,
        │        joint_velocity.csv, joint_acceleration.csv, joint_velocity.png,
@@ -85,13 +86,15 @@ Chrono 引擎只创建刚体和转动副并同步位姿，不做动力学积分�
 
 | 编号 | 严重度 | 状态 | 问题 |
 | --- | --- | --- | --- |
-| P-1 | 高 | 未修复 | 加速度题可能选中急停时刻的差分伪峰（理论轨迹只在起步平滑） |
+| P-1 | 高 | 未修复 | 方案 1 已复现，题目选中 10.008 s 停转差分峰值，约 1,899 mm/s²。匀速段约 1.591 mm/s² |
 | P-2 | 中 | 已缓解 | 理论脚本曾在文件开头强制导入 `akai_fr_xmlrpc`；现改为先尝试真实 SDK，缺失时回退到仓库内替身 |
 | P-3 | 中 | 仍存在 | 前端在仿真启动失败时取消理论计算；当前仿真可用，正常流程不触发 |
 | P-4 | 中 | 部分解决 | 恢复版仿真、素材和验证产物已纳入 Git；原始 C++ 工程、Docker 镜像仍缺失 |
 | P-5 | 低 | 已处理 | 运行代码和启动脚本中的 `/home/fengyeshan` 硬路径已清除，配置改为相对路径/环境变量 |
 | P-6 | 低 | 已适配 | 恢复版适配器把“实际实验完成”等文案改为“理论计算完成” |
 | P-7 | 低 | 保留 | 8090–8094 多份前端副本并存，当前只维护 8094 |
+| P-8 | 中 | 已复现 | `run_local.sh` 找到包装包但无法导入原生库时会退出，显式指定 `preview` 可启动 |
+| P-9 | 中 | 待验证 | 理论任务默认关联最近仿真，历史恢复未剔除 `invalid=true` 的记录 |
 
 ## 5. 后续路线
 

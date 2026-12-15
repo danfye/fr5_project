@@ -18,8 +18,8 @@ statically linked), the explicit `libpython3.12.so.1.0` NEEDED entry was removed
 with `patchelf`; Python symbols are resolved from the running interpreter, as
 is standard for Linux extension modules. Its RUNPATH is `$ORIGIN/lib` so it
 resolves the bundled `libChronoEngine.so` relative to this directory.
-On another platform or incompatible Python version, leave this runtime unused
-(the startup scripts automatically fall back to the PyBullet preview engine) or
+On another platform or incompatible Python version, set
+`FR5_SIM_ENGINE=preview` before starting the local server or
 rebuild Chrono 8 following `fr5_rebuild/README.md`.
 
 `pychrono/__init__.py` differs from the upstream generated file only in that
