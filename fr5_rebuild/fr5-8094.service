@@ -1,0 +1,13 @@
+[Unit]
+Description=FR5 local virtual simulation recovery
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/fr5/fr5-8094.env
+ExecStart=/bin/bash -c 'exec "$$FR5_KINEMATICS_PYTHON" "$$FR5_RECOVERY_ROOT/web_server.py"'
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

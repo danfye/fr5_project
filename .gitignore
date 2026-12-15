@@ -9,6 +9,7 @@ __pycache__/
 .DS_Store
 .agents/
 .codex/
+.omc/
 
 fr5_web_input_trajectories/
 力矩数据与图像/
@@ -19,8 +20,18 @@ fr5_web_input_trajectories/
 运动学对比结果/
 运动学计算结果/
 
+# Recovered archive evidence kept under version control (generated roots stay ignored).
+!simulation_assets/additional_results/运动学计算结果/
+!simulation_assets/additional_results/运动学计算结果/**
+
 frontend_kinematics_work/*/logs/
 frontend_kinematics_work/*/web_runs/
 frontend_kinematics_work/*/kinematics_results/
 frontend_kinematics_work/*/kinematics_job_logs/
 frontend_kinematics_work/*/sync_job_logs/
+
+fr5_rebuild/logs/
+fr5_rebuild/web_runs/
+
+# Historical verification log bundled with the recovered archive.
+!fr5_rebuild/verified_web_run/simulation/chrono.log

@@ -7,13 +7,13 @@ cd "${PROJECT_DIR}"
 
 mkdir -p logs
 
-PROJECT_HOME_ROOT="$(cd "${PROJECT_DIR}/../../.." && pwd)"
+PROJECT_HOME_ROOT="$(cd "${PROJECT_DIR}/../.." && pwd)"
 DEFAULT_FR5_WEB_PYTHON="${FR5_WEB_PYTHON:-python3}"
-DEFAULT_KINEMATICS_PYTHON="${FR5_KINEMATICS_PYTHON:-${PROJECT_HOME_ROOT}/swzoo/bin/python}"
-if [[ "${DEFAULT_KINEMATICS_PYTHON}" != "python3" && ! -x "${DEFAULT_KINEMATICS_PYTHON}" ]]; then
+DEFAULT_KINEMATICS_PYTHON="${FR5_KINEMATICS_PYTHON:-${DEFAULT_FR5_WEB_PYTHON}}"
+if [[ "${DEFAULT_KINEMATICS_PYTHON}" != */* ]] && ! command -v "${DEFAULT_KINEMATICS_PYTHON}" >/dev/null 2>&1; then
   DEFAULT_KINEMATICS_PYTHON="${DEFAULT_FR5_WEB_PYTHON}"
 fi
-DEFAULT_CHRONO_PROJECT_ROOT="${FR5_CHRONO_PROJECT_ROOT:-${PROJECT_HOME_ROOT}/fr5_project}"
+DEFAULT_CHRONO_PROJECT_ROOT="${FR5_CHRONO_PROJECT_ROOT:-${PROJECT_HOME_ROOT}}"
 
 WEB_PORT="${WEB_PORT:-8094}"
 DISPLAY_ID="${DISPLAY_ID:-:104}"
@@ -52,30 +52,51 @@ stop_project_app_servers() {
     cwd="$(readlink "${proc_dir}/cwd" 2>/dev/null || true)"
     [[ "${cwd}" == "${PROJECT_DIR}" ]] || continue
     cmdline="$(tr '\0' ' ' < "${proc_dir}/cmdline" 2>/dev/null || true)"
-    [[ "${cmdline}" == *"app.py"* ]] || continue
+    [[ "${cmdline}" == *"app.py"* || "${cmdline}" == *"web_server.py"* ]] || continue
     echo "Stopping stale kinematics web server pid=${pid}"
     kill "${pid}" 2>/dev/null || true
   done
   sleep 0.3
 }
 
-if ! DISPLAY_ID="${DISPLAY_ID}" VNC_PORT="${FR5_VNC_PORT}" ./start_viewer_services.sh; then
-  echo "Viewer services failed to start; continuing with the web backend."
-  echo "Chrono noVNC preview may be unavailable, but the kinematics page and APIs can still run."
+RECOVERY_SERVER="${PROJECT_HOME_ROOT}/fr5_rebuild/web_server.py"
+USE_RECOVERY="${FR5_USE_RECOVERY:-1}"
+
+if [[ "${USE_RECOVERY}" == "1" && -f "${RECOVERY_SERVER}" ]]; then
+  stop_pid_file "kinematics web server" "${PID_FILE}"
+  stop_project_app_servers
+
+  setsid env \
+    FR5_WEB_HOST="${FR5_WEB_HOST:-127.0.0.1}" \
+    FR5_WEB_PORT="${WEB_PORT}" \
+    FR5_SIM_ENGINE="${FR5_SIM_ENGINE:-auto}" \
+    FR5_KINEMATICS_PROJECT_ROOT="${PROJECT_HOME_ROOT}" \
+    FR5_CHRONO_PROJECT_ROOT="${DEFAULT_CHRONO_PROJECT_ROOT}" \
+    FR5_KINEMATICS_PYTHON="${DEFAULT_KINEMATICS_PYTHON}" \
+    FR5_WEB_PYTHON="${DEFAULT_FR5_WEB_PYTHON}" \
+    "${DEFAULT_FR5_WEB_PYTHON}" -u "${RECOVERY_SERVER}" > logs/kinematics_web.log 2>&1 < /dev/null &
+  echo "$!" > "${PID_FILE}"
+  START_MODE="recovery (theory + virtual simulation; no Docker/noVNC required)"
+else
+  if ! DISPLAY_ID="${DISPLAY_ID}" VNC_PORT="${FR5_VNC_PORT}" ./start_viewer_services.sh; then
+    echo "Viewer services failed to start; continuing with the web backend."
+    echo "Chrono noVNC preview may be unavailable, but the kinematics page and APIs can still run."
+  fi
+
+  stop_pid_file "kinematics web server" "${PID_FILE}"
+  stop_project_app_servers
+
+  setsid env \
+    FR5_WEB_PORT="${WEB_PORT}" \
+    FR5_CHRONO_DISPLAY="${FR5_CHRONO_DISPLAY}" \
+    FR5_VNC_PORT="${FR5_VNC_PORT}" \
+    FR5_WEB_PYTHON="${DEFAULT_FR5_WEB_PYTHON}" \
+    FR5_KINEMATICS_PYTHON="${DEFAULT_KINEMATICS_PYTHON}" \
+    FR5_CHRONO_PROJECT_ROOT="${DEFAULT_CHRONO_PROJECT_ROOT}" \
+    "${DEFAULT_FR5_WEB_PYTHON}" -u app.py > logs/kinematics_web.log 2>&1 < /dev/null &
+  echo "$!" > "${PID_FILE}"
+  START_MODE="classic 8094 web (native Chrono executable/Docker path)"
 fi
-
-stop_pid_file "kinematics web server" "${PID_FILE}"
-stop_project_app_servers
-
-setsid env \
-  FR5_WEB_PORT="${WEB_PORT}" \
-  FR5_CHRONO_DISPLAY="${FR5_CHRONO_DISPLAY}" \
-  FR5_VNC_PORT="${FR5_VNC_PORT}" \
-  FR5_WEB_PYTHON="${DEFAULT_FR5_WEB_PYTHON}" \
-  FR5_KINEMATICS_PYTHON="${DEFAULT_KINEMATICS_PYTHON}" \
-  FR5_CHRONO_PROJECT_ROOT="${DEFAULT_CHRONO_PROJECT_ROOT}" \
-  "${DEFAULT_FR5_WEB_PYTHON}" app.py > logs/kinematics_web.log 2>&1 < /dev/null &
-echo "$!" > "${PID_FILE}"
 
 for _ in {1..30}; do
   if curl -fsS "${CONTROL_URL}" >/dev/null 2>&1; then
@@ -86,6 +107,7 @@ for _ in {1..30}; do
 done
 
 echo "Kinematics web service is running on http://127.0.0.1:${WEB_PORT}/"
+echo "Mode: ${START_MODE}"
 echo "Chrono display: ${FR5_CHRONO_DISPLAY}; VNC port: ${FR5_VNC_PORT}"
 echo "Log: ${PROJECT_DIR}/logs/kinematics_web.log"
 

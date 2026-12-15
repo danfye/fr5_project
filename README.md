@@ -1,95 +1,106 @@
 # FR5 Chrono Kinematics Lab
 
-面向法奥 FR5 机械臂的运动学实验与 Chrono 虚拟仿真工作台。项目提供
-轨迹生成、理论运动学计算、实际数据采集、虚拟仿真对比和浏览器实验界面，
-用于分析关节角度、角速度、关节中心速度以及加速度等数据。
+面向法奥 FR5 机械臂的运动学实验与虚拟仿真工作台。项目提供轨迹生成、理论运动学、
+虚拟仿真、误差对比和浏览器实验界面；同时保留原始实机控制脚本（本机未启用实机控制）。
 
-## 项目内容
+2026-12-14 已从补充包 `fr5_missing_from_github_20261210.zip` 恢复 `fr5_rebuild/`，
+并在本机构建安装 Project Chrono 8.0 的 Python 绑定；理论计算、虚拟仿真和页面渲染均
+已在本机走通，虚拟仿真默认使用 Chrono 8 引擎，缺少 PyChrono 时自动回退到 PyBullet 预览。
 
-- FR5 关节轨迹生成与同步控制脚本
-- 理论运动学、实际运动数据和 Chrono 仿真结果对比
-- 关节中心点、速度、加速度和误差分析工具
-- 基于 Python HTTP 服务的浏览器实验前端
-- noVNC 仿真画面、实验状态、曲线和 CSV 结果展示
-- FR5 实机控制辅助脚本和安全确认流程
+## 快速开始
 
-## 网页入口
+在仓库根目录（`fr5_project/`）执行：
 
-最新网页版本位于：
-
-```text
-frontend_kinematics_work/kinematics_web_8094
+```bash
+python3 -m pip install -r fr5_rebuild/requirements.txt   # 已有依赖时可跳过
+FR5_BACKGROUND=1 fr5_rebuild/run_local.sh                 # 默认 127.0.0.1:8094
 ```
 
-版本目录：
+浏览器打开 <http://127.0.0.1:8094/>。页面提供理论计算和虚拟仿真，不会连接真实机械臂。
+停止服务：
 
-| 目录 | 用途 | 默认端口 |
-| --- | --- | --- |
-| `kinematics_web` | 稳定版 | `8090` |
-| `kinematics_web_dev` | 早期开发版 | `8091` |
-| `kinematics_web_8092` | 第二次大改试验版 | `8092` |
-| `kinematics_web_8093` | 加速度与同步实验基线 | `8093` |
-| `kinematics_web_8094` | 当前最新网页版本 | `8094` |
-| `fr5_reference` | 原始 FR5 Chrono 前端参考副本 | `8080` |
+```bash
+fr5_rebuild/stop_local.sh
+```
 
-启动最新网页版本：
+也可以使用维护中的 8094 启动脚本或启动器（两者都会自动使用恢复版仿真适配器）：
 
 ```bash
 cd frontend_kinematics_work/kinematics_web_8094
-./start_kinematics_web.sh
+./start_kinematics_web.sh          # 停止: ./stop_kinematics_web.sh
+# 或从仓库根目录:
+python3 fr5_launcher/fr5_launcher.py start
+python3 fr5_launcher/fr5_launcher.py status
+python3 fr5_launcher/fr5_launcher.py stop
 ```
 
-然后访问 `http://127.0.0.1:8094/`。也可以直接运行：
+启动器配置 `fr5_launcher/config.json` 使用相对 `home_root`（`.`，按配置文件位置解析），
+`web_project_rel` 指向 `kinematics_web_8094`，端口为 8094。启动脚本从自身位置推导仓库根目录，
+无需修改代码中的绝对路径。
+
+## 引擎与配置
+
+- `FR5_SIM_ENGINE=auto`（默认）：能 `import pychrono` 时使用 Chrono 8，否则使用 PyBullet 预览。
+- `FR5_SIM_ENGINE=chrono` 或 `preview`：强制指定引擎。本机当前 `auto` 会选中 Chrono 8。
+- 其他环境变量：`FR5_WEB_HOST`（默认 `127.0.0.1`）、`FR5_WEB_PORT`（默认 `8094`）、
+  `FR5_PYTHON`、`FR5_KINEMATICS_PYTHON`、`FR5_CHRONO_PROJECT_ROOT`。
+
+本机 Chrono 8.0 的构建、安装和 `PYTHONPATH`/库路径说明见
+[fr5_rebuild/README.md](fr5_rebuild/README.md)。即使没有 PyChrono，`preview` 引擎仍可完成
+理论计算、虚拟仿真和页面渲染；它不需要 Docker、Xvfb、x11vnc 或 noVNC。
+
+## 功能与入口
+
+- 理论计算：页面勾选“只生成理论结果”，或直接调用 `run_fr5_web_input_kinematics_experiment_sync_ready.py --mode theory-only`。
+- 虚拟仿真：页面“开始实验”同时启动仿真和理论任务；仿真输出 `state.json`、`latest.jpg`、
+  `kinematics.csv`、速度/加速度 CSV 和曲线图。
+- 理论验证题：位置、速度、加速度三类 X/Z 分量题目及判定接口。
+- 兼容网页版本：`kinematics_web_8094` 为当前维护版本；8090–8093 作为历史参考保留。
+- 仿真与渲染交接记录：[sim_render_work/README.md](sim_render_work/README.md)、
+  [sim_render_work/本机运行与复现手册.md](sim_render_work/本机运行与复现手册.md)。
+
+## 测试与校验
 
 ```bash
-python3 app.py
+cd fr5_rebuild
+python3 -m unittest -v test_kinematics test_reported_kinematics test_recovery_history test_chrono_model
+cd ..
+python3 -m compileall -q .
+python3 run_kinematics_experiment.py --help
+python3 fr5_launcher/fr5_launcher.py check
 ```
 
-## Chrono 依赖
+`test_chrono_model.py` 在 PyChrono 可用时执行；本机 13 项测试中 12 项通过、1 项按设计跳过。
 
-网页前端默认从本机以下目录读取 Chrono 可执行文件和库：
+## 依赖补全说明
 
-```text
-/home/fengyeshan/fr5_project
-```
+| 依赖 | 本机状态 | 说明 |
+| --- | --- | --- |
+| numpy / matplotlib / pandas / Pillow / PyBullet | 已安装 | 记录在 `fr5_rebuild/requirements.txt`，可从 PyPI 安装 |
+| Project Chrono release 8.0（PyChrono） | 已从源码构建安装 | 不在 PyPI；构建步骤、SWIG 4.1 要求和安装路径见 `fr5_rebuild/README.md` |
+| Docker / Xvfb / x11vnc / noVNC | 未使用 | 恢复版本的网页适配器不需要；历史 C++ 容器链路才需要 |
+| FreeCAD / OpenCASCADE Python 绑定 | 未安装 | 仅在用 STEP 重新提取网格（`extract_step.py`）时需要；仓库已带 STL 网格 |
+| 机械臂 SDK `akai_fr_xmlrpc` | 未安装 | 实机控制跳过；`fr5_rebuild/akai_fr_xmlrpc/` 提供拒绝实机连接的替身，仅用于理论流程 |
 
-如果 Chrono 工程位于其他位置，可通过环境变量指定：
+## 项目内容与目录
 
-```bash
-export FR5_CHRONO_PROJECT_ROOT=/path/to/fr5_project
-```
-
-该仓库主要保存控制脚本、实验逻辑和网页前端；大型编译产物、运行日志、
-仿真帧和实验结果默认不纳入 Git 版本库。
-
-## 重要安全说明
-
-项目包含真实 FR5 机械臂控制脚本。运行实际机械臂实验前，必须确认：
-
-1. 机械臂周围无人员和障碍物。
-2. 急停装置可用，且操作者能够立即停止设备。
-3. 关节角度、速度、时间和负载参数已经检查。
-4. 未明确确认安全条件时，只运行理论计算或虚拟仿真。
-
-## 目录说明
-
-- `frontend_kinematics_work/`：网页实验前端及版本副本
-- `fr5_launcher/`：FR5 启动和控制辅助工具
-- `run_*.py`：轨迹、运动学和实验流程脚本
-- `calculate_*.py`：关节中心与理论模型计算工具
-- `compare_*.py`：理论、实际和仿真结果对比工具
+- `run_*.py`、`generate_*.py`、`calculate_*.py`、`compare_*.py`：轨迹、理论运动学和对比工具
+- `frontend_kinematics_work/`：网页前端及历史版本副本
+- `fr5_rebuild/`：恢复版仿真、Chrono 模型、PyBullet 渲染、网页适配器、测试与网格资源
+- `fr5_launcher/`：启动与迁移工具
+- `simulation_assets/`：补充包中的 STEP 输入、远程素材、历史结果和归档清单
+- `sim_render_work/`：仿真与渲染方向的现状、复现手册、工作日志和截图证据
 - `机械臂控制规划日志.md`：项目总体规划与实验约束
 - `frontend_kinematics_work/frontend_version_record.md`：前端版本记录
 
-## 环境建议
+## 实机安全说明
 
-- Linux
-- Python 3.8+
-- 已安装项目脚本所需的 Python 依赖
-- Chrono、Xvfb、x11vnc 和 noVNC（运行完整虚拟仿真界面时）
-- 真实机械臂实验需要对应控制器网络和厂商接口环境
+项目保留了真实 FR5 机械臂控制脚本，但本机恢复服务明确拒绝同步实机控制和移动实机。
+在安装厂商 SDK、确认机械臂周围无人无障碍、急停可用并核对关节限位和速度参数之前，
+不要运行实机控制脚本。当前 `akai_fr_xmlrpc` 替身只用于让理论流程不依赖实机库。
 
-## 项目状态
+## 版本库与运行产物
 
-当前默认维护和验证的网页版本是 `kinematics_web_8094`。后续前端修改应
-优先在该目录中进行，并保留其他版本作为回退参考。
+仓库纳入源码、配置、文档、网格/STEP 素材、历史验证快照和 `fr5_rebuild/verified_*` 证据；
+运行日志、`web_runs/`、`kinematics_results/`、缓存和临时文件由 `.gitignore` 忽略。
+大型原始 C++ Chrono 工程、Docker 镜像和厂商机械臂 SDK 仍未纳入本仓库，属于已记录的外部依赖。

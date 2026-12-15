@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT_DIR="/home/fengyeshan/my_python_project/frontend_kinematics_work/kinematics_web_8092"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="${PROJECT_DIR:-${SCRIPT_DIR}}"
 cd "${PROJECT_DIR}"
 
 mkdir -p logs

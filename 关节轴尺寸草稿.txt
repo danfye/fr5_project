@@ -6,7 +6,7 @@
 确认无误后，再整理写入 机械臂相关参数.md。
 
 来源文件：
-/home/fengyeshan/Downloads/FR5图纸.zip
+~/Downloads/FR5图纸.zip
 
 临时解压读取目录：
 /tmp/fr5_drawings

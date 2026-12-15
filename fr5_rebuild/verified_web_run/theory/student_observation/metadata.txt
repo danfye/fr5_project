@@ -1,0 +1,10 @@
+学生理论计算验证前观察图
+
+版本: restored_fk_confirmed_centers_20261124_student
+虚拟仿真 CSV: /home/fengyeshan/fr5_rebuild_20261124/web_project/frontend_kinematics_work/kinematics_web_8094/web_runs/b2fbd1e9ae29498a91743ff41205a391/kinematics.csv
+实际 CSV: 未生成，当前只显示虚拟仿真观察图。
+说明：本目录图像不包含理论曲线，用于学生完成理论计算前观察实验现象。
+说明：理论曲线和理论/仿真/实际完整对比图需要通过理论计算验证后在页面解锁。
+说明：观察图包含关节中心位置、速度、加速度分量；实际实验完成后，未解锁理论前的观察图也会显示实际曲线。
+说明：虚拟仿真关节角来自 web-control 输出的 kinematics.csv；关节中心位置/速度/加速度优先使用 Chrono 直接输出字段，缺失时回退到已确认中心点模型重算或差分。
+说明：Chrono angular/vector fields and direct joint-center point/velocity/acceleration fields are converted with the documented DH-to-Chrono frame transform; missing direct fields fall back to the calibrated angle-based model.

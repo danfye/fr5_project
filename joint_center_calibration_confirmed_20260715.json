@@ -44,7 +44,7 @@
     "J5": {"x": 119.017112, "y": 722.390424, "z": 859.200295},
     "J6": {"x": 119.017112, "y": 620.390424, "z": 859.200295}
   },
-  "audit_image": "/home/fengyeshan/my_python_project/joint_center_axis_audit_20260715.png",
+  "audit_image": "joint_center_axis_audit_20260715.png",
   "notes": [
     "This file records the user-confirmed draft only.",
     "The web app, CSV generation, theoretical calculation, and actual reconstruction still use the previous cad_face_probe data until explicitly changed."

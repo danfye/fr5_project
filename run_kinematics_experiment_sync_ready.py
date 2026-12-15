@@ -12,7 +12,10 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from akai_fr_xmlrpc import AkaiFrXmlRPC
+try:
+    from akai_fr_xmlrpc import AkaiFrXmlRPC
+except ImportError:
+    from fr5_rebuild.akai_fr_xmlrpc import AkaiFrXmlRPC
 
 from calculate_fr5_joint_centers_chrono_cad import (
     JOINT_NAMES,

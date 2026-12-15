@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd /home/fengyeshan/fr5_project
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="${PROJECT_DIR:-$(cd "${SCRIPT_DIR}/../.." && pwd)}"
+cd "${PROJECT_DIR}"
 
-PROJECT_DIR="/home/fengyeshan/fr5_project"
-REMOTE_HOST="${REMOTE_HOST:-111.186.41.157}"
-REMOTE_USER="${REMOTE_USER:-fengyeshan}"
+REMOTE_HOST="${REMOTE_HOST:-127.0.0.1}"
+REMOTE_USER="${REMOTE_USER:-$(id -un)}"
 WEB_PORT="${WEB_PORT:-8080}"
 LOCAL_PORT="${LOCAL_PORT:-8080}"
 CONTROL_URL="http://127.0.0.1:${WEB_PORT}/"

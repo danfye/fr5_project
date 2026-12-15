@@ -37,7 +37,7 @@ stop_project_app_servers() {
     cwd="$(readlink "${proc_dir}/cwd" 2>/dev/null || true)"
     [[ "${cwd}" == "${PROJECT_DIR}" ]] || continue
     cmdline="$(tr '\0' ' ' < "${proc_dir}/cmdline" 2>/dev/null || true)"
-    [[ "${cmdline}" == *"app.py"* ]] || continue
+    [[ "${cmdline}" == *"app.py"* || "${cmdline}" == *"web_server.py"* ]] || continue
     echo "Stopping stale kinematics web server pid=${pid}"
     kill "${pid}" 2>/dev/null || true
   done

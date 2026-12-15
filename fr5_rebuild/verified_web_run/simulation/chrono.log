@@ -1,0 +1,3 @@
+pybullet build time: Jan 29 2025 23:17:20
+FR5 recovery: chrono, 19 screened pairs, 9 resting/adjacent pairs ignored
+finished {"time_s": 3.0, "frame_index": 27, "finished": true, "invalid": false, "joint_endpoint_speeds_mm_s": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "joint_endpoint_accelerations_mm_s2": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "joint_speeds_rad_s": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "engine": "chrono", "collision_method": "OpenCASCADE oriented boxes", "kinematics_source": "confirmed centers, restored analytic FK recursion"}

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd /home/fengyeshan/my_python_project/frontend_kinematics_work/kinematics_web_8092
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${SCRIPT_DIR}"
 
 PID_DIR="logs/viewer_pids"
 DISPLAY_ID="${DISPLAY_ID:-:104}"

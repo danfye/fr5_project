@@ -3,7 +3,7 @@
 
 The current FR5 Chrono web-control executable accepts one constant angular
 speed and one start/end time per joint. This adapter fits our trajectory file
-to that interface without modifying /home/fengyeshan/fr5_project.
+to that interface without modifying the project root.
 """
 
 import argparse

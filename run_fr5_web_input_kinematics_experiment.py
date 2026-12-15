@@ -11,6 +11,7 @@ run_kinematics_experiment.py.
 import argparse
 import json
 import math
+import os
 import subprocess
 import sys
 from datetime import datetime
@@ -30,7 +31,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_ROOT = PROJECT_ROOT / "运动学实验结果"
 DEFAULT_SOURCE_ROOT = PROJECT_ROOT / "fr5_web_input_trajectories"
 KINEMATICS_SCRIPT = PROJECT_ROOT / "run_kinematics_experiment.py"
-DEFAULT_RUNNER_PYTHON = Path("/home/fengyeshan/swzoo/bin/python")
+DEFAULT_RUNNER_PYTHON = Path(
+    os.environ.get("FR5_KINEMATICS_PYTHON", sys.executable)
+).expanduser()
 
 
 def parse_six_floats(text: str, label: str) -> List[float]:

@@ -25,17 +25,15 @@ DEFAULT_CONFIG_PATH = SCRIPT_DIR / "config.json"
 
 DEFAULT_CONFIG = {
     "schema_version": 1,
-    "home_root": "/home/fengyeshan",
-    "launcher_rel": "my_python_project/fr5_launcher",
-    "web_project_rel": "my_python_project/frontend_kinematics_work/kinematics_web_8093",
-    "chrono_project_rel": "fr5_project",
+    "home_root": ".",
+    "launcher_rel": "fr5_launcher",
+    "web_project_rel": "frontend_kinematics_work/kinematics_web_8094",
+    "chrono_project_rel": ".",
     "web_python": "python3",
-    "python_path_rel": "swzoo/bin/python",
-    "migration_package_root_rel": "fr5_migration_packages",
+    "python_path_rel": "",
+    "migration_package_root_rel": "migration_packages",
     "include_rel_paths": [
-        "my_python_project",
-        "fr5_project",
-        "swzoo",
+        ".",
     ],
     "exclude_names": [
         ".git",
@@ -50,7 +48,7 @@ DEFAULT_CONFIG = {
         "*.swp",
         "*.tmp",
     ],
-    "web_port": 8093,
+    "web_port": 8094,
     "display_id": ":104",
     "vnc_port": 5901,
     "robot_ip": "192.168.58.2",
@@ -132,13 +130,22 @@ def save_raw_config(config_path: Path, config: dict) -> None:
         handle.write("\n")
 
 
-def as_path(value: str | os.PathLike[str]) -> Path:
-    return Path(os.path.expandvars(os.path.expanduser(str(value)))).resolve()
+def as_path(value: str | os.PathLike[str], base_dir: Path | None = None) -> Path:
+    path = Path(os.path.expandvars(os.path.expanduser(str(value))))
+    if not path.is_absolute() and base_dir is not None:
+        path = base_dir / path
+    return path.resolve()
 
 
 def resolve_config(raw: dict) -> ResolvedConfig:
-    home_root = as_path(raw["home_root"])
+    config_root = SCRIPT_DIR.parent
+    home_root = as_path(raw["home_root"], config_root)
     launcher_rel = raw["launcher_rel"]
+    python_path_rel = str(raw.get("python_path_rel", ""))
+    if python_path_rel:
+        python_path = home_root / python_path_rel
+    else:
+        python_path = Path(shutil.which(str(raw.get("web_python", "python3"))) or raw.get("web_python", "python3"))
     return ResolvedConfig(
         raw=raw,
         home_root=home_root,
@@ -146,7 +153,7 @@ def resolve_config(raw: dict) -> ResolvedConfig:
         web_project=home_root / raw["web_project_rel"],
         chrono_project=home_root / raw["chrono_project_rel"],
         web_python=str(raw.get("web_python", "python3")),
-        python_path=home_root / raw["python_path_rel"],
+        python_path=python_path,
         package_root=home_root / raw["migration_package_root_rel"],
         include_paths=tuple(home_root / rel for rel in raw["include_rel_paths"]),
         exclude_names=tuple(raw.get("exclude_names", [])),
@@ -268,7 +275,7 @@ def print_check_report(config: ResolvedConfig, include_docker: bool = False) -> 
         ("stop script", config.stop_script.is_file()),
         ("viewer start script", config.start_viewer_script.is_file()),
         ("viewer stop script", config.stop_viewer_script.is_file()),
-        ("python path", config.python_path.exists()),
+        ("python path", config.python_path.is_file() or safe_command_exists(config.web_python)),
         ("docker command", safe_command_exists("docker")),
         ("curl command", safe_command_exists("curl")),
     ]
@@ -590,7 +597,7 @@ def start_web(config: ResolvedConfig, extra_env: dict[str, str] | None = None) -
         "FR5_CHRONO_DISPLAY": config.display_id,
         "FR5_VNC_PORT": str(config.vnc_port),
         "FR5_WEB_PYTHON": config.web_python,
-        "FR5_KINEMATICS_PYTHON": str(config.python_path if config.python_path.exists() else Path(config.web_python)),
+        "FR5_KINEMATICS_PYTHON": str(config.python_path if config.python_path.is_file() else Path(config.web_python)),
         "FR5_CHRONO_PROJECT_ROOT": str(config.chrono_project),
     }
     if extra_env:
@@ -659,13 +666,13 @@ def build_parser() -> argparse.ArgumentParser:
     configure_parser.add_argument("--docker-image")
     configure_parser.add_argument("--include-rel-path", dest="include_rel_paths", action="append")
 
-    subparsers.add_parser("start", help="Start the 8093 web service.")
-    subparsers.add_parser("stop", help="Stop the 8093 web service.")
+    subparsers.add_parser("start", help="Start the configured web service.")
+    subparsers.add_parser("stop", help="Stop the configured web service.")
 
-    status_parser = subparsers.add_parser("status", help="Read the 8093 HTTP status.")
+    status_parser = subparsers.add_parser("status", help="Read the configured HTTP status.")
     status_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
 
-    logs_parser = subparsers.add_parser("logs", help="Print the tail of the 8093 log.")
+    logs_parser = subparsers.add_parser("logs", help="Print the tail of the configured log.")
     logs_parser.add_argument("-n", "--lines", type=int, default=80)
 
     export_parser = subparsers.add_parser("export", help="Create a migration package.")

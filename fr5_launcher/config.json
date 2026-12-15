@@ -1,16 +1,14 @@
 {
   "schema_version": 1,
-  "home_root": "/home/fengyeshan",
-  "launcher_rel": "my_python_project/fr5_launcher",
-  "web_project_rel": "my_python_project/frontend_kinematics_work/kinematics_web_8093",
-  "chrono_project_rel": "fr5_project",
+  "home_root": ".",
+  "launcher_rel": "fr5_launcher",
+  "web_project_rel": "frontend_kinematics_work/kinematics_web_8094",
+  "chrono_project_rel": ".",
   "web_python": "python3",
-  "python_path_rel": "swzoo/bin/python",
-  "migration_package_root_rel": "fr5_migration_packages",
+  "python_path_rel": "",
+  "migration_package_root_rel": "migration_packages",
   "include_rel_paths": [
-    "my_python_project",
-    "fr5_project",
-    "swzoo"
+    "."
   ],
   "exclude_names": [
     ".git",
@@ -25,7 +23,7 @@
     "*.swp",
     "*.tmp"
   ],
-  "web_port": 8093,
+  "web_port": 8094,
   "display_id": ":104",
   "vnc_port": 5901,
   "robot_ip": "192.168.58.2",

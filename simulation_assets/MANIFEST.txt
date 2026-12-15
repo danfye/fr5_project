@@ -1,0 +1,12 @@
+Archive: fr5_missing_from_github_20261210.zip
+Created by Codex from the local completed artifacts.
+GitHub baseline: danfye/fr5_project @ 29b8f18 (Publish FR5 Chrono Kinematics Lab)
+
+Included top-level paths:
+  fr5_rebuild/
+  source_inputs/
+  additional_results/运动学计算结果/
+  remote_materials/
+  README_打包说明.md
+
+The GitHub baseline contains the web frontend and analysis/control scripts, but no fr5_rebuild/ directory or these recovered simulation artifacts.

@@ -6,6 +6,7 @@ import select
 import signal
 import socket
 import subprocess
+import sys
 import time
 import uuid
 from http import HTTPStatus
@@ -27,9 +28,9 @@ KINEMATICS_SCRIPT = KINEMATICS_PROJECT_ROOT / "run_kinematics_experiment.py"
 FR5_WEB_INPUT_KINEMATICS_SCRIPT = (
     KINEMATICS_PROJECT_ROOT / "run_fr5_web_input_kinematics_experiment.py"
 )
-KINEMATICS_PYTHON = os.environ.get("FR5_KINEMATICS_PYTHON", "/home/fengyeshan/swzoo/bin/python")
+KINEMATICS_PYTHON = os.environ.get("FR5_KINEMATICS_PYTHON", sys.executable)
 CHRONO_PROJECT_ROOT = Path(
-    os.environ.get("FR5_CHRONO_PROJECT_ROOT", "/home/fengyeshan/fr5_project")
+    os.environ.get("FR5_CHRONO_PROJECT_ROOT", KINEMATICS_PROJECT_ROOT)
 ).resolve()
 NOVNC_ROOT = Path("/usr/share/novnc")
 DOCKER_IMAGE = os.environ.get("FR5_CHRONO_DOCKER_IMAGE", "chrono_gpu_ready:latest")

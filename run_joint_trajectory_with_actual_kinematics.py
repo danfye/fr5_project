@@ -12,8 +12,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from akai_fr_xmlrpc import AkaiFrXmlRPC
-from akai_fr_xmlrpc.fr_status import RobotStatusPkg
+try:
+    from akai_fr_xmlrpc import AkaiFrXmlRPC
+    from akai_fr_xmlrpc.fr_status import RobotStatusPkg
+except ImportError:
+    from fr5_rebuild.akai_fr_xmlrpc import AkaiFrXmlRPC
+    from fr5_rebuild.akai_fr_xmlrpc.fr_status import RobotStatusPkg
 
 from calculate_fr5_joint_centers_draft import (
     JOINT_NAMES,

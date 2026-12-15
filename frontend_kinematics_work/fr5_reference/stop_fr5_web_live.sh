@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd /home/fengyeshan/fr5_project
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="${PROJECT_DIR:-$(cd "${SCRIPT_DIR}/../.." && pwd)}"
+cd "${PROJECT_DIR}"
 
 PID_DIR="logs/novnc_pids"
 
@@ -33,6 +35,6 @@ stop_pid_file "x11vnc" "${PID_DIR}/x11vnc.pid"
 stop_pid_file "Xvfb" "${PID_DIR}/xvfb.pid"
 
 echo "Stopping stale project Chrono/Docker processes if any"
-pkill -f "/home/fengyeshan/fr5_project.*base_and_arm_7bodies_revolute_sensor_right" 2>/dev/null || true
+pkill -f "${PROJECT_DIR}.*base_and_arm_7bodies_revolute_sensor_right" 2>/dev/null || true
 
 echo "FR5 web/noVNC services stopped."

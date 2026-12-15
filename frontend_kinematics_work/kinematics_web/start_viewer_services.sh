@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd /home/fengyeshan/my_python_project/frontend_kinematics_work/kinematics_web
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${SCRIPT_DIR}"
 
 DISPLAY_ID="${DISPLAY_ID:-:104}"
 VNC_PORT="${VNC_PORT:-5901}"
