@@ -25,5 +25,10 @@ __pycache__/
 !/work/verified/web_run/simulation/chrono.log
 
 # Vendor course mirror (copyright: personal study only) — keep local, never commit.
+# The MIT-licensed SDK and examples are vendored in src/robot/vendor/ and docs/hardware/akai_fr_sdk_cases/.
 /docs/hardware/akai_fr_course/*
 !/docs/hardware/akai_fr_course/README.md
+
+# pip builds the vendored SDK in place; the build output is not source.
+/src/robot/vendor/*/build/
+/src/robot/vendor/*/*.egg-info/

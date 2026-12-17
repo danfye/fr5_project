@@ -1,31 +1,30 @@
 #!/usr/bin/env bash
-# Install the vendor SDK akai_fr_xmlrpc (pure Python, MIT-labelled, but distributed only
-# through the paid course) into the chosen Python, from the local, git-ignored case package.
+# Install the vendor SDK akai_fr_xmlrpc (pure Python, MIT licence, needs numpy) into the
+# chosen Python. The SDK is vendored in src/robot/vendor/akai_fr_xmlrpc, so normally this
+# runs as part of the standard environment setup (src/sim/environment.yml or the pip
+# requirements); use this script to (re)install it into an existing interpreter, e.g. after
+# editing the vendored copy.
 #
-# Usage: scripts/install_robot_sdk.sh [case-package.zip | extracted-case-dir]
-#   default: newest docs/hardware/akai_fr_course/sdk/*.zip
+# Usage: scripts/install_robot_sdk.sh [sdk-project-dir | case-package.zip | extracted-case-dir]
+#   default: src/robot/vendor/akai_fr_xmlrpc
 #   FR5_PYTHON selects the interpreter (default: python3).
-# See docs/hardware/实机控制依赖与配置说明.md for where to obtain the package.
+# See docs/hardware/实机控制依赖与配置说明.md.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-SDK_DIR="${REPO_ROOT}/docs/hardware/akai_fr_course/sdk"
 PYTHON_BIN="${FR5_PYTHON:-python3}"
 
-src="${1:-}"
-if [[ -z "${src}" ]]; then
-  src="$(ls -t "${SDK_DIR}"/*.zip 2>/dev/null | head -1 || true)"
-  [[ -n "${src}" ]] || { echo "No case package found in ${SDK_DIR}; pass the zip or extracted directory." >&2; exit 1; }
-fi
+src="${1:-${REPO_ROOT}/src/robot/vendor/akai_fr_xmlrpc}"
 
 if [[ -f "${src}" ]]; then
-  # Python's zipfile decodes the GBK file names that unzip would mangle.
-  case_dir="$("${PYTHON_BIN}" - "${src}" "${SDK_DIR}" <<'PY'
+  # A case-package zip from the course: extract it next to the zip. Python's zipfile
+  # decodes the GBK file names that unzip would mangle.
+  case_dir="$("${PYTHON_BIN}" - "${src}" <<'PY'
 import sys, zipfile
 from pathlib import Path
-archive, dest = Path(sys.argv[1]), Path(sys.argv[2]).resolve()
-dest.mkdir(parents=True, exist_ok=True)
+archive = Path(sys.argv[1]).resolve()
+dest = archive.parent
 top = None
 with zipfile.ZipFile(archive) as z:
     for info in z.infolist():
@@ -42,11 +41,12 @@ with zipfile.ZipFile(archive) as z:
 print(dest / top)
 PY
 )"
+  pkg_dir="${case_dir}/akai_fr_xmlrpc"
+elif [[ -f "${src}/setup.py" ]]; then
+  pkg_dir="${src}"
 else
-  case_dir="${src}"
+  pkg_dir="${src}/akai_fr_xmlrpc"
 fi
-
-pkg_dir="${case_dir}/akai_fr_xmlrpc"
 [[ -f "${pkg_dir}/setup.py" ]] || { echo "setup.py not found under ${pkg_dir}" >&2; exit 1; }
 
 echo "Installing akai_fr_xmlrpc from ${pkg_dir} into $("${PYTHON_BIN}" -c 'import sys; print(sys.executable)')"
