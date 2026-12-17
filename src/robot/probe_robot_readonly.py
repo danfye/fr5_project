@@ -27,7 +27,7 @@ try:
 except ImportError:
     sys.exit("akai_fr_xmlrpc is not installed; run scripts/install_robot_sdk.sh first.")
 
-from fr_state import read_field, wait_first_frame
+from fr_state import controller_time, layout_matches, read_field, wait_first_frame
 
 if "src/sim" in str(Path(akai_fr_xmlrpc.__file__)):
     sys.exit("Imported the src/sim stub instead of the vendor SDK; run outside src/sim.")
@@ -75,12 +75,13 @@ QUERIES = [
 STATE_FIELDS = [
     "robot_mode", "robot_state", "program_state", "main_code", "sub_code", "rbtEnableState",
     "EmergencyStop", "collisionState", "motion_done", "mc_queue_len", "tool", "user",
-    "ft_sensor_active",
+    "ft_sensor_active", "servoJCmdNum",
 ]
 STATE_ARRAYS = [
-    "jt_cur_pos", "actual_qd", "actual_qdd", "jt_cur_tor", "jointDriverTorque",
+    "jt_cur_pos", "actual_qd", "actual_qdd", "jt_cur_tor", "jt_tgt_tor", "jointDriverTorque",
     "jointDriverTemperature", "tl_cur_pos", "flange_cur_pos", "actual_TCP_Speed",
-    "actual_TCP_CmpSpeed", "ft_sensor_data", "ft_sensor_raw_data",
+    "actual_TCP_CmpSpeed", "ft_sensor_data", "ft_sensor_raw_data", "toolCoord", "wobjCoord",
+    "loadCog", "lastServoTarget",
 ]
 
 
@@ -122,7 +123,7 @@ def sample_state(robot: AkaiFrXmlRPC, seconds: float, period: float, csv_path: P
         return {"error": "no 20004 realtime state frame received within 3 s"}
     pkg = robot.robot_state_pkg
     widths = {name: len(getattr(pkg, name)) for name in STATE_ARRAYS}
-    header = ["t_s", "frame_cnt"] + STATE_FIELDS + [
+    header = ["t_s", "frame_cnt", "ctrl_time"] + STATE_FIELDS + [
         f"{name}[{i}]" for name in STATE_ARRAYS for i in range(widths[name])]
     not_sent = [f for f in STATE_FIELDS + STATE_ARRAYS if read_field(pkg, f) is None]
     rows, frames = [], []
@@ -130,7 +131,9 @@ def sample_state(robot: AkaiFrXmlRPC, seconds: float, period: float, csv_path: P
     while time.perf_counter() - t0 < seconds:
         pkg = robot.robot_state_pkg
         frames.append(int(pkg.frame_cnt))
-        row = [round(time.perf_counter() - t0, 4), int(pkg.frame_cnt)]
+        stamp = controller_time(pkg)
+        row = [round(time.perf_counter() - t0, 4), int(pkg.frame_cnt),
+               "" if stamp is None else "%04d-%02d-%02d %02d:%02d:%02d.%03d" % stamp]
         for f in STATE_FIELDS:
             value = read_field(pkg, f)
             row.append("" if value is None else value)
@@ -145,7 +148,8 @@ def sample_state(robot: AkaiFrXmlRPC, seconds: float, period: float, csv_path: P
         writer.writerows(rows)
     last = dict(zip(header, rows[-1])) if rows else {}
     return {"samples": len(rows), "distinct_frames": len(set(frames)), "csv": str(csv_path),
-            "data_len": int(pkg.data_len), "fields_not_sent": not_sent,
+            "data_len": int(pkg.data_len), "layout_matches": layout_matches(pkg),
+            "fields_not_sent": not_sent, "load_kg": read_field(pkg, "load"),
             "last": {k: to_jsonable(v) for k, v in last.items()}}
 
 

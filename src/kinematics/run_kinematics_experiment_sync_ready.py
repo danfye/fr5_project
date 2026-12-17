@@ -1,4 +1,5 @@
 import argparse
+import ctypes
 import json
 import shutil
 import sys
@@ -200,9 +201,10 @@ def _format_number_list(values, limit: int = 6) -> str:
 def _field_received(pkg, name: str) -> bool:
     """Return False when a 20004 field lies beyond the payload the controller sent.
 
-    The SDK struct follows controller software v3.9.5. Controller v3.9.4 sends a shorter
-    20004 payload (data_len=1229), so trailing fields such as rbtEnableState hold stale
-    buffer bytes. The struct starts with frame_head(2) + frame_cnt(1) + data_len(2).
+    With the vendored SDK (V20260424, matched to controller v3.9.4) every field is sent.
+    An SDK built for v3.9.5 has a longer struct, so its trailing fields such as
+    rbtEnableState would hold stale buffer bytes. The struct starts with
+    frame_head(2) + frame_cnt(1) + data_len(2).
     """
     descriptor = getattr(type(pkg), name, None)
     data_len = getattr(pkg, "data_len", None)
@@ -288,10 +290,34 @@ def print_robot_state_snapshot(label: str, arm: Optional[AkaiFrXmlRPC] = None, c
         print(f"控制器状态快照: {label} 暂无可用状态帧")
 
 
+def describe_layout_mismatch(pkg) -> Optional[str]:
+    """Describe a 20004 layout mismatch between the installed SDK and the controller.
+
+    A frame is 5 header bytes + data_len payload bytes + 2 checksum bytes. When the SDK
+    struct has another size it was built for another controller version, and every
+    field after the first difference is read from the wrong offset (V20260606 vs
+    controller v3.9.4 diverge after byte 582), so no state value can be trusted.
+    """
+    data_len = int(getattr(pkg, "data_len", 0) or 0)
+    if data_len <= 0:
+        return None
+    sdk_size = ctypes.sizeof(type(pkg))
+    frame_size = 5 + data_len + 2
+    if sdk_size == frame_size:
+        return None
+    return (
+        f"SDK 状态结构与控制器版本不匹配(SDK {sdk_size} 字节, 控制器帧 {frame_size} 字节)，"
+        "请用 scripts/install_robot_sdk.sh 安装仓库内的 SDK"
+    )
+
+
 def infer_servo_reject_reasons(arm: Optional[AkaiFrXmlRPC], collector=None) -> List[str]:
     pkg = None
     if arm is not None and getattr(arm, "_state_received", False):
         pkg = arm.robot_state_pkg
+        mismatch = describe_layout_mismatch(pkg)
+        if mismatch:
+            return [mismatch]
     elif collector is not None:
         pkg = getattr(collector, "last_status_pkg", None)
 

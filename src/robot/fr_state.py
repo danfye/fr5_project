@@ -1,17 +1,27 @@
 """Helpers for reading the SDK's 20004 realtime state buffer safely.
 
-The SDK struct ``RobotStatePkg`` follows controller software v3.9.5 (2673 bytes). Controller
-v3.9.4, as on the lab FR5, sends a shorter payload (``data_len`` = 1229), and the SDK copies
-the whole receive buffer into the struct, so fields past the payload (``rbtEnableState``,
-``jointDriverTorque``, ``jointDriverTemperature``, the date fields, ``servoJCmdNum``) hold
-stale bytes. ``read_field`` returns ``None`` for those instead of the stale value.
+The vendored SDK (src/robot/vendor/akai_fr_xmlrpc, case package V20260424) defines the
+20004 struct for controller software v3.9.4: 1236 bytes = 5-byte header + 1229-byte payload
++ 2-byte checksum. If the SDK and controller versions ever differ (for example the V20260606
+package, built for v3.9.5, against this controller), the SDK copies the whole receive buffer
+into a struct of the wrong size: fields past the payload hold stale bytes and fields after
+the first layout change are shifted. ``layout_matches`` detects that case and ``read_field``
+returns None for fields past the payload.
 """
 from __future__ import annotations
 
+import ctypes
 import time
 
-# frame_head (2) + frame_cnt (1) + data_len (2) precede the payload.
+# frame_head (2) + frame_cnt (1) + data_len (2) precede the payload; a 2-byte checksum follows.
 _HEADER_BYTES = 5
+_CHECKSUM_BYTES = 2
+
+
+def layout_matches(pkg) -> bool:
+    """True when the SDK struct size equals the packet the controller sent."""
+    data_len = int(getattr(pkg, "data_len", 0))
+    return data_len > 0 and ctypes.sizeof(type(pkg)) == _HEADER_BYTES + data_len + _CHECKSUM_BYTES
 
 
 def field_received(pkg, name: str) -> bool:
@@ -31,6 +41,16 @@ def read_field(pkg, name: str):
     if isinstance(value, (int, float)):
         return value
     return list(value)
+
+
+def controller_time(pkg):
+    """Controller timestamp of the frame as (year, month, day, hour, minute, second, ms).
+
+    The SDK field for the month is spelled ``mouth``. Returns None if not sent.
+    """
+    names = ("year", "mouth", "day", "hour", "minute", "second", "millisecond")
+    values = [read_field(pkg, n) for n in names]
+    return None if any(v is None for v in values) else tuple(int(v) for v in values)
 
 
 def wait_first_frame(robot, timeout: float = 3.0) -> bool:
