@@ -197,10 +197,24 @@ def _format_number_list(values, limit: int = 6) -> str:
     return "[" + ", ".join(f"{float(value):.6f}" for value in items) + "]"
 
 
+def _field_received(pkg, name: str) -> bool:
+    """Return False when a 20004 field lies beyond the payload the controller sent.
+
+    The SDK struct follows controller software v3.9.5. Controller v3.9.4 sends a shorter
+    20004 payload (data_len=1229), so trailing fields such as rbtEnableState hold stale
+    buffer bytes. The struct starts with frame_head(2) + frame_cnt(1) + data_len(2).
+    """
+    descriptor = getattr(type(pkg), name, None)
+    data_len = getattr(pkg, "data_len", None)
+    if descriptor is None or data_len is None or not hasattr(descriptor, "offset"):
+        return True
+    return descriptor.offset + descriptor.size <= 5 + int(data_len)
+
+
 def _state_value(pkg, *names, default=None):
     for name in names:
         if hasattr(pkg, name):
-            return getattr(pkg, name)
+            return getattr(pkg, name) if _field_received(pkg, name) else default
     return default
 
 
