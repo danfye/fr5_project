@@ -1,0 +1,279 @@
+{
+  "sdk": "1.0.0",
+  "args": {
+    "ip": "192.168.58.2",
+    "joint": "1",
+    "delta_deg": "5.0",
+    "global_speed": "10.0",
+    "vel": "100.0",
+    "hold_s": "1.0",
+    "period": "0.008",
+    "restore": "False",
+    "out_dir": "None"
+  },
+  "started": "2026-12-17T17:13:17",
+  "events": [
+    [
+      "move_out_start",
+      2.0122
+    ],
+    [
+      "move_out_done",
+      2.7645
+    ],
+    [
+      "move_back_start",
+      3.7647
+    ],
+    [
+      "move_back_done",
+      4.5174
+    ]
+  ],
+  "state_before": {
+    "robot_mode": 1,
+    "robot_state": 1,
+    "rbtEnableState": 64,
+    "main_code": 0,
+    "sub_code": 0,
+    "EmergencyStop": 0,
+    "collisionState": 0,
+    "motion_done": 1,
+    "ft_sensor_active": 1
+  },
+  "q0": [
+    6.549809455871582,
+    -59.4399528503418,
+    35.73994064331055,
+    -67.67969512939453,
+    -85.86957550048828,
+    -136.23939514160156
+  ],
+  "target": [
+    11.549809455871582,
+    -59.4399528503418,
+    35.73994064331055,
+    -67.67969512939453,
+    -85.86957550048828,
+    -136.23939514160156
+  ],
+  "tool": 1,
+  "user": 0,
+  "state_ready": {
+    "robot_mode": 0,
+    "robot_state": 1,
+    "rbtEnableState": 64,
+    "main_code": 0,
+    "sub_code": 0,
+    "EmergencyStop": 0,
+    "collisionState": 0,
+    "motion_done": 1,
+    "ft_sensor_active": 1
+  },
+  "q_end": [
+    6.545240879058838,
+    -59.4399528503418,
+    35.739723205566406,
+    -67.67969512939453,
+    -85.86957550048828,
+    -136.23939514160156
+  ],
+  "final_error_deg": [
+    -0.0046,
+    0.0,
+    -0.0002,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "samples": 498,
+  "stats": {
+    "jt_cur_pos[0]": {
+      "min": 6.5452,
+      "max": 11.5548
+    },
+    "jt_cur_pos[1]": {
+      "min": -59.4404,
+      "max": -59.4393
+    },
+    "jt_cur_pos[2]": {
+      "min": 35.7397,
+      "max": 35.7404
+    },
+    "jt_cur_pos[3]": {
+      "min": -67.6804,
+      "max": -67.6795
+    },
+    "jt_cur_pos[4]": {
+      "min": -85.8702,
+      "max": -85.8691
+    },
+    "jt_cur_pos[5]": {
+      "min": -136.2398,
+      "max": -136.2392
+    },
+    "actual_qd[0]": {
+      "min": -12.8138,
+      "max": 12.9008
+    },
+    "actual_qd[1]": {
+      "min": -0.0653,
+      "max": 0.0435
+    },
+    "actual_qd[2]": {
+      "min": -0.0653,
+      "max": 0.0435
+    },
+    "actual_qd[3]": {
+      "min": -0.0435,
+      "max": 0.0435
+    },
+    "actual_qd[4]": {
+      "min": -0.0435,
+      "max": 0.0653
+    },
+    "actual_qd[5]": {
+      "min": -0.0435,
+      "max": 0.0435
+    },
+    "actual_qdd[0]": {
+      "min": -87.0204,
+      "max": 124.0041
+    },
+    "actual_qdd[1]": {
+      "min": -8.702,
+      "max": 6.5265
+    },
+    "actual_qdd[2]": {
+      "min": -8.702,
+      "max": 6.5265
+    },
+    "actual_qdd[3]": {
+      "min": -8.702,
+      "max": 8.702
+    },
+    "actual_qdd[4]": {
+      "min": -6.5265,
+      "max": 10.8776
+    },
+    "actual_qdd[5]": {
+      "min": -8.702,
+      "max": 8.702
+    },
+    "jt_cur_tor[0]": {
+      "min": -0.106,
+      "max": 0.115
+    },
+    "jt_cur_tor[1]": {
+      "min": -0.254,
+      "max": -0.241
+    },
+    "jt_cur_tor[2]": {
+      "min": -0.183,
+      "max": -0.176
+    },
+    "jt_cur_tor[3]": {
+      "min": -0.0298,
+      "max": -0.0237
+    },
+    "jt_cur_tor[4]": {
+      "min": 0.0051,
+      "max": 0.0122
+    },
+    "jt_cur_tor[5]": {
+      "min": -0.0016,
+      "max": 0.0022
+    },
+    "tl_cur_pos[0]": {
+      "min": -668.3114,
+      "max": -648.2258
+    },
+    "tl_cur_pos[1]": {
+      "min": -258.3529,
+      "max": -200.7604
+    },
+    "tl_cur_pos[2]": {
+      "min": 384.6747,
+      "max": 384.6923
+    },
+    "tl_cur_pos[3]": {
+      "min": 176.06,
+      "max": 176.0619
+    },
+    "tl_cur_pos[4]": {
+      "min": -1.8579,
+      "max": -1.8565
+    },
+    "tl_cur_pos[5]": {
+      "min": -37.102,
+      "max": -32.092
+    },
+    "flange_cur_pos[0]": {
+      "min": -665.2545,
+      "max": -646.4478
+    },
+    "flange_cur_pos[1]": {
+      "min": -243.6268,
+      "max": -186.2468
+    },
+    "flange_cur_pos[2]": {
+      "min": 579.4689,
+      "max": 579.488
+    },
+    "flange_cur_pos[3]": {
+      "min": -178.139,
+      "max": -178.1374
+    },
+    "flange_cur_pos[4]": {
+      "min": -3.9379,
+      "max": -3.9359
+    },
+    "flange_cur_pos[5]": {
+      "min": -127.2298,
+      "max": -122.2198
+    },
+    "actual_TCP_CmpSpeed[0]": {
+      "min": 0.0,
+      "max": 156.957
+    },
+    "actual_TCP_CmpSpeed[1]": {
+      "min": 0.0,
+      "max": 12.8999
+    },
+    "ft_sensor_data[0]": {
+      "min": -0.2,
+      "max": -0.0
+    },
+    "ft_sensor_data[1]": {
+      "min": 0.0,
+      "max": 0.2
+    },
+    "ft_sensor_data[2]": {
+      "min": -0.6,
+      "max": -0.4
+    },
+    "ft_sensor_data[3]": {
+      "min": -0.0056,
+      "max": 0.01
+    },
+    "ft_sensor_data[4]": {
+      "min": -0.0056,
+      "max": -0.0
+    },
+    "ft_sensor_data[5]": {
+      "min": -0.03,
+      "max": -0.03
+    }
+  },
+  "state_after": {
+    "robot_mode": 0,
+    "robot_state": 1,
+    "rbtEnableState": 64,
+    "main_code": 0,
+    "sub_code": 0,
+    "EmergencyStop": 0,
+    "collisionState": 0,
+    "motion_done": 1,
+    "ft_sensor_active": 1
+  }
+}

@@ -1,0 +1,59 @@
+运动学集合实验元数据
+
+状态: done
+创建时间: 2026-12-17 17:17:38
+实验名称: sjtu01_j2_raise_15deg
+输出目录: /home/fengyeshan/why/fr5/work/运动学实验结果/sjtu01_j2_raise_15deg_20261217_171738
+执行模式: full
+轨迹来源: existing
+轨迹类型: trapezoid
+运动学模型: calculate_fr5_joint_centers_chrono_cad.py 已确认关节中心模型；关节中心采用旋转轴与连杆中心线交点，J3 符号约定与 Chrono web-control 保持一致。
+力矩采集: 未采集
+
+轨迹参数
+轨迹文件: /home/fengyeshan/why/fr5/work/运动学实验结果/sjtu01_j2_raise_15deg_20261217_171738/trajectory.txt
+已有轨迹原始路径: /home/fengyeshan/why/fr5/work/fr5_web_input_trajectories/sjtu01_j2_raise_15deg_20261217_171737.txt
+起点: [6.545, -59.44, 35.74, -67.68, -85.87, -136.24]
+终点: [6.545, -74.215006, 35.74, -67.68, -85.87, -136.24]
+角度变化量: [0.0, -14.775006000000005, 0.0, 0.0, 0.0, 0.0]
+时间输入方式: (已有轨迹)
+加速时间 s: None
+匀速时间 s: None
+减速时间 s: None
+总时间 s: None
+采样周期 s: 0.008
+
+机械臂执行参数
+机械臂 IP: 192.168.58.2
+全局速度百分比: 10.0
+MoveJ 到起点速度: 100.0
+是否跳过 MoveJ 到起点: False
+是否跳过工具坐标系配置: False
+等待启动文件: (无)
+等待启动文件超时 s: 30.0
+ServoJ cmdT: 0.008
+平滑窗口: 15
+
+轨迹统计
+轨迹点数量: 751
+轨迹起点: [6.545, -59.44, 35.74, -67.68, -85.87, -136.24]
+轨迹终点: [6.545, -74.215006, 35.74, -67.68, -85.87, -136.24]
+理论时长 s: 6.000000
+软限位检查: 已通过
+
+输出文件
+理想关节角图片: /home/fengyeshan/why/fr5/work/运动学实验结果/sjtu01_j2_raise_15deg_20261217_171738/ideal_joint_angles.png
+理论运动学 CSV: /home/fengyeshan/why/fr5/work/运动学实验结果/sjtu01_j2_raise_15deg_20261217_171738/theoretical_joint_centers.csv
+理论关节中心合速度图: /home/fengyeshan/why/fr5/work/运动学实验结果/sjtu01_j2_raise_15deg_20261217_171738/theoretical_joint_center_speeds.png
+理论关节中心 XYZ 速度分量目录: /home/fengyeshan/why/fr5/work/运动学实验结果/sjtu01_j2_raise_15deg_20261217_171738/theoretical_joint_center_velocity_components
+实际运动学 CSV: /home/fengyeshan/why/fr5/work/运动学实验结果/sjtu01_j2_raise_15deg_20261217_171738/actual_joint_centers_and_velocities.csv
+理论/实际对比目录: /home/fengyeshan/why/fr5/work/运动学实验结果/sjtu01_j2_raise_15deg_20261217_171738/comparison
+
+实机结果
+采集样本数: 624
+最终实际关节角: [6.545023441314697, -74.21558380126953, 35.73994064331055, -67.67991638183594, -85.86979675292969, -136.23960876464844]
+目标终点: [6.545, -74.215006, 35.74, -67.68, -85.87, -136.24]
+终点误差 actual-target deg: [2.344131469733668e-05, -0.0005778012695287771, -5.935668945511452e-05, 8.361816406932121e-05, 0.00020324707031704747, 0.00039123535157159495]
+最终关节角读取错误: (无)
+ServoMoveEnd 错误: (无)
+运动/采集错误: (无)

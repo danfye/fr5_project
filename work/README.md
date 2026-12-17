@@ -10,6 +10,7 @@
 | `verified/chrono_run/` | 历史 Chrono 仿真验证输出（`state.json`、`latest.jpg`、CSV） |
 | `verified/additional_results/` | 补充包中的已确认模型关节中心结果 |
 | `verified/joint_check.png`、`verified/FR5仿真演示.mp4` | 关节检查图与仿真演示视频 |
+| `verified/real_arm_20261217/` | 2026-12-17 sjtu01 实机联调证据：只读探针、J1 小幅运动、J2 运动学实验（见目录内 README） |
 | `remote_materials/` | 原开发机远程仿真的视频和截图（2026-11） |
 | `samples/` | 示例轨迹文件 |
 
@@ -23,6 +24,8 @@
 | `logs/` | 网页服务日志和 PID（`scripts/run_local.sh`、`start_kinematics_web.sh`、启动器） |
 | `fr5_web_input_trajectories/` | 前端风格输入生成的轨迹 `.txt` 与元数据 |
 | `运动学实验结果/`、`运动学计算结果/`、`运动学实际结果/`、`运动学对比结果/`、`理想运动状况/`、`实际运动状况/`、`力矩数据与图像/` | `src/kinematics/` 与 `src/robot/` 的命令行脚本 |
+| `robot_probe/`、`robot_motion/` | `src/robot/probe_robot_readonly.py`、`motion_smoke_test.py` |
+| `sjtu01_runs/` | 从 sjtu01 拷回的实机运行输出 |
 | `migration_packages/` | 启动器导出的迁移包 |
 | `archive/` | 原始补充包 zip 等归档 |
 

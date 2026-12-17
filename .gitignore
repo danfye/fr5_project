@@ -23,3 +23,7 @@ __pycache__/
 
 # Historical verification log bundled with the recovered archive.
 !/work/verified/web_run/simulation/chrono.log
+
+# Vendor course mirror (copyright: personal study only) — keep local, never commit.
+/docs/hardware/akai_fr_course/*
+!/docs/hardware/akai_fr_course/README.md

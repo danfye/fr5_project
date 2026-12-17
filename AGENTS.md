@@ -5,11 +5,12 @@
 This directory is the Git repository root (restructured 2026-12-16; the pre-restructure snapshot is tag `pre-restructure-20261216`). The top level keeps only `README.md`, `机械臂理论力学实验.md`, this file, and four directories:
 
 - `src/kinematics/`: trajectory generation, theory kinematics, comparisons, and experiment orchestration. Modules import each other by name, so keep them in one directory. Filename prefixes describe roles: `generate_*.py` creates trajectories, `calculate_*.py` computes joint-center kinematics, `compare_*.py` produces comparisons, and `run_*.py` orchestrates experiments.
-- `src/robot/`: standalone real-arm control and telemetry probes (need the vendor `akai_fr_xmlrpc` SDK).
+- `src/robot/`: standalone real-arm control and telemetry probes (need the vendor `akai_fr_xmlrpc` SDK, installed with `scripts/install_robot_sdk.sh`). Read 20004 state fields through `fr_state.read_field`: controller v3.9.4 does not send the fields the SDK (v3.9.5 layout) places after byte 1229.
 - `src/sim/`: recovered virtual simulation, web adapter (`web_server.py`), SDK stub, STL/STEP assets, the vendored Chrono 8 runtime, and the unit tests.
 - `src/web/`: the maintained 8094 page. `src/launcher/`: launcher and migration packages.
 - `scripts/`: all shell start/stop/install scripts and systemd templates.
 - `docs/`: categorized docs; `docs/README.md` indexes them and maps old paths to new ones. Simulation/render work is logged in `docs/sim_render/工作日志.md`.
+- `docs/hardware/akai_fr_course/`: local-only mirror of the vendor course and SDK case package. It is copyrighted (personal study only) and git-ignored except its README; never commit or push its contents, and never copy course passwords or share links into tracked docs.
 - `work/`: all results. Only `work/verified/`, `work/remote_materials/`, `work/samples/`, and `work/README.md` are versioned; every other runtime output (`web_runs/`, `kinematics_results/`, `logs/`, `运动学*结果/`, …) is ignored.
 
 Code derives the repository root from its own location (`Path(__file__).resolve().parents[2]` in `src/*/`, `${SCRIPT_DIR}/..` in `scripts/`); keep new outputs under `work/`.
@@ -33,7 +34,7 @@ Target Python 3.8+ with four-space, PEP 8-style formatting. Prefer type hints, `
 
 ## Testing Guidelines
 
-Files named `test_*.py` in `src/robot/` are hardware or telemetry probes, not unit tests; never run them without a connected, cleared arm. The unit tests are `src/sim/test_*.py`. For changes, compile touched modules, run their `--help` path, and exercise theory-only or virtual Chrono workflows before hardware. Record commands and results in the pull request. Do not commit logs, caches, or generated experiment output.
+Files named `test_*.py` in `src/robot/` are hardware or telemetry probes, not unit tests; never run them without a connected, cleared arm. The real arm is wired to the lab host sjtu01 (`ssh_01`, project copy `~/why/fr5`, Python `~/why/miniforge3/envs/fr5-local`); run `src/robot/probe_robot_readonly.py` (read-only) before any motion, and follow `docs/hardware/实机控制依赖与配置说明.md`. The unit tests are `src/sim/test_*.py`. For changes, compile touched modules, run their `--help` path, and exercise theory-only or virtual Chrono workflows before hardware. Record commands and results in the pull request. Do not commit logs, caches, or generated experiment output.
 
 ## Commit & Pull Request Guidelines
 

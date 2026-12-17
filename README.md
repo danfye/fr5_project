@@ -2,7 +2,7 @@
 
 面向法奥 FR5 六轴协作机械臂的理论力学教学实验平台。项目提供轨迹生成、理论运动学、
 虚拟仿真（Project Chrono 8 刚体/约束模型 + PyBullet 离屏渲染）、理论与仿真对比，以及浏览器实验页面（端口 8094）；
-另保留原有的实机控制与遥测脚本（本机未启用实机控制）。
+实机部分已在实验室主机 sjtu01 上接通真实 FR5，并完成了一次运动学实验（见 [FR5实机联调报告](docs/hardware/FR5实机联调报告_20261217.md)）。
 
 实验设计见 [机械臂理论力学实验.md](机械臂理论力学实验.md)，全部文档见 [docs/README.md](docs/README.md)。
 
@@ -11,8 +11,8 @@
 | 实验 | 内容 | 仓库现状 |
 | --- | --- | --- |
 | 实验一（静力学） | 末端力系的简化与平衡验证（六维力传感器） | 尚未开发 |
-| 实验二（运动学） | 机械臂上给定点 J4 的位置、速度、加速度 | 8094 页面支持理论计算、虚拟仿真和答题判定；实机联动脚本保留，但本机未启用 |
-| 实验三（动力学） | 挖沙装置在不同工况下的挖掘力和力矩 | 尚未开发；`src/robot/` 中的关节力矩读取脚本可作参考 |
+| 实验二（运动学） | 机械臂上给定点 J4 的位置、速度、加速度 | 8094 页面支持理论计算、虚拟仿真和答题判定；实机实验已在 sjtu01 上用命令行跑通（`full` 模式），网页暂不能控制实机 |
+| 实验三（动力学） | 挖沙装置在不同工况下的挖掘力和力矩 | 尚未开发；实机已能读出关节力矩（单位待标定）和六维力传感器的力与力矩 |
 
 **教学提示**：加速度题可能选中停转瞬间的差分峰值（问题 P-1）。讲解方案 1 的匀速圆周运动时，请取 1–9 s 区间，详见[项目审查报告](docs/sim_render/项目审查报告_20261215.md)。
 
@@ -25,14 +25,14 @@
 ├── AGENTS.md                 编码代理（Codex/Claude 等）的仓库约定
 ├── src/                      代码
 │   ├── kinematics/           轨迹生成、理论运动学、理论/实际对比、实验编排（各脚本按模块名互相导入）
-│   ├── robot/                实机控制与遥测探针（需厂商 SDK akai_fr_xmlrpc，会驱动真实机械臂）
+│   ├── robot/                实机控制与遥测：只读探针、小幅运动检查、旧脚本（需厂商 SDK akai_fr_xmlrpc，部分会驱动真实机械臂）
 │   ├── sim/                  恢复版虚拟仿真：网页适配器、simulate.py、Chrono 模型、渲染、碰撞、单元测试
 │   │   ├── akai_fr_xmlrpc/   SDK 替身（只用于理论流程，尝试连接实机时报错）
 │   │   ├── assets/           STL 网格、geometry.json；step/ 为原始 STEP 模型
 │   │   └── vendor/chrono8/   随仓库分发的 Project Chrono 8.0 最小运行库（BSD-3-Clause）
 │   ├── web/                  8094 实验页面（app.py、templates/、static/、assets/）
 │   └── launcher/             启动器与迁移包工具（fr5_launcher.py、config.json）
-├── scripts/                  启停与安装脚本：run_local.sh、start_kinematics_web.sh、fr5ctl.sh、systemd 模板等
+├── scripts/                  启停与安装脚本：run_local.sh、start_kinematics_web.sh、fr5ctl.sh、install_robot_sdk.sh、systemd 模板等
 ├── docs/                     分类文档：experiments、hardware、sim_render、frontend、planning、tools、history
 └── work/                     结果：verified/、remote_materials/、samples/ 入库；其余运行产物不入库
 ```
@@ -126,7 +126,7 @@ python3 src/launcher/fr5_launcher.py check
 | Project Chrono 8.0（PyChrono） | 随仓库提供 | `src/sim/vendor/chrono8/`，Linux x86_64 + CPython 3.12；不兼容时用 `preview` 引擎，重建方法见[仿真模块说明](docs/sim_render/仿真模块说明.md) |
 | FreeCAD / OpenCASCADE | 可选 | 只有用 `src/sim/extract_step.py` 从 STEP 重新导出网格时才需要 |
 | Docker / Xvfb / x11vnc / noVNC | 不需要 | 仅历史 C++ Chrono 链路（`FR5_USE_RECOVERY=0`）使用 |
-| 厂商 SDK `akai_fr_xmlrpc` | 未安装 | 实机控制必需，需向厂商或原开发机获取，见[实机控制依赖与配置说明](docs/hardware/实机控制依赖与配置说明.md) |
+| 厂商 SDK `akai_fr_xmlrpc` | 实机控制必需，不入库 | 课程案例包受版权约束，放在本机 `docs/hardware/akai_fr_course/sdk/`，用 `scripts/install_robot_sdk.sh` 安装，见[实机控制依赖与配置说明](docs/hardware/实机控制依赖与配置说明.md) |
 
 Python 依赖文件都在 `src/sim/`，覆盖整个仓库（kinematics、sim、web、robot）：
 
@@ -145,6 +145,8 @@ Python 依赖文件都在 `src/sim/`，覆盖整个仓库（kinematics、sim、w
 `src/robot/` 和 `src/kinematics/` 中的部分脚本会驱动真实 FR5 机械臂（默认 IP `192.168.58.2`）。
 恢复版网页服务明确拒绝实机控制。运行实机脚本前，必须安装厂商 SDK，确认机械臂周围无人、无障碍、
 急停可用，并核对关节限位、速度参数和工具坐标；建议先做理论计算和虚拟仿真，再上实机。
+先用只读探针 `src/robot/probe_robot_readonly.py` 检查状态，运行前检查清单见
+[实机控制依赖与配置说明](docs/hardware/实机控制依赖与配置说明.md)。
 
 ## 版本库
 
@@ -154,4 +156,4 @@ Python 依赖文件都在 `src/sim/`，覆盖整个仓库（kinematics、sim、w
   `pre-restructure-20261216`，旧路径与新路径的对照见 [docs/README.md](docs/README.md)。
 - 入库内容：源码、脚本、文档、STL/STEP 模型、Chrono 最小运行库（含许可证），以及 `work/verified` 中的验证证据。
   运行日志、仿真帧、理论结果、缓存和迁移包都不入库。
-- 原始 C++ Chrono 工程、Docker 镜像和厂商 SDK 不在仓库中，属于已记录的外部依赖。
+- 原始 C++ Chrono 工程、Docker 镜像、厂商 SDK 和法奥课程镜像不在仓库中，属于已记录的外部依赖；课程镜像受版权条款约束，只保留在本机（见 [docs/hardware/akai_fr_course/README.md](docs/hardware/akai_fr_course/README.md)）。
