@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "home_root": ".",
+  "launcher_rel": "src/launcher",
+  "web_project_rel": "src/web",
+  "chrono_project_rel": ".",
+  "web_python": "python3",
+  "python_path_rel": "",
+  "migration_package_root_rel": "work/migration_packages",
+  "include_rel_paths": [
+    "."
+  ],
+  "exclude_names": [
+    ".git",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".omc",
+    ".omx",
+    ".claude",
+    ".codex",
+    ".agents"
+  ],
+  "exclude_globs": [
+    "*.pyc",
+    "*.pyo",
+    "*.swp",
+    "*.tmp"
+  ],
+  "web_port": 8094,
+  "display_id": ":104",
+  "vnc_port": 5901,
+  "robot_ip": "192.168.58.2",
+  "docker_image": "chrono_gpu_ready:latest"
+}

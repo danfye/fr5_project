@@ -1,0 +1,29 @@
+# work/：结果与运行产物
+
+本目录存放所有结果。只有下列子目录纳入版本库，其余都是本机运行产物，被 `.gitignore` 忽略。
+
+## 入库内容
+
+| 目录 | 内容 |
+| --- | --- |
+| `verified/web_run/` | 补充包中的历史网页验证运行（理论、仿真、学生观察图） |
+| `verified/chrono_run/` | 历史 Chrono 仿真验证输出（`state.json`、`latest.jpg`、CSV） |
+| `verified/additional_results/` | 补充包中的已确认模型关节中心结果 |
+| `verified/joint_check.png`、`verified/FR5仿真演示.mp4` | 关节检查图与仿真演示视频 |
+| `remote_materials/` | 原开发机远程仿真的视频和截图（2026-11） |
+| `samples/` | 示例轨迹文件 |
+
+## 本机运行产物（不入库）
+
+| 目录 | 由谁写入 |
+| --- | --- |
+| `web_runs/<jobId>/` | 8094 页面虚拟仿真（`src/sim/simulate.py`） |
+| `kinematics_results/<实验名>_<jobId>_<时间戳>/` | 8094 页面理论计算 |
+| `kinematics_job_logs/`、`sync_job_logs/` | 8094 后端任务日志 |
+| `logs/` | 网页服务日志和 PID（`scripts/run_local.sh`、`start_kinematics_web.sh`、启动器） |
+| `fr5_web_input_trajectories/` | 前端风格输入生成的轨迹 `.txt` 与元数据 |
+| `运动学实验结果/`、`运动学计算结果/`、`运动学实际结果/`、`运动学对比结果/`、`理想运动状况/`、`实际运动状况/`、`力矩数据与图像/` | `src/kinematics/` 与 `src/robot/` 的命令行脚本 |
+| `migration_packages/` | 启动器导出的迁移包 |
+| `archive/` | 原始补充包 zip 等归档 |
+
+需要长期保存的结果，请整理后放入 `verified/` 再提交，并在 [docs/sim_render/工作日志.md](../docs/sim_render/工作日志.md) 记录来源与验证情况。

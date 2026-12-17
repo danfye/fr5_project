@@ -10,28 +10,16 @@ __pycache__/
 .agents/
 .codex/
 .omc/
+.omx/
+.claude/
 
-fr5_web_input_trajectories/
-力矩数据与图像/
-实际运动状况/
-理想运动状况/
-运动学实际结果/
-运动学实验结果/
-运动学对比结果/
-运动学计算结果/
-
-# Recovered archive evidence kept under version control (generated roots stay ignored).
-!simulation_assets/additional_results/运动学计算结果/
-!simulation_assets/additional_results/运动学计算结果/**
-
-frontend_kinematics_work/*/logs/
-frontend_kinematics_work/*/web_runs/
-frontend_kinematics_work/*/kinematics_results/
-frontend_kinematics_work/*/kinematics_job_logs/
-frontend_kinematics_work/*/sync_job_logs/
-
-fr5_rebuild/logs/
-fr5_rebuild/web_runs/
+# Runtime outputs all live under work/ and stay local. Only curated evidence,
+# historical materials and samples are versioned.
+/work/*
+!/work/README.md
+!/work/verified/
+!/work/remote_materials/
+!/work/samples/
 
 # Historical verification log bundled with the recovered archive.
-!fr5_rebuild/verified_web_run/simulation/chrono.log
+!/work/verified/web_run/simulation/chrono.log
