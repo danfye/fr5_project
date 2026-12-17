@@ -1,0 +1,376 @@
+{
+  "sdk": "1.0.0",
+  "args": {
+    "ip": "192.168.58.2",
+    "joint": "1",
+    "delta_deg": "5.0",
+    "global_speed": "10.0",
+    "vel": "100.0",
+    "hold_s": "1.0",
+    "period": "0.008",
+    "restore": "True",
+    "out_dir": "None"
+  },
+  "started": "2026-12-17T18:35:45",
+  "events": [
+    [
+      "move_out_start",
+      2.0086
+    ],
+    [
+      "move_out_done",
+      2.7608
+    ],
+    [
+      "move_back_start",
+      3.761
+    ],
+    [
+      "move_back_done",
+      4.5134
+    ]
+  ],
+  "state_before": {
+    "robot_mode": 1,
+    "robot_state": 1,
+    "rbtEnableState": 0,
+    "main_code": 0,
+    "sub_code": 0,
+    "EmergencyStop": 0,
+    "collisionState": 0,
+    "motion_done": 1,
+    "ft_sensor_active": 1
+  },
+  "layout_matches": true,
+  "q0": [
+    6.545240879058838,
+    -59.43342590332031,
+    35.7434196472168,
+    -67.67926025390625,
+    -85.86804962158203,
+    -136.238525390625
+  ],
+  "target": [
+    11.545240879058838,
+    -59.43342590332031,
+    35.7434196472168,
+    -67.67926025390625,
+    -85.86804962158203,
+    -136.238525390625
+  ],
+  "tool": 1,
+  "user": 0,
+  "state_ready": {
+    "robot_mode": 0,
+    "robot_state": 1,
+    "rbtEnableState": 1,
+    "main_code": 0,
+    "sub_code": 0,
+    "EmergencyStop": 0,
+    "collisionState": 0,
+    "motion_done": 1,
+    "ft_sensor_active": 1
+  },
+  "q_end": [
+    6.541325092315674,
+    -59.43364334106445,
+    35.742984771728516,
+    -67.67882537841797,
+    -85.86827087402344,
+    -136.23829650878906
+  ],
+  "final_error_deg": [
+    -0.0039,
+    -0.0002,
+    -0.0004,
+    0.0004,
+    -0.0002,
+    0.0002
+  ],
+  "samples": 443,
+  "stats": {
+    "jt_cur_pos[0]": {
+      "min": 6.5411,
+      "max": 11.548
+    },
+    "jt_cur_pos[1]": {
+      "min": -59.4343,
+      "max": -59.433
+    },
+    "jt_cur_pos[2]": {
+      "min": 35.7423,
+      "max": 35.7447
+    },
+    "jt_cur_pos[3]": {
+      "min": -67.6871,
+      "max": -67.6619
+    },
+    "jt_cur_pos[4]": {
+      "min": -85.8811,
+      "max": -85.8563
+    },
+    "jt_cur_pos[5]": {
+      "min": -136.2387,
+      "max": -136.2363
+    },
+    "actual_qd[0]": {
+      "min": -13.945,
+      "max": 11.3779
+    },
+    "actual_qd[1]": {
+      "min": -0.0653,
+      "max": 0.0435
+    },
+    "actual_qd[2]": {
+      "min": -0.0435,
+      "max": 0.0653
+    },
+    "actual_qd[3]": {
+      "min": -0.174,
+      "max": 0.3916
+    },
+    "actual_qd[4]": {
+      "min": -0.2828,
+      "max": 0.2828
+    },
+    "actual_qd[5]": {
+      "min": -0.0435,
+      "max": 0.0653
+    },
+    "actual_qdd[0]": {
+      "min": -293.6939,
+      "max": 276.2898
+    },
+    "actual_qdd[1]": {
+      "min": -8.702,
+      "max": 6.5265
+    },
+    "actual_qdd[2]": {
+      "min": -8.702,
+      "max": 6.5265
+    },
+    "actual_qdd[3]": {
+      "min": -17.4041,
+      "max": 15.2286
+    },
+    "actual_qdd[4]": {
+      "min": -26.1061,
+      "max": 15.2286
+    },
+    "actual_qdd[5]": {
+      "min": -6.5265,
+      "max": 6.5265
+    },
+    "jt_cur_tor[0]": {
+      "min": -0.1,
+      "max": 0.081
+    },
+    "jt_cur_tor[1]": {
+      "min": -0.312,
+      "max": 0.0
+    },
+    "jt_cur_tor[2]": {
+      "min": -0.164,
+      "max": 0.0
+    },
+    "jt_cur_tor[3]": {
+      "min": -0.0678,
+      "max": 0.001
+    },
+    "jt_cur_tor[4]": {
+      "min": -0.0016,
+      "max": 0.0435
+    },
+    "jt_cur_tor[5]": {
+      "min": -0.0115,
+      "max": 0.001
+    },
+    "jt_tgt_tor[0]": {
+      "min": -0.176,
+      "max": 0.174
+    },
+    "jt_tgt_tor[1]": {
+      "min": -0.452,
+      "max": -0.445
+    },
+    "jt_tgt_tor[2]": {
+      "min": -0.213,
+      "max": -0.21
+    },
+    "jt_tgt_tor[3]": {
+      "min": -0.0234,
+      "max": -0.0211
+    },
+    "jt_tgt_tor[4]": {
+      "min": 0.0,
+      "max": 0.0013
+    },
+    "jt_tgt_tor[5]": {
+      "min": -0.001,
+      "max": 0.0
+    },
+    "jointDriverTorque[0]": {
+      "min": -0.1,
+      "max": 0.081
+    },
+    "jointDriverTorque[1]": {
+      "min": -0.312,
+      "max": 0.0
+    },
+    "jointDriverTorque[2]": {
+      "min": -0.164,
+      "max": 0.0
+    },
+    "jointDriverTorque[3]": {
+      "min": -0.0678,
+      "max": 0.001
+    },
+    "jointDriverTorque[4]": {
+      "min": -0.0016,
+      "max": 0.0435
+    },
+    "jointDriverTorque[5]": {
+      "min": -0.0115,
+      "max": 0.001
+    },
+    "jointDriverTemperature[0]": {
+      "min": 34.0,
+      "max": 34.4
+    },
+    "jointDriverTemperature[1]": {
+      "min": 34.2,
+      "max": 34.5
+    },
+    "jointDriverTemperature[2]": {
+      "min": 33.6,
+      "max": 34.1
+    },
+    "jointDriverTemperature[3]": {
+      "min": 42.3,
+      "max": 42.8
+    },
+    "jointDriverTemperature[4]": {
+      "min": 43.2,
+      "max": 43.7
+    },
+    "jointDriverTemperature[5]": {
+      "min": 46.1,
+      "max": 46.5
+    },
+    "tl_cur_pos[0]": {
+      "min": -668.3367,
+      "max": -648.2651
+    },
+    "tl_cur_pos[1]": {
+      "min": -258.2873,
+      "max": -200.6912
+    },
+    "tl_cur_pos[2]": {
+      "min": 384.5372,
+      "max": 384.5991
+    },
+    "tl_cur_pos[3]": {
+      "min": 176.0535,
+      "max": 176.0888
+    },
+    "tl_cur_pos[4]": {
+      "min": -1.8703,
+      "max": -1.8634
+    },
+    "tl_cur_pos[5]": {
+      "min": -37.1073,
+      "max": -32.1004
+    },
+    "flange_cur_pos[0]": {
+      "min": -665.3135,
+      "max": -646.5219
+    },
+    "flange_cur_pos[1]": {
+      "min": -243.5634,
+      "max": -186.2095
+    },
+    "flange_cur_pos[2]": {
+      "min": 579.3392,
+      "max": 579.3917
+    },
+    "flange_cur_pos[3]": {
+      "min": -178.1322,
+      "max": -178.1255
+    },
+    "flange_cur_pos[4]": {
+      "min": -3.9442,
+      "max": -3.9091
+    },
+    "flange_cur_pos[5]": {
+      "min": -127.2354,
+      "max": -122.2287
+    },
+    "actual_TCP_Speed[0]": {
+      "min": -56.3538,
+      "max": 47.1252
+    },
+    "actual_TCP_Speed[1]": {
+      "min": -130.7526,
+      "max": 160.2158
+    },
+    "actual_TCP_Speed[2]": {
+      "min": -1.3733,
+      "max": 0.8453
+    },
+    "actual_TCP_Speed[3]": {
+      "min": -0.235,
+      "max": 0.5051
+    },
+    "actual_TCP_Speed[4]": {
+      "min": -0.1637,
+      "max": 0.0787
+    },
+    "actual_TCP_Speed[5]": {
+      "min": -13.9462,
+      "max": 11.3583
+    },
+    "actual_TCP_CmpSpeed[0]": {
+      "min": 0.0,
+      "max": 169.8379
+    },
+    "actual_TCP_CmpSpeed[1]": {
+      "min": 0.0,
+      "max": 13.9455
+    },
+    "ft_sensor_data[0]": {
+      "min": -0.3,
+      "max": -0.2
+    },
+    "ft_sensor_data[1]": {
+      "min": 0.0,
+      "max": 0.3
+    },
+    "ft_sensor_data[2]": {
+      "min": -0.4,
+      "max": -0.1
+    },
+    "ft_sensor_data[3]": {
+      "min": -0.0084,
+      "max": 0.0
+    },
+    "ft_sensor_data[4]": {
+      "min": -0.0156,
+      "max": -0.0056
+    },
+    "ft_sensor_data[5]": {
+      "min": -0.03,
+      "max": -0.03
+    }
+  },
+  "state_after": {
+    "robot_mode": 1,
+    "robot_state": 1,
+    "rbtEnableState": 0,
+    "main_code": 0,
+    "sub_code": 0,
+    "EmergencyStop": 0,
+    "collisionState": 0,
+    "motion_done": 1,
+    "ft_sensor_active": 1
+  }
+}

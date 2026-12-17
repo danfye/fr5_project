@@ -2,7 +2,8 @@
 
 面向法奥 FR5 六轴协作机械臂的理论力学教学实验平台。项目提供轨迹生成、理论运动学、
 虚拟仿真（Project Chrono 8 刚体/约束模型 + PyBullet 离屏渲染）、理论与仿真对比，以及浏览器实验页面（端口 8094）；
-实机部分已在实验室主机 sjtu01 上接通真实 FR5，并完成了一次运动学实验（见 [FR5实机联调报告](docs/hardware/FR5实机联调报告_20261217.md)）。
+实机部分已在实验室主机 sjtu01 上接通真实 FR5，并完成了一次运动学实验（见 [FR5实机联调报告](docs/hardware/FR5实机联调报告_20261217.md)）；
+可以读出的物理量及其含义、单位和准确性见 [FR5实机物理量手册](docs/hardware/FR5实机物理量手册.md)。
 
 实验设计见 [机械臂理论力学实验.md](机械臂理论力学实验.md)，全部文档见 [docs/README.md](docs/README.md)。
 
@@ -25,7 +26,8 @@
 ├── AGENTS.md                 编码代理（Codex/Claude 等）的仓库约定
 ├── src/                      代码
 │   ├── kinematics/           轨迹生成、理论运动学、理论/实际对比、实验编排（各脚本按模块名互相导入）
-│   ├── robot/                实机控制与遥测：只读探针、小幅运动检查、旧脚本（需厂商 SDK akai_fr_xmlrpc，部分会驱动真实机械臂）
+│   ├── robot/                实机控制与遥测：只读探针、小幅运动检查、旧脚本（部分会驱动真实机械臂）
+│   │   └── vendor/akai_fr_xmlrpc/  厂商 SDK（MIT，案例包 V20260424，与控制器 v3.9.4 匹配，含本地补丁）
 │   ├── sim/                  恢复版虚拟仿真：网页适配器、simulate.py、Chrono 模型、渲染、碰撞、单元测试
 │   │   ├── akai_fr_xmlrpc/   SDK 替身（只用于理论流程，尝试连接实机时报错）
 │   │   ├── assets/           STL 网格、geometry.json；step/ 为原始 STEP 模型
@@ -64,7 +66,7 @@ python3.12 -m venv ~/.venvs/fr5 && . ~/.venvs/fr5/bin/activate
 python3 -m pip install -r src/sim/requirements-lock.txt
 ```
 
-依赖文件的分工见下文[依赖](#依赖)。
+两种方式都会一并安装仓库自带的机械臂 SDK `akai_fr_xmlrpc`。依赖文件的分工见下文[依赖](#依赖)。
 
 ### 3. 启动
 
@@ -126,7 +128,7 @@ python3 src/launcher/fr5_launcher.py check
 | Project Chrono 8.0（PyChrono） | 随仓库提供 | `src/sim/vendor/chrono8/`，Linux x86_64 + CPython 3.12；不兼容时用 `preview` 引擎，重建方法见[仿真模块说明](docs/sim_render/仿真模块说明.md) |
 | FreeCAD / OpenCASCADE | 可选 | 只有用 `src/sim/extract_step.py` 从 STEP 重新导出网格时才需要 |
 | Docker / Xvfb / x11vnc / noVNC | 不需要 | 仅历史 C++ Chrono 链路（`FR5_USE_RECOVERY=0`）使用 |
-| 厂商 SDK `akai_fr_xmlrpc` | 实机控制必需，不入库 | 课程案例包受版权约束，放在本机 `docs/hardware/akai_fr_course/sdk/`，用 `scripts/install_robot_sdk.sh` 安装，见[实机控制依赖与配置说明](docs/hardware/实机控制依赖与配置说明.md) |
+| 厂商 SDK `akai_fr_xmlrpc` | 随仓库提供 | `src/robot/vendor/akai_fr_xmlrpc/`（MIT，与控制器 v3.9.4 匹配），随上面的依赖一起安装；单独重装用 `scripts/install_robot_sdk.sh`。见[实机控制依赖与配置说明](docs/hardware/实机控制依赖与配置说明.md) |
 
 Python 依赖文件都在 `src/sim/`，覆盖整个仓库（kinematics、sim、web、robot）：
 
@@ -156,4 +158,5 @@ Python 依赖文件都在 `src/sim/`，覆盖整个仓库（kinematics、sim、w
   `pre-restructure-20261216`，旧路径与新路径的对照见 [docs/README.md](docs/README.md)。
 - 入库内容：源码、脚本、文档、STL/STEP 模型、Chrono 最小运行库（含许可证），以及 `work/verified` 中的验证证据。
   运行日志、仿真帧、理论结果、缓存和迁移包都不入库。
-- 原始 C++ Chrono 工程、Docker 镜像、厂商 SDK 和法奥课程镜像不在仓库中，属于已记录的外部依赖；课程镜像受版权条款约束，只保留在本机（见 [docs/hardware/akai_fr_course/README.md](docs/hardware/akai_fr_course/README.md)）。
+- 厂商 SDK 和各章示例（MIT）已入库：`src/robot/vendor/akai_fr_xmlrpc/`、`docs/hardware/akai_fr_sdk_cases/`。
+- 原始 C++ Chrono 工程、Docker 镜像和法奥课程文章不在仓库中，属于已记录的外部依赖；课程文章受版权条款约束，只保留在本机（见 [docs/hardware/akai_fr_course/README.md](docs/hardware/akai_fr_course/README.md)）。
