@@ -25,7 +25,7 @@ python3 src/kinematics/run_kinematics_experiment.py --help
 python3 src/launcher/fr5_launcher.py check
 ```
 
-Run the web UI with `FR5_BACKGROUND=1 scripts/run_local.sh` (stop with `scripts/stop_local.sh`), or `scripts/start_kinematics_web.sh`, then open `http://127.0.0.1:8094/`. Dependencies are listed in `src/sim/requirements.txt`. There is no build system or configured `pytest` suite; the 13 `unittest` tests live in `src/sim/`. Use compilation, unit tests, CLI help, and a local web smoke check (see `docs/sim_render/本机运行与复现手册.md`) as baseline validation.
+Run the web UI with `FR5_BACKGROUND=1 scripts/run_local.sh` (stop with `scripts/stop_local.sh`), or `scripts/start_kinematics_web.sh`, then open `http://127.0.0.1:8094/`. Python dependencies live in `src/sim/`: `requirements.txt` (direct dependencies, lower bounds), `requirements-lock.txt` (exact versions tested together), and `environment.yml` (conda-forge, prebuilt, no compiler). When adding or upgrading a dependency, change all three and regenerate the lock file as its header describes. There is no build system or configured `pytest` suite; the 13 `unittest` tests live in `src/sim/`. Use compilation, unit tests, CLI help, and a local web smoke check (see `docs/sim_render/本机运行与复现手册.md`) as baseline validation.
 
 ## Coding Style & Naming Conventions
 

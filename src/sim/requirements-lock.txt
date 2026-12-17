@@ -1,0 +1,22 @@
+# Exact versions tested together; install with
+#   python3 -m pip install -r src/sim/requirements-lock.txt
+# Resolved from requirements.txt on 2026-12-17 in a clean CPython 3.12.2 venv
+# (Ubuntu 22.04 x86_64) and verified with the src/sim unit tests and the
+# docs/sim_render/本机运行与复现手册.md web smoke check (Chrono + theory-only).
+# Regenerate after changing requirements.txt: create a clean 3.12 venv, run
+#   pip install -r src/sim/requirements.txt
+#   pip freeze --exclude pip --exclude setuptools --exclude wheel
+# re-run those checks, then replace the pins below.
+# pybullet has no CPython 3.12 wheel on PyPI and is built from source.
+contourpy==1.4.0
+cycler==0.12.1
+fonttools==4.69.1
+kiwisolver==1.5.1
+matplotlib==3.11.2
+numpy==2.5.5
+packaging==26.4
+pillow==13.0.0
+pybullet==3.2.7
+pyparsing==3.3.4
+python-dateutil==4.0.0
+tzdata==2026.6

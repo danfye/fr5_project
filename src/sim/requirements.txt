@@ -1,5 +1,11 @@
+# Direct third-party dependencies of the whole repository
+# (src/kinematics, src/sim, src/web, src/robot). Lower bounds only.
+# For a reproducible install use requirements-lock.txt (versions tested together).
+#
+# Needs CPython 3.12 on Linux x86_64 for the bundled Chrono 8 runtime (vendor/chrono8).
+# PyPI ships no CPython 3.12 wheel for pybullet, so pip builds it from source:
+# install gcc/g++ and the Python 3.12 headers first, or use environment.yml (prebuilt).
 numpy>=1.24
 matplotlib>=3.7
-pandas>=2.0
 Pillow>=10.0
 pybullet>=3.2.7

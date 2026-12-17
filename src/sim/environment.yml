@@ -1,12 +1,15 @@
+# Conda environment for the whole repository. Every package is a prebuilt
+# conda-forge binary, so no compiler is needed. Python stays at 3.12 because the
+# bundled Chrono 8 runtime (vendor/chrono8) was built for CPython 3.12.
+#   conda env create -f src/sim/environment.yml
+#   conda activate fr5-local
 name: fr5-local
 channels:
   - conda-forge
+  - nodefaults
 dependencies:
   - python=3.12
   - numpy>=1.24
-  - matplotlib>=3.7
-  - pandas>=2.0
+  - matplotlib-base>=3.7
   - pillow>=10.0
-  - pip
-  - pip:
-      - pybullet>=3.2.7
+  - pybullet>=3.25

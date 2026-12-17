@@ -39,13 +39,40 @@
 
 ## 快速开始
 
-在仓库根目录执行：
+### 1. 环境要求
+
+- Linux x86_64，glibc ≥ 2.34（Ubuntu 22.04、Debian 12 或更新版本）。
+- CPython 3.12：随仓库提供的 Chrono 8 运行库只为 3.12 编译。Ubuntu 22.04 自带 Python 3.10，请用下面的 conda 方式；
+  Ubuntu 24.04 自带 3.12，两种方式都可以。
+- 其他平台或 Python 版本只能用 `FR5_SIM_ENGINE=preview`（PyBullet 预览，不含 Chrono 模型），未实测。
+
+### 2. 安装 Python 依赖（二选一，在仓库根目录执行）
+
+方式 A：conda（推荐）。全部是 conda-forge 预编译包，不需要编译器，新建环境约 1 分钟。
 
 ```bash
-python3 -m pip install -r src/sim/requirements.txt   # 已有依赖时可跳过
+conda env create -f src/sim/environment.yml
+conda activate fr5-local
+```
+
+方式 B：pip + venv。PyPI 没有 Python 3.12 的 pybullet 预编译包，pip 会从源码编译，
+需要 gcc/g++ 和 Python 3.12 头文件（12 核机器编译约 1 分钟）。
+
+```bash
+sudo apt install build-essential python3.12-dev python3.12-venv   # Ubuntu 24.04 示例
+python3.12 -m venv ~/.venvs/fr5 && . ~/.venvs/fr5/bin/activate
+python3 -m pip install -r src/sim/requirements-lock.txt
+```
+
+依赖文件的分工见下文[依赖](#依赖)。
+
+### 3. 启动
+
+```bash
 FR5_BACKGROUND=1 scripts/run_local.sh                 # 默认监听 127.0.0.1:8094
 ```
 
+脚本使用当前环境的 `python3`；不激活环境时，用 `FR5_PYTHON=/path/to/python` 指定解释器。
 用浏览器打开 <http://127.0.0.1:8094/>。页面提供理论计算和虚拟仿真，不会连接真实机械臂。停止服务：
 
 ```bash
@@ -95,11 +122,23 @@ python3 src/launcher/fr5_launcher.py check
 
 | 依赖 | 状态 | 说明 |
 | --- | --- | --- |
-| numpy / matplotlib / pandas / Pillow / PyBullet | 必需 | 见 `src/sim/requirements.txt`（conda 用户可用 `environment.yml`） |
+| numpy / matplotlib / Pillow / PyBullet | 必需 | 安装方式见[快速开始](#快速开始)，依赖文件分工见下表 |
 | Project Chrono 8.0（PyChrono） | 随仓库提供 | `src/sim/vendor/chrono8/`，Linux x86_64 + CPython 3.12；不兼容时用 `preview` 引擎，重建方法见[仿真模块说明](docs/sim_render/仿真模块说明.md) |
 | FreeCAD / OpenCASCADE | 可选 | 只有用 `src/sim/extract_step.py` 从 STEP 重新导出网格时才需要 |
 | Docker / Xvfb / x11vnc / noVNC | 不需要 | 仅历史 C++ Chrono 链路（`FR5_USE_RECOVERY=0`）使用 |
 | 厂商 SDK `akai_fr_xmlrpc` | 未安装 | 实机控制必需，需向厂商或原开发机获取，见[实机控制依赖与配置说明](docs/hardware/实机控制依赖与配置说明.md) |
+
+Python 依赖文件都在 `src/sim/`，覆盖整个仓库（kinematics、sim、web、robot）：
+
+| 文件 | 内容 | 用途 |
+| --- | --- | --- |
+| `environment.yml` | conda-forge 预编译包，Python 固定 3.12 | conda 安装，不需要编译器 |
+| `requirements-lock.txt` | 实测通过的全部包的精确版本（含间接依赖） | pip 安装，结果可复现 |
+| `requirements.txt` | 直接依赖及最低版本 | 升级依赖时重新生成锁定文件的输入 |
+
+新增或升级依赖时，三个文件一起改：先改 `requirements.txt` 和 `environment.yml`，再按 `requirements-lock.txt`
+开头的方法在干净的 Python 3.12 venv 中重新生成锁定文件，跑通单元测试和[本机运行与复现手册](docs/sim_render/本机运行与复现手册.md)
+中的网页检查后一起提交。
 
 ## 实机安全
 
