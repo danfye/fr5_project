@@ -1,7 +1,7 @@
 # FR5 机械臂理论力学实验平台
 
 面向法奥 FR5 六轴协作机械臂的理论力学教学实验平台。项目提供轨迹生成、理论运动学、
-虚拟仿真（Project Chrono 8 刚体/约束模型 + PyBullet 离屏渲染）、理论与仿真对比，以及浏览器实验页面（端口 8094）；
+虚拟仿真（Project Chrono 8 求解电机驱动的 CAD 装配体运动学 + PyBullet 离屏渲染）、理论与仿真对比，以及浏览器实验页面（端口 8094）；
 实机部分已在实验室主机 sjtu01 上接通真实 FR5，并完成了一次运动学实验（见 [FR5实机联调报告](docs/hardware/FR5实机联调报告_20261217.md)）；
 可以读出的物理量及其含义、单位和准确性见 [FR5实机物理量手册](docs/hardware/FR5实机物理量手册.md)。
 
@@ -31,7 +31,7 @@
 │   │   └── experiments/kinematics/  实验二：理论、实测、数据记录表 4.2-1～4.2-7、理论与平台对比，运行入口 run / web_input
 │   ├── robot/                实机工具：只读探针、小幅运动检查、MoveJ 到指定角度
 │   │   └── vendor/akai_fr_xmlrpc/  厂商 SDK（MIT，案例包 V20260424，与控制器 v3.9.4 匹配，含本地补丁）
-│   ├── sim/                  恢复版虚拟仿真：网页适配器、simulate.py、Chrono 模型、渲染、碰撞、单元测试
+│   ├── sim/                  恢复版虚拟仿真：网页适配器、simulate.py、Chrono 模型与运动学求解（chrono_solve.py）、渲染、碰撞、单元测试
 │   │   ├── akai_fr_xmlrpc/   SDK 替身（只用于理论流程，尝试连接实机时报错）
 │   │   ├── assets/           STL 网格、geometry.json；step/ 为原始 STEP 模型
 │   │   └── vendor/chrono8/   随仓库分发的 Project Chrono 8.0 最小运行库（BSD-3-Clause）
@@ -101,7 +101,7 @@ python3 -m fr5lab.experiments.kinematics.web_input \
   --start-times 0,0,0,0,0,0 --end-times 0,1,0,0,0,0 --duration 2
 ```
 
-结果默认写入 `work/运动学实验结果/`：理论 CSV 与图，以及指导书 §4.2 的数据记录表 `tables_4_2.md`（表 4.2-1～4.2-7，默认目标点 J4，`--point`、`--table-time` 可改）。完整的复现步骤和基准值见[本机运行与复现手册](docs/sim_render/本机运行与复现手册.md)。
+结果默认写入 `work/运动学实验结果/`：理论 CSV 与图，以及指导书 §4.2 的数据记录表 `tables_4_2.md`（表 4.2-1～4.2-7，默认目标点 J4，`--point`、`--table-time` 可改）。加 `--chrono` 时再用 Chrono 8 求解同一轨迹，写出 `chrono_joint_centers.csv`，在 `comparison/` 中与理论对比，没有实测时数据记录表的平台列取仿真值；Chrono 需要 Linux x86_64、glibc ≥ 2.34、CPython 3.12，失败只给出警告。完整的复现步骤和基准值见[本机运行与复现手册](docs/sim_render/本机运行与复现手册.md)。
 
 ## 引擎与配置
 
@@ -121,7 +121,7 @@ python3 -m fr5lab.experiments.kinematics.run --help
 python3 src/launcher/fr5_launcher.py check
 ```
 
-`tests/` 共 73 项：fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，文件读写，数据记录表的手算对照，理论与平台的滞后和误差，20004 分帧与读取、按控制器时间的实测运动学、ServoJ 定时与停顿，以及用本地虚拟控制器跑通的 full 模式流程，均不需要机械臂），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，约 13 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 11 项单元测试；未能导入 PyChrono 时约束测试跳过。
+`tests/` 共 77 项：fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，文件读写，数据记录表的手算对照，理论与平台的滞后和误差，`--chrono` 的对比、失败处理和参数冲突，20004 分帧与读取、按控制器时间的实测运动学、ServoJ 定时与停顿，以及用本地虚拟控制器跑通的 full 模式流程，均不需要机械臂），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，约 13 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 19 项单元测试，其中 Chrono 求解 7 项（与基点法理论对照、快速运动、大位姿、不收敛报错、命令行输出）；未能导入 PyChrono 时 8 项 Chrono 测试跳过（`tests/` 中 1 项）。
 `src/robot/` 里的脚本是实机工具（只读探针、冒烟测试、MoveJ），不属于单元测试，不要在未连接并清空工作空间的机械臂时运行。
 
 ## 依赖

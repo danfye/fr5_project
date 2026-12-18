@@ -35,7 +35,7 @@
 | 8094 后端启动、页面与静态资源 | 可用 | `scripts/run_local.sh` 或 `scripts/start_kinematics_web.sh` 启动恢复版适配器 |
 | 页面布局渲染 | 可用 | 无头 Chrome 截图核对，页面标题显示 `Chrono 8 刚体/FK` |
 | 理论计算（theory-only） | 可用 | SDK 替身随仓库提供，流程不连接机械臂 |
-| PyChrono 8 仿真 | 可用 | 最小核心运行库、库文件和许可证随仓库 `src/sim/vendor/chrono8/` 提供；`test_chrono_model` 通过 |
+| PyChrono 8 仿真 | 可用 | 最小核心运行库、库文件和许可证随仓库 `src/sim/vendor/chrono8/` 提供；Chrono 求解与基点法理论一致（`test_chrono_solve`，2026-12-18） |
 | PyBullet 预览仿真 | 可用 | 指定 `FR5_SIM_ENGINE=preview` 已验证，原生库加载失败时需手动指定 |
 | 理论/仿真图片与 CSV 输出 | 可用 | 输出 `state.json`、`latest.jpg`、三类 CSV 和 PNG |
 | 答题解锁 | 可用 | 位置错答未解锁，三类正确输入均解锁；零加速度答案不再通过（P-1 已修复） |
@@ -49,19 +49,21 @@
 浏览器 http://127.0.0.1:8094/
   └─ src/sim/web_server.py（复用 src/web 的 8094 前端，适配理论/虚拟仿真）
        ├─ POST /api/start ──> simulate.py --engine chrono|preview
-       │     ├─ fr5lab（关节中心模型、基点法），输出时换算到 Chrono 坐标系；kinematics.py 只管渲染几何
-       │     ├─ chrono_model.py（Chrono 8 刚体 + 6 个转动副，仅作位姿/约束模型）
+       │     ├─ chrono 引擎：chrono_solve.py + chrono_model.py（CAD 装配体的 6 个关节为转角电机，
+       │     │  按关节运动驱动，Chrono 8 求解关节中心的位置、速度和加速度）
+       │     ├─ preview 引擎：fr5lab 基点法解析值
+       │     │  （两种引擎的 kinematics.csv 都换算到 Chrono 坐标系；kinematics.py 只管渲染几何）
        │     ├─ collision.py（NumPy 使用预先导出的有向包围盒筛查重叠）
        │     ├─ render.py（PyBullet 软件渲染 960×540 画面）
        │     └─ 输出 work/web_runs/<job>/：state.json, latest.jpg, kinematics.csv,
        │        joint_velocity.csv, joint_acceleration.csv, joint_velocity.png,
-       │        joint_acceleration.png
+       │        joint_acceleration.png；chrono 引擎另写 chrono_joint_centers.csv（基坐标系，109 列）
        └─ POST /api/kinematics/start ──> python3 -m fr5lab.experiments.kinematics.web_input --mode theory-only
              └─ 输出 work/kinematics_results/<name>/：theoretical_joint_centers.csv,
                 ideal_joint_angles.png, theoretical_joint_center_speeds.png, tables_4_2.md, metadata.txt 等
 ```
 
-Chrono 引擎只创建刚体和转动副并同步位姿，不做动力学积分；惯量是占位参数。
+Chrono 引擎在每个采样时刻按关节角、角速度和角加速度驱动六个转角电机，求解位置和速度约束，加速度取 t ± 2 ms、t ± 4 ms 求得速度的四点差分（四阶精度）；这是运动学求解，不做动力学积分（惯量是占位参数）。关节角速度不超过 180°/s 时，与基点法理论相差在 1e-4 mm、2e-4 mm/s、1e-3 mm/s² 以内。页面标题仍显示 `Chrono 8 刚体/FK`，阶段 6 整理网页适配器时更正。
 仿真画面由 PyBullet 离屏渲染，不需要 Xvfb、VNC 或 Docker。历史原始链路（`app.py` 的
 `docker run chrono_gpu_ready` + Xvfb + noVNC）仍保留在代码中，仅在 `FR5_USE_RECOVERY=0` 时启用。
 

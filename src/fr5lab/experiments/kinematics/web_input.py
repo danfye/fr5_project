@@ -119,6 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--smooth-window", type=int, default=None, help="理论/实际对比平滑窗口。")
     parser.add_argument("--point", default=None, help="传给集合脚本：数据记录表的目标点，默认 J4。")
     parser.add_argument("--table-time", type=float, default=None, help="传给集合脚本：数据记录表的时刻 t_k（s）。")
+    parser.add_argument("--chrono", action="store_true", help="传给集合脚本：再用 Chrono 8 求解同一轨迹并加入对比。")
     return parser
 
 
@@ -200,6 +201,8 @@ def build_run_arguments(args: argparse.Namespace, trajectory_path: Path, rates_p
         command.extend(["--point", args.point])
     if args.table_time is not None:
         command.extend(["--table-time", f"{args.table_time:.9g}"])
+    if args.chrono:
+        command.append("--chrono")
     return command
 
 

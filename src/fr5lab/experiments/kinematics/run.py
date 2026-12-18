@@ -4,13 +4,16 @@
 
 The trajectory is a generated synchronous trapezoid or an existing 8 ms ``.txt`` (with
 its analytic rates CSV when available). Every run writes the theory CSV and plots and
-the tables 4.2-1 to 4.2-7. ``--mode full`` then drives the arm with ServoJ, records the
-20004 state, and writes the measured results, the comparison with errors, and the
-tables again with the measured column.
+the tables 4.2-1 to 4.2-7. ``--chrono`` also solves the trajectory with Chrono 8
+(``src/sim/chrono_solve.py``, in a separate process because the bundled Chrono needs
+Linux x86_64, glibc >= 2.34 and CPython 3.12) and compares it with the theory. ``--mode full`` then
+drives the arm with ServoJ, records the 20004 state, and writes the measured results, the
+comparison with errors, and the tables again with the measured column.
 """
 import argparse
 import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -61,6 +64,10 @@ TRAJECTORY_RATES_FILE = "trajectory_rates.csv"
 # The arm follows the last ServoJ point for about 0.2 s; keep recording that long and more.
 RECORD_TAIL_S = 0.5
 PARALLEL_8083_CSV = "actual_8083_joint_angles.csv"
+CHRONO_SOLVER = PROJECT_ROOT / "src" / "sim" / "chrono_solve.py"
+CHRONO_CSV = "chrono_joint_centers.csv"  # chrono_solve.CSV_NAME; that module needs Chrono to import
+CHRONO_TIMEOUT_S = 600.0
+CHRONO_SUMMARY_PREFIX = "Chrono 求解"  # first word of chrono_solve's summary line
 
 
 class Terminated(Exception):
@@ -129,6 +136,9 @@ class ExperimentConfig:
     wait_for_start_file: Optional[Path] = None
     wait_timeout: float = 30.0
     parallel_8083: bool = False
+    chrono: bool = False
+    # What the Chrono solve did: its summary line, or why it failed.
+    chrono_status: Optional[str] = None
     point: str = "J4"
     table_time: Optional[float] = None
     lag_s: Optional[float] = None
@@ -348,6 +358,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--table-time", type=float, default=None, help="数据记录表的时刻 t_k（s）；默认取目标点明显运动区间的中点。"
     )
     parser.add_argument(
+        "--chrono",
+        action="store_true",
+        help=f"再用 Chrono 8 求解同一轨迹（src/sim/chrono_solve.py），写出 {CHRONO_CSV} 并加入对比；"
+        "没有实测时数据记录表的平台列取仿真值。Chrono 需要 Linux x86_64、glibc ≥ 2.34、CPython 3.12，失败只给出警告。",
+    )
+    parser.add_argument(
         "--parallel-8083",
         action="store_true",
         help="同时用旧的 8083 采集器记录关节角，只用于阶段 3 的一次并行核对。",
@@ -395,6 +411,7 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
         wait_for_start_file=args.wait_for_start_file.expanduser() if args.wait_for_start_file else None,
         wait_timeout=args.wait_timeout,
         parallel_8083=args.parallel_8083,
+        chrono=args.chrono,
         point=args.point,
         table_time=args.table_time,
     )
@@ -409,6 +426,9 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
         raise ValueError("平滑窗口必须大于 0。")
     if config.wait_timeout <= 0:
         raise ValueError("等待启动文件超时时间必须大于 0。")
+    if config.chrono and config.wait_for_start_file is not None:
+        # The solve runs before the motion and would shift the arm's start against the simulation's.
+        raise ValueError("--chrono 不能和 --wait-for-start-file 同时使用。")
 
     if config.trajectory_source == "existing":
         raw_path = args.existing_trajectory
@@ -689,17 +709,70 @@ def save_actual_results_if_possible(config: ExperimentConfig, motion_result: Mot
     )
 
 
-def generate_comparison_results(config: ExperimentConfig, theoretical_csv: Path, actual_csv: Path) -> Path:
+def solve_with_chrono(config: ExperimentConfig) -> Optional[Path]:
+    """Run the Chrono solve on trajectory.txt and its rates; None, with the reason in ``chrono_status``, if it fails."""
+    out = config.output_dir / CHRONO_CSV
+    command = [
+        sys.executable, str(CHRONO_SOLVER),
+        "--trajectory", str(config.output_dir / "trajectory.txt"),
+        "--rates", str(config.output_dir / TRAJECTORY_RATES_FILE),
+        "--out", str(out),
+    ]
+    print("Chrono 8 求解轨迹中…", flush=True)
+    config.chrono_status = "求解中（未完成）"
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=CHRONO_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        completed = None
+        reason = f"超过 {CHRONO_TIMEOUT_S:.0f} s 未完成"
+    else:
+        output = (completed.stderr or completed.stdout).strip().splitlines()
+        reason = output[-1] if output else f"退出码 {completed.returncode}"
+    if completed is None or completed.returncode != 0 or not out.exists():
+        config.chrono_status = f"失败（{reason}）"
+        print(f"警告：Chrono 求解失败，只保留理论结果：{reason}", flush=True)
+        return None
+    summary = [line for line in completed.stdout.splitlines() if line.startswith(CHRONO_SUMMARY_PREFIX)]
+    config.chrono_status = summary[0] if summary else "完成"
+    print(config.chrono_status, flush=True)
+    return out
+
+
+def add_chrono_solve(config: ExperimentConfig, planned: JointTrajectory,
+                     theoretical_csv: Path) -> Tuple[Optional[Path], Optional[Path]]:
+    """Chrono CSV and its comparison with the theory, and the tables' 仿真 column; (None, None) after a warning on failure."""
+    try:
+        chrono_csv = solve_with_chrono(config)
+        if chrono_csv is None:
+            return None, None
+        comparison_dir = generate_comparison_results(config, theoretical_csv, chrono_csv, None)
+        write_kinematics_tables(config.output_dir, planned, config.point, config.table_time,
+                                read_kinematics_csv(chrono_csv), "仿真", 0.0)
+        return chrono_csv, comparison_dir
+    except Terminated:
+        raise
+    except Exception as error:
+        config.chrono_status = f"失败（{type(error).__name__}: {error}）"
+        print(f"警告：Chrono 结果处理失败，只保留理论结果：{error}", flush=True)
+        write_kinematics_tables(config.output_dir, planned, config.point, config.table_time)
+        return None, None
+
+
+def generate_comparison_results(config: ExperimentConfig, theoretical_csv: Path, chrono_csv: Optional[Path],
+                                actual_csv: Optional[Path]) -> Path:
+    """Compare the theory with the Chrono solve and the measured run, whichever exist."""
+    platforms = {key: (label, path) for key, label, path in
+                 (("chrono", "Chrono 仿真", chrono_csv), ("actual", "实测", actual_csv)) if path is not None}
     comparison_dir = config.output_dir / COMPARISON_DIR
     lags = write_comparison(
         comparison_dir,
         read_kinematics_csv(theoretical_csv),
-        {"actual": read_kinematics_csv(actual_csv)},
-        {"理论": theoretical_csv, "实测": actual_csv},
+        {key: read_kinematics_csv(path) for key, (_, path) in platforms.items()},
+        {"理论": theoretical_csv, **dict(platforms.values())},
         config.point,
         config.smooth_window,
     )
-    config.lag_s = lags["actual"]
+    config.lag_s = lags.get("actual")
     return comparison_dir
 
 
@@ -718,6 +791,7 @@ def write_metadata(
     actual_csv: Optional[Path] = None,
     comparison_dir: Optional[Path] = None,
     motion_result: Optional[MotionResult] = None,
+    chrono_csv: Optional[Path] = None,
 ) -> None:
     lines = [
         "运动学集合实验元数据",
@@ -782,8 +856,10 @@ def write_metadata(
             f"理论运动学 CSV: {theoretical_csv or '(未生成)'}",
             f"理论关节中心合速度图: {config.output_dir / 'theoretical_joint_center_speeds.png'}",
             f"理论关节中心 XYZ 速度分量目录: {config.output_dir / 'theoretical_joint_center_velocity_components'}",
+            f"Chrono 求解: {config.chrono_status or '(未启用)'}",
+            f"Chrono 运动学 CSV: {chrono_csv or '(未生成)'}",
             f"实际运动学 CSV: {actual_csv or '(未生成)'}",
-            f"理论/实际对比目录: {comparison_dir or '(未生成)'}",
+            f"对比目录（理论与 Chrono、实测中已有的平台）: {comparison_dir or '(未生成)'}",
             f"数据记录表（表 4.2-1 至 4.2-7，目标点 {config.point}）: {config.output_dir / TABLES_MARKDOWN}",
             f"实测相对理论滞后 s: {describe_lag(config.lag_s, actual_csv)}",
         ]
@@ -820,81 +896,58 @@ def run(argv: Optional[List[str]] = None) -> int:
     config = collect_config(args)
     trajectory: Optional[np.ndarray] = None
     theoretical_csv: Optional[Path] = None
+    chrono_csv: Optional[Path] = None
     actual_csv: Optional[Path] = None
     comparison_dir: Optional[Path] = None
     motion_result: Optional[MotionResult] = None
-    metadata_path = config.output_dir / "metadata.txt"
+
+    def record(status: str) -> None:
+        write_metadata(config.output_dir / "metadata.txt", config, trajectory, status, theoretical_csv, actual_csv,
+                       comparison_dir, motion_result, chrono_csv)
 
     try:
         planned = prepare_trajectory(config)
         trajectory = planned.q_deg
         theoretical_csv = write_theory_outputs(config.output_dir, planned)
         write_kinematics_tables(config.output_dir, planned, config.point, config.table_time)
-        write_metadata(metadata_path, config, trajectory, "theory_generated", theoretical_csv)
+        record("theory_generated")
+        if config.chrono:
+            chrono_csv, comparison_dir = add_chrono_solve(config, planned, theoretical_csv)
+            record("theory_generated")
         print_experiment_summary(config, trajectory)
 
         if config.mode == "theory-only":
             print("已按 theory-only 模式停止，未连接机械臂。")
-            write_metadata(metadata_path, config, trajectory, "theory_only_done", theoretical_csv)
+            record("theory_only_done")
             return 0
 
         if not confirm_motion(config):
             print("用户未确认实机运动，流程停止在理论结果阶段。")
-            write_metadata(metadata_path, config, trajectory, "stopped_before_motion", theoretical_csv)
+            record("stopped_before_motion")
             return 0
 
         motion_result = execute_motion_and_collect(config, trajectory)
         # Record the motion before the slower outputs; 8094 kills a stopped job 3 s after SIGTERM.
-        write_metadata(metadata_path, config, trajectory,
-                       "motion_failed" if motion_result.error_message else "motion_recorded",
-                       theoretical_csv, None, None, motion_result)
+        record("motion_failed" if motion_result.error_message else "motion_recorded")
         actual_csv = save_actual_results_if_possible(config, motion_result)
 
         if motion_result.error_message:
-            write_metadata(
-                metadata_path,
-                config,
-                trajectory,
-                "motion_failed",
-                theoretical_csv,
-                actual_csv,
-                comparison_dir,
-                motion_result,
-            )
+            record("motion_failed")
             print("实机运动或采集过程中出现错误，已尽量保存已有数据。")
             print(motion_result.error_message)
             return 1
 
         if actual_csv is not None:
-            comparison_dir = generate_comparison_results(config, theoretical_csv, actual_csv)
+            comparison_dir = generate_comparison_results(config, theoretical_csv, chrono_csv, actual_csv)
             write_kinematics_tables(config.output_dir, planned, config.point, config.table_time,
                                     read_kinematics_csv(actual_csv), "实测", config.lag_s)
 
-        write_metadata(
-            metadata_path,
-            config,
-            trajectory,
-            "done",
-            theoretical_csv,
-            actual_csv,
-            comparison_dir,
-            motion_result,
-        )
+        record("done")
         print(f"运动学集合实验完成，输出目录: {config.output_dir}")
         return 0
     except Exception:
         error_text = traceback.format_exc()
-        fallback_config = config
-        write_metadata(
-            metadata_path,
-            fallback_config,
-            trajectory,
-            "failed_before_or_during_pipeline",
-            theoretical_csv,
-            actual_csv,
-            comparison_dir,
-            motion_result,
-        )
+        record("failed_before_or_during_pipeline")
         with (config.output_dir / "error.txt").open("w", encoding="utf-8") as handle:
             handle.write(error_text)
         print(error_text, file=sys.stderr)

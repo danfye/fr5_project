@@ -1,6 +1,6 @@
 # Bundled Project Chrono 8 Python runtime
 
-This directory contains the minimum runtime files needed by `chrono_model.py`:
+This directory contains the minimum runtime files needed by `chrono_model.py` and `chrono_solve.py`:
 
 - `pychrono/__init__.py`, `pychrono/core.py`: SWIG-generated Python wrapper
 - `_core.so`: Chrono core Python extension

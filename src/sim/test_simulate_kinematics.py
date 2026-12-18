@@ -6,12 +6,15 @@ writing the same values for the same motion.
 """
 
 import math
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 
-from simulate import chrono_joint_kinematics, joint_values
+from fr5lab.data import read_kinematics_csv
+from simulate import SampleLog, base_joint_kinematics, chrono_joint_kinematics, joint_values
 
 ANGLES_DEG = [12, -25, 18, 5, 9, -3]
 SPEEDS_RAD_S = [0.12, -0.08, 0.07, 0.03, -0.05, 0.04]
@@ -59,6 +62,23 @@ class SimulationKinematicsTests(unittest.TestCase):
         np.testing.assert_allclose(velocities, VELOCITIES, atol=1e-6)
         np.testing.assert_allclose(accelerations, ACCELERATIONS, atol=1e-6)
         np.testing.assert_allclose(omegas, OMEGAS, atol=1e-8)
+
+    def test_sample_log_writes_base_frame_table_in_time_order(self):
+        log = SampleLog()
+        kinematics = base_joint_kinematics(ANGLES_DEG, SPEEDS_RAD_S, ACCELERATIONS_RAD_S2)
+        log.add(0.1, ANGLES_DEG, SPEEDS_RAD_S, ACCELERATIONS_RAD_S2, kinematics)
+        log.add(0.1, ANGLES_DEG, SPEEDS_RAD_S, ACCELERATIONS_RAD_S2, kinematics)  # repeated time: skipped
+        log.add(0.2, ANGLES_DEG, SPEEDS_RAD_S, ACCELERATIONS_RAD_S2, kinematics)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "log.csv"
+            log.write(path)
+            table = read_kinematics_csv(path)
+        np.testing.assert_allclose(table.time_s, [0.1, 0.2])
+        np.testing.assert_allclose(table.qd_deg_s[1], np.degrees(SPEEDS_RAD_S), atol=1e-6)
+        np.testing.assert_allclose(table.qdd_deg_s2[1], np.degrees(ACCELERATIONS_RAD_S2), atol=1e-6)
+        for column, expected in zip((table.centers_mm, table.velocities_mm_s, table.accelerations_mm_s2,
+                                     table.omegas_rad_s), kinematics):
+            np.testing.assert_allclose(column[1], expected, atol=1e-6)
 
     def test_web_ramp_and_end(self):
         args = SimpleNamespace(initial_angles_deg=[0.0] * 6, joint_speeds=[0.2] + [0.0] * 5,

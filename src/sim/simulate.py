@@ -5,6 +5,7 @@ import csv
 import json
 import math
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -13,14 +14,20 @@ import numpy as np
 
 from chrono_env import pychrono_available, use_vendored_chrono
 from collision import CollisionChecker
+from fr5lab.data import KinematicsTable, write_kinematics_csv
 from fr5lab.model import JOINT_NAMES, forward_kinematics
 from fr5lab.rigid_body import link_angular_velocities, point_motion
 from fr5lab.trajectory import web_joint_motion
 
-# kinematics.csv keeps the Chrono frame and the Chrono joint signs (J3 reversed) that
-# app.py reads and converts back to the base frame: x_c = X0 - y, y_c = z - 152 + Y0, z_c = Z0 - x.
+# kinematics.csv keeps the frame and joint signs (J3 reversed) that app.py reads and
+# converts back to the base frame: x_c = X0 - y, y_c = z - 152 + Y0, z_c = Z0 - x. This
+# "Chrono frame" is the CAD frame of chrono_model shifted 51.6 mm down along y.
 CHRONO_ORIGIN_IN_BASE_MM = np.array([17.017112, 722.390424 - 152.0, 39.200295])
 CHRONO_JOINT_SIGNS = np.array([1, 1, -1, 1, 1, 1])
+SOURCES = {
+    "chrono": "Chrono 8 kinematic solve of the CAD assembly driven by rotation motors",
+    "preview": "fr5lab base-point theory (analytic)",
+}
 
 
 def to_chrono_vectors(vectors):
@@ -28,18 +35,56 @@ def to_chrono_vectors(vectors):
     return np.asarray(vectors)[..., [1, 2, 0]] * np.array([-1.0, 1.0, -1.0])
 
 
-def chrono_joint_kinematics(angles_deg, speeds_rad_s, accelerations_rad_s2):
-    """Joint-centre positions, velocities, accelerations and link angular velocities in the Chrono frame."""
+def base_joint_kinematics(angles_deg, speeds_rad_s, accelerations_rad_s2):
+    """Base-point theory: joint-centre positions, velocities, accelerations and link angular velocities (base frame)."""
     pose = forward_kinematics(angles_deg)
     rates = np.degrees(speeds_rad_s)
     accelerations = np.degrees(accelerations_rad_s2)
     motions = [point_motion(pose, rates, accelerations, name) for name in JOINT_NAMES]
     return (
-        CHRONO_ORIGIN_IN_BASE_MM + to_chrono_vectors(pose.centers),
-        to_chrono_vectors([motion.velocity for motion in motions]),
-        to_chrono_vectors([motion.acceleration for motion in motions]),
-        to_chrono_vectors(link_angular_velocities(pose, rates)),
+        pose.centers,
+        np.array([motion.velocity for motion in motions]),
+        np.array([motion.acceleration for motion in motions]),
+        link_angular_velocities(pose, rates),
     )
+
+
+def to_chrono_frame(positions, velocities, accelerations, omegas):
+    return (
+        CHRONO_ORIGIN_IN_BASE_MM + to_chrono_vectors(positions),
+        to_chrono_vectors(velocities),
+        to_chrono_vectors(accelerations),
+        to_chrono_vectors(omegas),
+    )
+
+
+def chrono_joint_kinematics(angles_deg, speeds_rad_s, accelerations_rad_s2):
+    """Base-point theory in the Chrono frame (the preview engine's kinematics.csv)."""
+    return to_chrono_frame(*base_joint_kinematics(angles_deg, speeds_rad_s, accelerations_rad_s2))
+
+
+class SampleLog:
+    """The samples of a run as fr5lab's joint-centre table (base frame), written when the run ends."""
+
+    def __init__(self):
+        self.rows = []
+
+    def add(self, time_s, angles_deg, speeds_rad_s, accelerations_rad_s2, base_kinematics):
+        if self.rows and time_s <= self.rows[-1][0]:
+            return
+        self.rows.append((time_s, np.asarray(angles_deg, dtype=float), np.degrees(speeds_rad_s),
+                          np.degrees(accelerations_rad_s2), *base_kinematics))
+
+    def write(self, path):
+        if not self.rows:
+            return
+        columns = list(zip(*self.rows))
+        time_s, angles, rates, joint_accelerations, positions, velocities, accelerations, omegas = (
+            np.array(column, dtype=float) for column in columns)
+        partial = path.with_name(path.name + ".partial")
+        write_kinematics_csv(partial, KinematicsTable(time_s, angles, rates, positions, velocities, omegas,
+                                                      joint_accelerations, accelerations))
+        partial.replace(path)
 
 
 def six_values(value):
@@ -109,22 +154,15 @@ def main():
     args.frame_dir.mkdir(parents=True, exist_ok=True)
     renderer = Renderer()
     collision = CollisionChecker(renderer.geometry, args.collision_clearance)
-    chrono_model = None
+    chrono_solver = None
+    sample_log = SampleLog()
     if args.engine == "chrono":
         use_vendored_chrono()
-        from chrono_model import ChronoModel
-        chrono_model = ChronoModel(renderer.geometry)
+        from chrono_solve import CSV_NAME, ChronoKinematics
+        chrono_solver = ChronoKinematics(renderer.geometry)
 
     csv_path = args.frame_dir / "kinematics.csv"
-    start_clock = time.monotonic()
-    simulation_time = 0.0
-    last_frame = -1.0
-    last_sample = -1.0
-    next_collision_check = args.collision_check_interval
-    frame_index = 0
     detected_collision = collision.check(args.initial_angles_deg)
-    endpoint_speeds = np.zeros(6)
-    endpoint_accelerations = np.zeros(6)
     fieldnames = ["time_s", "joint", "q_deg", "qd_deg_s"]
     for prefix, unit in (("joint_point", "mm"), ("joint_velocity", "mm_s"),
                          ("joint_acceleration", "mm_s2"), ("absolute_omega", "rad_s")):
@@ -133,6 +171,27 @@ def main():
             fieldnames.append("%s_norm_%s" % (prefix, unit))
     print("FR5 recovery: %s, %d screened pairs, %d resting/adjacent pairs ignored" % (
         args.engine, len(collision.pairs), len(collision.ignored)), flush=True)
+    try:
+        state = run_loop(args, renderer, collision, chrono_solver, sample_log, csv_path, fieldnames,
+                         detected_collision)
+    finally:
+        # Also on the 8094 Stop (SIGTERM, see __main__): keep the samples solved so far.
+        if chrono_solver is not None:
+            sample_log.write(args.frame_dir / CSV_NAME)
+    renderer.close()
+    print("finished", json.dumps(state, ensure_ascii=False), flush=True)
+
+
+def run_loop(args, renderer, collision, chrono_solver, sample_log, csv_path, fieldnames, detected_collision):
+    """Advance, sample and render until the duration ends or a collision is found; returns the last state."""
+    start_clock = time.monotonic()
+    simulation_time = 0.0
+    last_frame = -1.0
+    last_sample = -1.0
+    next_collision_check = args.collision_check_interval
+    frame_index = 0
+    endpoint_speeds = np.zeros(6)
+    endpoint_accelerations = np.zeros(6)
     with csv_path.open("w", newline="", encoding="utf-8") as handle, \
             (args.frame_dir / "joint_velocity.csv").open("w", newline="", encoding="utf-8") as velocity_file, \
             (args.frame_dir / "joint_acceleration.csv").open("w", newline="", encoding="utf-8") as acceleration_file:
@@ -159,8 +218,13 @@ def main():
             finished = elapsed >= args.duration or detected_collision is not None
 
             if elapsed - last_sample >= args.frame_interval or last_sample < 0 or finished:
-                positions, velocities, accelerations, omegas = chrono_joint_kinematics(
-                    angles, speeds, joint_accelerations)
+                if chrono_solver is not None:
+                    solved = chrono_solver.solve(elapsed, angles, np.degrees(speeds), np.degrees(joint_accelerations))
+                    base_kinematics = solved[:4]
+                    sample_log.add(elapsed, angles, speeds, joint_accelerations, base_kinematics)
+                else:
+                    base_kinematics = base_joint_kinematics(angles, speeds, joint_accelerations)
+                positions, velocities, accelerations, omegas = to_chrono_frame(*base_kinematics)
                 signs = CHRONO_JOINT_SIGNS
                 endpoint_speeds = np.linalg.norm(velocities, axis=1)
                 endpoint_accelerations = np.linalg.norm(accelerations, axis=1)
@@ -183,8 +247,6 @@ def main():
                 acceleration_file.flush()
                 last_sample = elapsed
             if elapsed - last_frame >= 1.0 / args.render_fps or last_frame < 0 or finished:
-                if chrono_model is not None:
-                    chrono_model.set_angles(angles)
                 renderer.set_angles(angles)
                 temporary = args.frame_dir / "latest.tmp.jpg"
                 renderer.image().save(temporary, quality=88)
@@ -199,19 +261,19 @@ def main():
                 "joint_endpoint_accelerations_mm_s2": endpoint_accelerations.tolist(),
                 "joint_speeds_rad_s": speeds,
                 "engine": args.engine, "collision_method": "OpenCASCADE oriented boxes",
-                "kinematics_source": "confirmed centers, restored analytic FK recursion",
+                "kinematics_source": SOURCES[args.engine],
             }
             if detected_collision:
                 state.update(reason="conservative_obb_overlap", collision_pair=" / ".join(detected_collision), collision_distance_m=0.0)
             write_state(args.frame_dir / "state.json", state)
             if finished:
-                break
+                return state
             time.sleep(min(0.01, max(0.0, args.duration - elapsed)))
-    renderer.close()
-    print("finished", json.dumps(state, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":
+    # The 8094 Stop sends SIGTERM; exit through the finally blocks instead of dying in place.
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
     try:
         main()
     except Exception as error:
