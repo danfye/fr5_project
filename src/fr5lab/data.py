@@ -11,11 +11,15 @@ from __future__ import annotations
 import csv
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from fr5lab.model import JOINT_NAMES, NUM_JOINTS
+from fr5lab.model import JOINT_NAMES, NUM_JOINTS, forward_kinematics
+from fr5lab.rigid_body import link_angular_velocities
+
+# Half-width of the local fit for measured accelerations (see local_polynomial_fit).
+FILTER_HALF_WINDOW_S = 0.048
 
 
 def central_difference(values: np.ndarray, time_s: np.ndarray) -> np.ndarray:
@@ -51,6 +55,38 @@ def second_difference(values: np.ndarray, time_s: np.ndarray) -> np.ndarray:
     result[0] = result[1]
     result[-1] = result[-2]
     return result
+
+
+def local_polynomial_fit(
+    values: np.ndarray, time_s: np.ndarray, half_window_s: float, degree: int = 2
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Value, first and second derivative along axis 0 from a local least-squares polynomial.
+
+    At each sample a polynomial of ``degree`` (at least 2) is fitted to the samples within
+    ``t ± half_window_s`` and evaluated there: the Savitzky–Golay filter, on uneven sample
+    times. Near the ends the window holds only the samples that exist, so the fit is
+    one-sided there. For a smooth signal the second derivative is biased by about
+    ``half_window_s² / 14`` times its fourth derivative (degree 2, dense samples); a step in the second
+    derivative is spread over ``± half_window_s``.
+    """
+    if degree < 2:
+        raise ValueError("拟合多项式至少为 2 次，才能给出二阶导数。")
+    values = np.asarray(values, dtype=float)
+    time_s = np.asarray(time_s, dtype=float)
+    flat = values.reshape(len(values), -1)
+    result = np.zeros((3,) + flat.shape)
+    lows = np.searchsorted(time_s, time_s - half_window_s - 1e-9, side="left")
+    highs = np.searchsorted(time_s, time_s + half_window_s + 1e-9, side="right")
+    for index, (low, high) in enumerate(zip(lows, highs)):
+        if high - low <= degree:
+            raise ValueError(
+                f"t = {time_s[index]:.3f} s 处 ±{half_window_s * 1e3:.0f} ms 内只有 {high - low} 个样本，"
+                f"不够拟合 {degree} 次多项式；请加大窗口。"
+            )
+        design = np.vander(time_s[low:high] - time_s[index], degree + 1, increasing=True)
+        coefficients = np.linalg.lstsq(design, flat[low:high], rcond=None)[0]
+        result[:, index] = coefficients[0], coefficients[1], 2.0 * coefficients[2]
+    return tuple(part.reshape(values.shape) for part in result)
 
 
 @dataclass(frozen=True)
@@ -151,6 +187,21 @@ def read_kinematics_csv(path: Path) -> KinematicsTable:
             else None
         ),
     )
+
+
+def filtered_kinematics(table: KinematicsTable, half_window_s: float = FILTER_HALF_WINDOW_S) -> KinematicsTable:
+    """The table's motion re-derived by local quadratic fits over ``± half_window_s``.
+
+    Joint angles, rates and accelerations come from the fit of the joint angles; joint-centre
+    positions, velocities and accelerations from the fit of the positions; link angular
+    velocities from the fitted angles and rates. Used for measured data, whose plain
+    differences (eq. 4.2-8, 4.2-11b) amplify the encoder noise.
+    """
+    q_deg, qd_deg_s, qdd_deg_s2 = local_polynomial_fit(table.q_deg, table.time_s, half_window_s)
+    centers, velocities, accelerations = local_polynomial_fit(table.centers_mm, table.time_s, half_window_s)
+    omegas = np.array([link_angular_velocities(forward_kinematics(angles), rates)
+                       for angles, rates in zip(q_deg, qd_deg_s)])
+    return KinematicsTable(table.time_s, q_deg, qd_deg_s, centers, velocities, omegas, qdd_deg_s2, accelerations)
 
 
 def interpolate(time_s: np.ndarray, values: np.ndarray, at_s) -> np.ndarray:

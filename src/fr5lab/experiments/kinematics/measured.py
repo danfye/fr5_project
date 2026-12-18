@@ -2,10 +2,14 @@
 
 Joint angles and joint rates are the controller's readings (``jt_cur_pos``,
 ``actual_qd``). Joint-centre positions follow from the joint angles with fr5lab.model.
-Every derivative is a central difference on controller time, without filtering: joint
-angular accelerations from ``actual_qd`` (guide eq. 4.2-8), joint-centre velocities from
-the positions, and joint-centre accelerations from those velocities (eq. 4.2-11b). The
-link angular velocities are built from ``actual_qd``. Plots add a moving average for
+In the main CSV every derivative is a central difference on controller time, without
+filtering: joint angular accelerations from ``actual_qd`` (guide eq. 4.2-8), joint-centre
+velocities from the positions, and joint-centre accelerations from those velocities
+(eq. 4.2-11b). The link angular velocities are built from ``actual_qd``. A second CSV
+re-derives the motion by local quadratic fits on controller time (Savitzky–Golay,
+``fr5lab.data.filtered_kinematics``): the double difference amplifies the encoder noise,
+and the controller's own ``actual_qdd`` is a backward difference of ``actual_qd`` that is
+noisier still (see docs/hardware/FR5实机物理量手册.md). Plots add a moving average for
 display only.
 """
 from __future__ import annotations
@@ -23,7 +27,15 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from fr5lab.data import KinematicsTable, central_difference, smooth_series, write_kinematics_csv
+from fr5lab.data import (
+    FILTER_HALF_WINDOW_S,
+    KinematicsTable,
+    central_difference,
+    filtered_kinematics,
+    smooth_series,
+    write_kinematics_csv,
+)
+from fr5lab.experiments.kinematics.compare import FILTERED_KINEMATICS_CSV
 from fr5lab.model import JOINT_NAMES, NUM_JOINTS, forward_kinematics
 from fr5lab.rigid_body import link_angular_velocities, point_motion
 from fr5lab.robot.state import StateFrame, StateReader, controller_seconds, increasing_in_time, write_state_csv
@@ -38,7 +50,8 @@ COMPONENT_PLOT_DIR = "joint_center_velocity_components"
 SAMPLING_DESCRIPTION = (
     "20004 实时状态，按控制器时间戳计时（零点为发出第一个 ServoJ 时收到的最新一帧）；"
     "关节角速度为控制器读数 actual_qd；关节角加速度、关节中心速度和加速度都是对控制器时间的中心差分"
-    "（式 4.2-8、4.2-11b），CSV 不做滤波，图中平滑线只用于显示。"
+    "（式 4.2-8、4.2-11b），该 CSV 不做滤波；另有对控制器时间做局部二次拟合（Savitzky–Golay）的 CSV，"
+    "半窗口见“实测速度、加速度拟合半窗口”；图中平滑线只用于显示。"
 )
 
 
@@ -160,10 +173,13 @@ def write_measured_outputs(
     origin: Optional[StateFrame],
     smooth_window: int,
     plots: bool = True,
+    accel_window_s: float = FILTER_HALF_WINDOW_S,
 ) -> Optional[Path]:
     """Write the raw 20004 CSV and, when the trajectory started, the measured tables and plots.
 
-    Returns the measured kinematics CSV, or None if no ServoJ was sent.
+    Returns the measured kinematics CSV, or None if no ServoJ was sent. With ``plots`` (a run
+    that was not stopped) the fitted CSV and the plots are written next to it; a stopped run
+    keeps only the plain tables, since 8094 kills it 3 s after SIGTERM.
     """
     if not frames:
         return None
@@ -176,6 +192,10 @@ def write_measured_outputs(
     write_kinematics_csv(output_dir / KINEMATICS_CSV, table)
     if not plots:
         return output_dir / KINEMATICS_CSV
+    try:
+        write_kinematics_csv(output_dir / FILTERED_KINEMATICS_CSV, filtered_kinematics(table, accel_window_s))
+    except ValueError as error:
+        print(f"警告：没有写出拟合后的实测 CSV：{error}", flush=True)
     joint_labels = [f"J{index} " for index in range(1, NUM_JOINTS + 1)]
     _save_series_figure(output_dir / "actual_joint_angles.png", table.time_s, table.q_deg,
                         [label + "(deg)" for label in joint_labels], "Actual Joint Angles", "#1f77b4", smooth_window)

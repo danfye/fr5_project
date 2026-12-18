@@ -195,6 +195,26 @@ class MeasuredTableTest(unittest.TestCase):
             # Only the normal term omega^2 d (about 1.4 mm/s^2 here); differencing twice keeps it within 0.01.
             np.testing.assert_allclose(table.accelerations_mm_s2[k, 3], expected, atol=0.01)
 
+    def test_measured_outputs_include_the_fitted_table(self):
+        from fr5lab.data import read_kinematics_csv
+        from fr5lab.experiments.kinematics.compare import FILTERED_KINEMATICS_CSV
+        from fr5lab.experiments.kinematics.measured import KINEMATICS_CSV, write_measured_outputs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # A stopped run keeps only the plain tables.
+            write_measured_outputs(Path(tmp), self.frames, self.frames[0], smooth_window=3, plots=False)
+            self.assertFalse((Path(tmp) / FILTERED_KINEMATICS_CSV).exists())
+            raw_csv = write_measured_outputs(Path(tmp), self.frames, self.frames[0], smooth_window=3)
+            self.assertEqual(raw_csv, Path(tmp) / KINEMATICS_CSV)
+            raw = read_kinematics_csv(raw_csv)
+            fitted = read_kinematics_csv(Path(tmp) / FILTERED_KINEMATICS_CSV)
+        np.testing.assert_allclose(fitted.time_s, raw.time_s)
+        qd = np.array([0.0, 3.0, 0.0, 0.0, 0.0, 0.0])
+        np.testing.assert_allclose(fitted.qd_deg_s[:, 1], 3.0, atol=1e-4)
+        for k in range(len(fitted.time_s)):
+            expected = point_motion(forward_kinematics(fitted.q_deg[k]), qd, np.zeros(6), point="J4").acceleration
+            np.testing.assert_allclose(fitted.accelerations_mm_s2[k, 3], expected, atol=0.02)
+
     def test_repeated_controller_time_is_dropped(self):
         frames = self.frames[:3] + [self.frames[2]] + self.frames[3:]
         self.assertEqual(len(measured_table(frames, frames[0]).time_s), len(self.frames))
@@ -455,6 +475,33 @@ class MotionRunTest(unittest.TestCase):
         self.assertIsNotNone(result.origin)
         np.testing.assert_allclose(result.endpoint_errors, 0.0, atol=1e-9)
         self.assertEqual(result.stream_stats["checksum_errors"], 0)
+
+    def test_full_cycloidal_run_compares_raw_and_fitted_measurements(self):
+        controller = _VirtualController()
+        arm = _VirtualArm(controller)
+        end = list(Q_START)
+        end[1] += 1.0
+        with tempfile.TemporaryDirectory() as tmp:
+            arguments = ["--mode", "full", "--trajectory-source", "generate", "--profile", "cycloidal",
+                         "--start", ",".join(map(str, Q_START)), "--end", ",".join(map(str, end)),
+                         "--total-time", "0.5", "--output-root", tmp, "--experiment-name", "virtual",
+                         "--yes-run", "--robot-ip", "127.0.0.1"]
+            with mock.patch("fr5lab.robot.state.StateReader", _reader_on_port(controller.port)), \
+                    mock.patch("fr5lab.robot.arm.connect", lambda ip: arm), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = kinematics_run.run(arguments)
+            output = next(Path(tmp).iterdir())
+            error = output / "error.txt"
+            self.assertEqual(code, 0, error.read_text(encoding="utf-8") if error.exists() else "")
+            metadata = (output / "metadata.txt").read_text(encoding="utf-8")
+            self.assertIn("状态: done", metadata)
+            self.assertIn("轨迹类型: cycloidal", metadata)
+            self.assertTrue((output / "actual_joint_centers_filtered.csv").exists())
+            self.assertTrue((output / "comparison" / "acceleration_compare.png").exists())
+            errors = (output / "comparison" / "errors.csv").read_text(encoding="utf-8")
+            self.assertIn("actual_fit,", errors)
+            self.assertIn("actual,", errors)
+        controller.close()
 
     def test_failing_cleanup_steps_do_not_lose_the_data(self):
         result, arm = self.run_motion(failing=("ServoMoveEnd", "GetActualJointPosDegree"))

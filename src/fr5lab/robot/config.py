@@ -29,6 +29,12 @@ SERVO_AXIS_POS = (0.0, 0.0, 0.0, 0.0)
 
 DEFAULT_GLOBAL_SPEED = 30.0
 
+# Lab limits on the ServoJ stream, checked before any motion: a third of the FR5's rated
+# 180 °/s, and an acceleration well above every planned run yet below a step from rest to
+# 8 °/s within one 8 ms sample.
+MAX_SERVO_RATE_DEG_S = 60.0
+MAX_SERVO_ACCEL_DEG_S2 = 1000.0
+
 
 def robot_ip() -> str:
     """Controller address: ``FR5_ROBOT_IP`` if set, otherwise the factory default."""

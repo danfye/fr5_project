@@ -11,6 +11,7 @@ drives the arm with ServoJ, records the 20004 state, and writes the measured res
 comparison with errors, and the tables again with the measured column.
 """
 import argparse
+import math
 import shutil
 import signal
 import subprocess
@@ -26,8 +27,13 @@ from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional, Tupl
 
 import numpy as np
 
-from fr5lab.data import read_kinematics_csv
-from fr5lab.experiments.kinematics.compare import COMPARISON_DIR, DEFAULT_SMOOTH_WINDOW, write_comparison
+from fr5lab.data import FILTER_HALF_WINDOW_S, read_kinematics_csv
+from fr5lab.experiments.kinematics.compare import (
+    COMPARISON_DIR,
+    DEFAULT_SMOOTH_WINDOW,
+    FILTERED_KINEMATICS_CSV,
+    write_comparison,
+)
 from fr5lab.experiments.kinematics.tables import TABLES_MARKDOWN, write_kinematics_tables
 from fr5lab.experiments.kinematics.theory import write_theory_outputs
 from fr5lab.model import JOINT_NAMES, NUM_JOINTS
@@ -35,6 +41,7 @@ from fr5lab.robot import config as robot_config
 from fr5lab.trajectory import (
     SAMPLE_PERIOD_S,
     JointTrajectory,
+    cycloidal_trajectory,
     describe_rates,
     from_angles,
     load_angles,
@@ -45,6 +52,7 @@ from fr5lab.trajectory import (
     validate_angles,
     validate_phase_times,
     validate_pose,
+    validate_servo_steps,
 )
 
 if TYPE_CHECKING:
@@ -58,6 +66,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 WORK_ROOT = PROJECT_ROOT / "work"
 DEFAULT_OUTPUT_ROOT = WORK_ROOT / "运动学实验结果"
 TRAJECTORY_TYPE_TRAPEZOID = "trapezoid"
+TRAJECTORY_TYPE_CYCLOIDAL = "cycloidal"
 MODEL_DESCRIPTION = "fr5lab.model 已确认关节中心模型；关节中心为关节轴线与连杆中心线的交点。"
 THEORY_DESCRIPTION = "基点法（实验指导书 v14 式 4.2-1c、4.2-9），关节中心速度和加速度为解析值。"
 TRAJECTORY_RATES_FILE = "trajectory_rates.csv"
@@ -133,6 +142,7 @@ class ExperimentConfig:
     skip_tool_config: bool = False
     yes_run: bool = False
     smooth_window: int = DEFAULT_SMOOTH_WINDOW
+    accel_window_s: float = FILTER_HALF_WINDOW_S
     wait_for_start_file: Optional[Path] = None
     wait_timeout: float = 30.0
     parallel_8083: bool = False
@@ -316,6 +326,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--start", default=None, help="生成新轨迹时的起点，例如 40,-100,90,10,10,0。")
     parser.add_argument("--end", default=None, help="生成新轨迹时的终点，例如 40,-70,130,10,10,0。")
+    parser.add_argument(
+        "--profile",
+        choices=[TRAJECTORY_TYPE_TRAPEZOID, TRAJECTORY_TYPE_CYCLOIDAL],
+        default=TRAJECTORY_TYPE_TRAPEZOID,
+        help="生成轨迹的速度规律：trapezoid 同步梯形（默认）；cycloidal 同步摆线，加速度连续，"
+        "用于加速度的理论-仿真-实测对照，时长用 --total-time 给出。",
+    )
     parser.add_argument("--accel-time", type=float, default=None, help="同步梯形轨迹加速时间，单位 s。")
     parser.add_argument("--cruise-time", type=float, default=None, help="同步梯形轨迹匀速时间，单位 s。")
     parser.add_argument("--decel-time", type=float, default=None, help="同步梯形轨迹减速时间，单位 s。")
@@ -323,7 +340,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--total-time",
         type=float,
         default=None,
-        help="只输入总时间时使用，脚本按 2:3:2 自动分配加速/匀速/减速时间。",
+        help="总时间 s。梯形轨迹按 2:3:2 自动分配加速/匀速/减速时间；摆线轨迹即运动时长。",
     )
     parser.add_argument(
         "--robot-ip", default=None, help=f"机械臂 IP，默认读环境变量 {robot_config.ROBOT_IP_ENV} 或 {robot_config.DEFAULT_ROBOT_IP}。"
@@ -374,6 +391,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=f"实际曲线平滑窗口，默认 {DEFAULT_SMOOTH_WINDOW}。",
     )
+    parser.add_argument(
+        "--accel-window",
+        type=float,
+        default=FILTER_HALF_WINDOW_S,
+        help="实测速度和加速度局部二次拟合（Savitzky–Golay）的半窗口 s，"
+        f"结果写入 actual_joint_centers_filtered.csv 并加入对比；默认 {FILTER_HALF_WINDOW_S}。",
+    )
     return parser
 
 
@@ -408,6 +432,7 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
         skip_tool_config=args.skip_tool_config,
         yes_run=args.yes_run,
         smooth_window=args.smooth_window if args.smooth_window is not None else DEFAULT_SMOOTH_WINDOW,
+        accel_window_s=args.accel_window,
         wait_for_start_file=args.wait_for_start_file.expanduser() if args.wait_for_start_file else None,
         wait_timeout=args.wait_timeout,
         parallel_8083=args.parallel_8083,
@@ -424,6 +449,8 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
         raise ValueError("起点移动速度必须在 0 到 100 之间。")
     if config.smooth_window < 1:
         raise ValueError("平滑窗口必须大于 0。")
+    if not math.isfinite(config.accel_window_s) or config.accel_window_s <= 0:
+        raise ValueError("--accel-window 必须是大于 0 的有限数。")
     if config.wait_timeout <= 0:
         raise ValueError("等待启动文件超时时间必须大于 0。")
     if config.chrono and config.wait_for_start_file is not None:
@@ -431,6 +458,8 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
         raise ValueError("--chrono 不能和 --wait-for-start-file 同时使用。")
 
     if config.trajectory_source == "existing":
+        if args.profile != TRAJECTORY_TYPE_TRAPEZOID:
+            raise ValueError("--profile 只用于生成的轨迹；已有轨迹按文件里的角度执行。")
         raw_path = args.existing_trajectory
         if raw_path is None:
             raw_path = prompt_text("已有轨迹文件路径")
@@ -439,7 +468,7 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
             config.existing_rates_original_path = resolve_existing_path(args.trajectory_rates)
         return config
     if args.trajectory_rates:
-        raise ValueError("--trajectory-rates 只用于已有轨迹；生成的梯形轨迹自带解析角速度。")
+        raise ValueError("--trajectory-rates 只用于已有轨迹；生成的轨迹自带解析角速度。")
 
     start_values = parse_float_list(args.start, "起点") if args.start else prompt_float_list("轨迹起点")
     end_values = parse_float_list(args.end, "终点") if args.end else prompt_float_list("轨迹终点")
@@ -455,6 +484,15 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
         or args.cruise_time is not None
         or args.decel_time is not None
     )
+    config.trajectory_type = args.profile
+    if config.trajectory_type == TRAJECTORY_TYPE_CYCLOIDAL:
+        if phase_values_provided:
+            raise ValueError("摆线轨迹没有加速/匀速/减速三段，用 --total-time 给出时长。")
+        config.time_input_mode = "total"
+        config.total_time = args.total_time if args.total_time is not None else prompt_float("总时间 秒", min_value=0.000001)
+        if config.total_time <= 0:
+            raise ValueError("摆线轨迹的总时间必须大于 0。")
+        return config
     if args.total_time is not None and phase_values_provided:
         raise ValueError("--total-time 不能和 --accel-time/--cruise-time/--decel-time 同时使用。")
 
@@ -500,6 +538,12 @@ def prepare_trajectory(config: ExperimentConfig) -> JointTrajectory:
         config.start_values = q_deg[0].tolist()
         config.end_values = q_deg[-1].tolist()
         config.delta_values = (q_deg[-1] - q_deg[0]).tolist()
+    elif config.trajectory_type == TRAJECTORY_TYPE_CYCLOIDAL:
+        assert config.start_values is not None
+        assert config.delta_values is not None
+        assert config.total_time is not None
+        planned = cycloidal_trajectory(config.start_values, config.delta_values, config.total_time)
+        save_angles(trajectory_path, planned.q_deg)
     else:
         assert config.start_values is not None
         assert config.delta_values is not None
@@ -705,7 +749,7 @@ def save_actual_results_if_possible(config: ExperimentConfig, motion_result: Mot
         return None
     return write_measured_outputs(
         config.output_dir, motion_result.frames, motion_result.origin, config.smooth_window,
-        plots=not motion_result.terminated,
+        plots=not motion_result.terminated, accel_window_s=config.accel_window_s,
     )
 
 
@@ -760,9 +804,14 @@ def add_chrono_solve(config: ExperimentConfig, planned: JointTrajectory,
 
 def generate_comparison_results(config: ExperimentConfig, theoretical_csv: Path, chrono_csv: Optional[Path],
                                 actual_csv: Optional[Path]) -> Path:
-    """Compare the theory with the Chrono solve and the measured run, whichever exist."""
-    platforms = {key: (label, path) for key, label, path in
-                 (("chrono", "Chrono 仿真", chrono_csv), ("actual", "实测", actual_csv)) if path is not None}
+    """Compare the theory with the Chrono solve and the measured run (raw and fitted), whichever exist."""
+    filtered_csv = actual_csv.parent / FILTERED_KINEMATICS_CSV if actual_csv is not None else None
+    candidates = (
+        ("chrono", "Chrono 仿真", chrono_csv),
+        ("actual", "实测", actual_csv),
+        ("actual_fit", f"实测（拟合 ±{config.accel_window_s * 1e3:.0f} ms）", filtered_csv),
+    )
+    platforms = {key: (label, path) for key, label, path in candidates if path is not None and path.exists()}
     comparison_dir = config.output_dir / COMPARISON_DIR
     lags = write_comparison(
         comparison_dir,
@@ -833,6 +882,7 @@ def write_metadata(
         f"等待启动文件超时 s: {config.wait_timeout}",
         f"ServoJ cmdT: {robot_config.SERVO_PERIOD_S}（按固定截止时刻发送）",
         f"平滑窗口: {config.smooth_window}",
+        f"实测速度、加速度拟合半窗口 s: {config.accel_window_s}（局部二次拟合，写入 {FILTERED_KINEMATICS_CSV}）",
     ]
 
     if trajectory is not None:
@@ -921,6 +971,7 @@ def run(argv: Optional[List[str]] = None) -> int:
             record("theory_only_done")
             return 0
 
+        validate_servo_steps(trajectory, robot_config.MAX_SERVO_RATE_DEG_S, robot_config.MAX_SERVO_ACCEL_DEG_S2)
         if not confirm_motion(config):
             print("用户未确认实机运动，流程停止在理论结果阶段。")
             record("stopped_before_motion")

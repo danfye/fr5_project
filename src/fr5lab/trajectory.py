@@ -6,6 +6,8 @@ Two motion descriptions produce trajectories with analytic rates:
   and an end time. It ramps up smoothly over ``speed_ramp`` seconds, cruises, and
   holds its angle from its end time on.
 * synchronous trapezoid: all joints accelerate, cruise and decelerate together.
+* synchronous cycloid: all joints move rest to rest on the cycloidal law, whose
+  acceleration is continuous (for measuring the acceleration, see ``cycloidal_trajectory``).
 
 Any other angle sequence gets its rates from central differences (式 4.2-8, 4.2-11b).
 
@@ -67,6 +69,30 @@ def validate_angles(q_deg: Sequence[Sequence[float]]) -> None:
     """Raise ValueError naming the first trajectory row outside the soft limits."""
     for row, pose in enumerate(q_deg, start=1):
         validate_pose(f"轨迹第 {row} 行", pose)
+
+
+def servo_step_peaks(q_deg: np.ndarray, sample_period: float = SAMPLE_PERIOD_S) -> Tuple[float, float]:
+    """Largest joint rate (°/s) and acceleration (°/s²) the ServoJ stream asks for, step by step.
+
+    The arm stands at the first pose before the stream and stays at the last after it, so the
+    poses are padded with them: a trajectory that starts or stops at speed shows up as a jump.
+    """
+    q_deg = np.asarray(q_deg, dtype=float)
+    padded = np.concatenate([q_deg[:1], q_deg, q_deg[-1:]])
+    rate = np.diff(padded, axis=0) / sample_period
+    accel = np.diff(padded, n=2, axis=0) / sample_period**2
+    return float(np.abs(rate).max()), float(np.abs(accel).max())
+
+
+def validate_servo_steps(q_deg: np.ndarray, max_rate_deg_s: float, max_accel_deg_s2: float,
+                         sample_period: float = SAMPLE_PERIOD_S) -> None:
+    """Reject a trajectory whose ServoJ steps exceed the given joint rate or acceleration."""
+    rate, accel = servo_step_peaks(q_deg, sample_period)
+    if rate > max_rate_deg_s:
+        raise ValueError(f"轨迹逐步角速度最大 {rate:.1f} °/s，超过实验上限 {max_rate_deg_s:g} °/s；请加长运动时间。")
+    if accel > max_accel_deg_s2:
+        raise ValueError(f"轨迹逐步角加速度最大 {accel:.0f} °/s²，超过实验上限 {max_accel_deg_s2:g} °/s²；"
+                         "请加长加减速时间，或让已有轨迹从静止开始、回到静止结束。")
 
 
 def validate_phase_times(accel_s: float, cruise_s: float, decel_s: float) -> None:
@@ -222,6 +248,34 @@ def trapezoid_trajectory(
     q_deg[-1] = start + delta
     validate_angles(q_deg)
     return JointTrajectory(q_deg, delta * rate, delta * accel)
+
+
+# Synchronous cycloid -------------------------------------------------------------
+
+
+def cycloidal_trajectory(start_deg: Sequence[float], delta_deg: Sequence[float], duration_s: float) -> JointTrajectory:
+    """All joints start and stop together on the cycloidal law q = q0 + Δ (τ - sin 2πτ / 2π), τ = t / T.
+
+    The rate Δ/T (1 - cos 2πτ) and the acceleration 2πΔ/T² sin 2πτ are continuous and zero at
+    both ends; peak rate 2Δ/T, peak acceleration 2πΔ/T². The trapezoid's acceleration jumps at
+    each phase boundary, which neither the arm nor a filtered estimate of its measured
+    acceleration can follow, so the acceleration comparison uses this profile.
+    """
+    if duration_s <= 0:
+        raise ValueError("摆线轨迹的总时间必须大于 0。")
+    step_count = max(1, math.ceil(duration_s / SAMPLE_PERIOD_S - 1e-9))  # the last sample reaches τ = 1
+    tau = np.minimum(np.arange(step_count + 1) * SAMPLE_PERIOD_S / duration_s, 1.0)[:, None]
+    start = np.asarray(start_deg, dtype=float)
+    delta = np.asarray(delta_deg, dtype=float)
+    angle = 2.0 * math.pi * tau
+    q_deg = start + delta * (tau - np.sin(angle) / (2.0 * math.pi))
+    q_deg[-1] = start + delta
+    validate_angles(q_deg)
+    return JointTrajectory(
+        q_deg,
+        delta / duration_s * (1.0 - np.cos(angle)),
+        delta * 2.0 * math.pi / duration_s**2 * np.sin(angle),
+    )
 
 
 # Arbitrary angle sequences --------------------------------------------------------

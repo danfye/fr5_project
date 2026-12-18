@@ -28,6 +28,9 @@ from fr5lab.model import JOINT_NAMES, NUM_JOINTS
 COMPARISON_DIR = "comparison"
 ERRORS_CSV = "errors.csv"
 ERRORS_MARKDOWN = "errors.md"
+# Measured kinematics re-derived by local fits (fr5lab.data.filtered_kinematics), next to the raw CSV.
+FILTERED_KINEMATICS_CSV = "actual_joint_centers_filtered.csv"
+ACCELERATION_PLOT = "acceleration_compare.png"
 DEFAULT_SMOOTH_WINDOW = 15
 ERROR_HEADER = ["platform", "alignment", "shift_s", "quantity", "unit", "rms", "max", "samples"]
 _COLORS = ("#d62728", "#2ca02c", "#9467bd")
@@ -69,7 +72,8 @@ def write_errors(output_dir: Path, rows: List[Dict]) -> None:
         "# 理论与平台结果的误差",
         "",
         "在理论采样时刻插值平台数据；“对齐滞后”把平台时间平移其相对理论的滞后（由关节角估计）。"
-        "误差为矢量差的大小（关节角为 6 个关节的合成），平台数据不做滤波。",
+        "误差为矢量差的大小（关节角为 6 个关节的合成）。平台数据按各自 CSV 原样使用："
+        "平台 actual 为对控制器时间的中心差分，actual_fit 为局部二次拟合（Savitzky–Golay）。",
         "",
         "| 平台 | 时间对齐 | 平移 / s | 物理量 | RMS | 最大 | 单位 | 样本数 |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -136,6 +140,33 @@ def save_comparison_plots(output_dir: Path, theory: KinematicsTable, platforms: 
         plt.close(fig)
 
 
+def save_acceleration_plot(path: Path, theory: KinematicsTable, platforms: Mapping[str, KinematicsTable],
+                           point: str = "J4") -> None:
+    """Target-point acceleration components and magnitude: theory and each platform as recorded (no extra smoothing)."""
+    joint = JOINT_NAMES.index(point)
+    tables = {label: table for label, table in platforms.items() if table.has_acceleration}
+    if not theory.has_acceleration:
+        return
+    fig, axes = plt.subplots(4, 1, figsize=(10, 11), sharex=True)
+    extracts = [(f"a{axis} (mm/s²)", lambda table, k=k: table.accelerations_mm_s2[:, joint, k])
+                for k, axis in enumerate("xyz")]
+    extracts.append(("|a| (mm/s²)", lambda table: np.linalg.norm(table.accelerations_mm_s2[:, joint], axis=1)))
+    for axis, (ylabel, extract) in zip(axes, extracts):
+        for (label, table), color in zip(tables.items(), cycle(_COLORS)):
+            raw = f"{label}_fit" in tables  # drawn faintly under its fitted version
+            axis.plot(table.time_s, extract(table), color=color, linewidth=0.8 if raw else 1.5,
+                      alpha=0.35 if raw else 1.0, label=label)
+        axis.plot(theory.time_s, extract(theory), color="#1f77b4", linewidth=1.6, label="theoretical")
+        axis.set_ylabel(ylabel)
+        axis.grid()
+    axes[0].legend()
+    axes[-1].set_xlabel("Time (s)")
+    fig.suptitle(f"{point} Acceleration: Theory vs Platforms")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
 def write_comparison(
     output_dir: Path,
     theory: KinematicsTable,
@@ -151,6 +182,7 @@ def write_comparison(
         rows += comparison_errors(theory, table, label, point)
     write_errors(output_dir, rows)
     save_comparison_plots(output_dir, theory, platforms, smooth_window)
+    save_acceleration_plot(output_dir / ACCELERATION_PLOT, theory, platforms, point)
     lags: Dict[str, Optional[float]] = {label: None for label in platforms}
     lags.update({row["platform"]: row["shift_s"] for row in rows if row["alignment"] == "对齐滞后"})
     lines = ["理论与平台运动学对比", ""] + [f"{label} CSV: {path}" for label, path in sources.items()]
@@ -158,6 +190,7 @@ def write_comparison(
               for label, lag in lags.items()]
     lines += [
         f"误差表: {output_dir / ERRORS_MARKDOWN}",
+        f"{point} 加速度对比图: {output_dir / ACCELERATION_PLOT}（平台曲线不另做平滑）",
         "说明：图中平台曲线按记录的时间画出，没有平移；误差表同时给出未对齐和对齐滞后两种结果。",
         f"说明：平台曲线的平滑线为 {smooth_window} 点移动平均，只用于显示。",
     ]
