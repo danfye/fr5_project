@@ -24,8 +24,10 @@
 ├── README.md                 本文件
 ├── 机械臂理论力学实验.md      三个实验的内容与目的
 ├── AGENTS.md                 编码代理（Codex/Claude 等）的仓库约定
+├── pyproject.toml            fr5lab 包的安装描述（依赖文件会以可编辑方式安装它）
 ├── src/                      代码
-│   ├── kinematics/           轨迹生成、理论运动学、理论/实际对比、实验编排（各脚本按模块名互相导入）
+│   ├── fr5lab/               核心包：关节中心模型与正运动学、基点法（指导书 §4.2）、轨迹与解析角速度、差分与 CSV、理论输出
+│   ├── kinematics/           实验二的运行脚本：网页输入入口、集合脚本、8083 实测结果、理论/实际对比图（正在迁入 fr5lab）
 │   ├── robot/                实机工具：只读探针、小幅运动检查、MoveJ 到指定角度、20004 状态包工具
 │   │   └── vendor/akai_fr_xmlrpc/  厂商 SDK（MIT，案例包 V20260424，与控制器 v3.9.4 匹配，含本地补丁）
 │   ├── sim/                  恢复版虚拟仿真：网页适配器、simulate.py、Chrono 模型、渲染、碰撞、单元测试
@@ -35,7 +37,7 @@
 │   ├── web/                  8094 实验页面（app.py、templates/、static/、assets/）
 │   └── launcher/             启动器与迁移包工具（fr5_launcher.py、config.json）
 ├── scripts/                  启停与安装脚本：run_local.sh、start_kinematics_web.sh、fr5ctl.sh、install_robot_sdk.sh、systemd 模板等
-├── tests/                    仓库级测试：模型/轨迹黄金值、theory-only 输出、8094 接口契约
+├── tests/                    仓库级测试：fr5lab 单元测试、模型/轨迹黄金值、theory-only 输出、8094 接口契约
 ├── docs/                     分类文档：experiments、hardware、sim_render、frontend、planning、tools
 └── work/                     结果：verified/、remote_materials/、samples/ 入库；其余运行产物不入库
 ```
@@ -67,7 +69,7 @@ python3.12 -m venv ~/.venvs/fr5 && . ~/.venvs/fr5/bin/activate
 python3 -m pip install -r src/sim/requirements-lock.txt
 ```
 
-两种方式都会一并安装仓库自带的机械臂 SDK `akai_fr_xmlrpc`。依赖文件的分工见下文[依赖](#依赖)。
+两种方式都会一并安装仓库自带的机械臂 SDK `akai_fr_xmlrpc`，并以可编辑方式安装本仓库的 `fr5lab` 包（之后改动 `src/fr5lab` 无需重装）。已有环境只需在仓库根目录补装一次：`python3 -m pip install --no-deps -e .`。依赖文件的分工见下文[依赖](#依赖)。
 
 ### 3. 启动
 
@@ -113,13 +115,13 @@ python3 src/kinematics/run_fr5_web_input_kinematics_experiment_sync_ready.py \
 
 ```bash
 python3 -m unittest discover -s tests -v
-(cd src/sim && FR5_KINEMATICS_PROJECT_ROOT="$(cd ../kinematics && pwd)" python3 -m unittest discover -v)
+(cd src/sim && python3 -m unittest discover -v)
 python3 -m compileall -q src
-python3 src/kinematics/run_kinematics_experiment.py --help
+python3 src/kinematics/run_kinematics_experiment_sync_ready.py --help
 python3 src/launcher/fr5_launcher.py check
 ```
 
-`tests/` 的 15 项测试固定重构前的行为：模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，约 13 s，结束后删除写到 `work/` 的产物）。`src/sim` 的 13 项单元测试同样全部通过；省略 `FR5_KINEMATICS_PROJECT_ROOT` 会跳过标定链差分测试。
+`tests/` 共 31 项：fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，文件读写），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，约 13 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 11 项单元测试；未能导入 PyChrono 时约束测试跳过。
 `src/robot/` 里的脚本是实机工具（只读探针、冒烟测试、MoveJ），不属于单元测试，不要在未连接并清空工作空间的机械臂时运行。
 
 ## 依赖
@@ -130,9 +132,10 @@ python3 src/launcher/fr5_launcher.py check
 | Project Chrono 8.0（PyChrono） | 随仓库提供 | `src/sim/vendor/chrono8/`，Linux x86_64 + CPython 3.12；不兼容时用 `preview` 引擎，重建方法见[仿真模块说明](docs/sim_render/仿真模块说明.md) |
 | FreeCAD / OpenCASCADE | 可选 | 只有用 `src/sim/extract_step.py` 从 STEP 重新导出网格时才需要 |
 | Docker / Xvfb / x11vnc / noVNC | 不需要 | 仅历史 C++ Chrono 链路（`FR5_USE_RECOVERY=0`）使用 |
+| `fr5lab`（本仓库 `src/fr5lab`） | 随仓库提供 | 由三个依赖文件以可编辑方式安装（`pyproject.toml`）；网页、仿真和运行脚本都从它导入模型与运动学 |
 | 厂商 SDK `akai_fr_xmlrpc` | 随仓库提供 | `src/robot/vendor/akai_fr_xmlrpc/`（MIT，与控制器 v3.9.4 匹配），随上面的依赖一起安装；单独重装用 `scripts/install_robot_sdk.sh`。见[实机控制依赖与配置说明](docs/hardware/实机控制依赖与配置说明.md) |
 
-Python 依赖文件都在 `src/sim/`，覆盖整个仓库（kinematics、sim、web、robot）：
+Python 依赖文件都在 `src/sim/`，覆盖整个仓库（fr5lab、kinematics、sim、web、robot）：
 
 | 文件 | 内容 | 用途 |
 | --- | --- | --- |

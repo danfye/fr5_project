@@ -1,9 +1,9 @@
 """Theory-only run of the web-input kinematics CLI: output files, CSV header and scheme-1 baseline.
 
 The baseline values match the course guide, the original video and the recovered logs
-(docs/sim_render/README.md section 3). Theory velocities currently come from a finite
-difference; the analytic base-point values differ by less than 0.006 mm/s, so the
-velocity tolerance below covers both.
+(docs/sim_render/README.md section 3). Those logs used finite-difference velocities;
+the analytic base-point values that replaced them differ by less than 0.006 mm/s, inside
+the velocity tolerance below.
 """
 
 import shutil
@@ -21,9 +21,12 @@ EXPECTED_HEADER = (
     + [f"{joint}_v{axis}_mm_s" for joint in JOINTS for axis in "xyz"]
     + [f"{joint}_speed_mm_s" for joint in JOINTS]
     + [f"{joint}_absolute_omega_{part}_rad_s" for joint in JOINTS for part in ("x", "y", "z", "norm")]
+    + [f"q{i}_deg_s2" for i in range(1, 7)]
+    + [f"{joint}_a{axis}_mm_s2" for joint in JOINTS for axis in "xyz"]
+    + [f"{joint}_acceleration_mm_s2" for joint in JOINTS]
 )
 EXPECTED_FILES = {
-    "trajectory.txt", "metadata.txt", "theoretical_joint_centers.csv", "ideal_joint_angles.png",
+    "trajectory.txt", "trajectory_rates.csv", "metadata.txt", "theoretical_joint_centers.csv", "ideal_joint_angles.png",
     "theoretical_joint_center_speeds.png", "theoretical_joint_center_velocity_components",
 }
 
@@ -63,6 +66,7 @@ class TheoryCliTest(unittest.TestCase):
         metadata = (self.out / "metadata.txt").read_text(encoding="utf-8")
         self.assertIn("状态: theory_only_done", metadata)
         self.assertIn("已确认关节中心模型", metadata)
+        self.assertIn("理论关节角速度/角加速度: 解析", metadata)
 
     def test_scheme1_baseline(self):
         rows = read_numeric_csv(self.out / "theoretical_joint_centers.csv")
@@ -74,6 +78,10 @@ class TheoryCliTest(unittest.TestCase):
         self.assertAlmostEqual(row["J4_vx_mm_s"], -16.151, delta=0.01)
         self.assertAlmostEqual(row["J4_vz_mm_s"], -25.731, delta=0.01)
         self.assertAlmostEqual(max(item["J4_speed_mm_s"] for item in rows), 30.381, delta=0.01)
+        # Cruising at 3 deg/s, J4 has only the normal acceleration v^2 / rho = qd * v.
+        self.assertAlmostEqual(row["q2_deg_s"], 3.0, delta=1e-4)
+        self.assertAlmostEqual(row["q2_deg_s2"], 0.0, delta=1e-9)
+        self.assertAlmostEqual(row["J4_acceleration_mm_s2"], 0.0523599 * 30.381, delta=2e-3)
         self.assertAlmostEqual(rows[-1]["q2_deg"], -60.224987, delta=1e-6)
 
 

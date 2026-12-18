@@ -9,7 +9,7 @@ import traceback
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 
@@ -20,15 +20,6 @@ except ImportError:
     sys.path.append(str(Path(__file__).resolve().parents[1] / "sim"))
     from akai_fr_xmlrpc import AkaiFrXmlRPC
 
-from calculate_fr5_joint_centers_chrono_cad import (
-    JOINT_NAMES,
-    calculate_joint_centers,
-    calculate_speed_rows,
-    calculate_velocity_rows,
-    save_speed_plot as save_theoretical_speed_plot,
-    save_velocity_component_plots as save_theoretical_velocity_component_plots,
-    write_trajectory_csv as write_theoretical_trajectory_csv,
-)
 from compare_theoretical_actual_kinematics import (
     DEFAULT_SMOOTH_WINDOW,
     ensure_joint_angle_velocity_fields,
@@ -36,22 +27,25 @@ from compare_theoretical_actual_kinematics import (
     plot_center_speed_grid,
     plot_joint_grid,
     read_csv as read_kinematics_csv,
-)
-from compare_theoretical_actual_kinematics_chrono_cad import (
     write_metadata as write_comparison_metadata,
 )
-from generate_joint_trajectory_sync_trapezoid import (
-    JOINT_LIMITS_DEG,
-    NUM_JOINTS,
-    SAMPLE_PERIOD,
-    build_trapezoid_trajectory,
-    save_trajectory,
-    save_trajectory_plot,
-    validate_joint_values,
+from fr5lab.experiments.kinematics.theory import write_theory_outputs
+from fr5lab.model import NUM_JOINTS, forward_kinematics
+from fr5lab.trajectory import (
+    SAMPLE_PERIOD_S,
+    JointTrajectory,
+    describe_rates,
+    from_angles,
+    load_angles,
+    load_rates,
+    save_angles,
+    save_rates,
+    trapezoid_trajectory,
+    validate_angles,
     validate_phase_times,
-    validate_trajectory,
+    validate_pose,
 )
-from run_joint_trajectory_with_actual_kinematics_chrono_cad import (
+from run_joint_trajectory_with_actual_kinematics import (
     AXIS_POS,
     AXES_ID,
     AXES_TYPE,
@@ -73,10 +67,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 WORK_ROOT = PROJECT_ROOT / "work"
 DEFAULT_OUTPUT_ROOT = WORK_ROOT / "运动学实验结果"
 TRAJECTORY_TYPE_TRAPEZOID = "trapezoid"
-MODEL_DESCRIPTION = (
-    "calculate_fr5_joint_centers_chrono_cad.py 已确认关节中心模型；"
-    "关节中心采用旋转轴与连杆中心线交点，J3 符号约定与 Chrono web-control 保持一致。"
-)
+MODEL_DESCRIPTION = "fr5lab.model 已确认关节中心模型；关节中心为关节轴线与连杆中心线的交点。"
+THEORY_DESCRIPTION = "基点法（实验指导书 v14 式 4.2-1c、4.2-9），关节中心速度和加速度为解析值。"
+TRAJECTORY_RATES_FILE = "trajectory_rates.csv"
 
 
 @dataclass
@@ -88,6 +81,8 @@ class ExperimentConfig:
     trajectory_source: str
     trajectory_type: str = TRAJECTORY_TYPE_TRAPEZOID
     existing_trajectory_original_path: Optional[Path] = None
+    existing_rates_original_path: Optional[Path] = None
+    theory_rates: Optional[str] = None
     start_values: Optional[List[float]] = None
     end_values: Optional[List[float]] = None
     delta_values: Optional[List[float]] = None
@@ -145,12 +140,8 @@ class ActualLiveSpeedWriter:
         if dt <= 0:
             return
 
-        previous_centers = calculate_joint_centers(previous_angles)
-        current_centers = calculate_joint_centers(current_angles)
-        speeds = []
-        for joint_name in JOINT_NAMES:
-            displacement = np.asarray(current_centers[joint_name]) - np.asarray(previous_centers[joint_name])
-            speeds.append(float(np.linalg.norm(displacement) / dt))
+        displacement = forward_kinematics(current_angles).centers - forward_kinematics(previous_angles).centers
+        speeds = (np.linalg.norm(displacement, axis=1) / dt).tolist()
 
         payload = {
             "time_s": float(current_t),
@@ -484,16 +475,7 @@ def resolve_existing_path(raw_path: str) -> Path:
     for candidate in candidates:
         if candidate.is_file():
             return candidate.resolve()
-    raise FileNotFoundError(f"轨迹文件不存在: {raw_path}")
-
-
-def load_trajectory_txt(path: Path) -> np.ndarray:
-    trajectory = np.loadtxt(path, delimiter=",")
-    if trajectory.ndim == 1:
-        trajectory = trajectory.reshape(1, -1)
-    if trajectory.shape[1] != NUM_JOINTS:
-        raise ValueError("轨迹文件必须是 6 列关节角数据。")
-    return trajectory
+    raise FileNotFoundError(f"文件不存在: {raw_path}")
 
 
 def split_total_time(total_time: float) -> Tuple[float, float, float]:
@@ -524,6 +506,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="轨迹来源。默认生成新同步梯形轨迹。",
     )
     parser.add_argument("--existing-trajectory", type=str, default=None, help="已有轨迹 txt 文件路径。")
+    parser.add_argument(
+        "--trajectory-rates",
+        type=str,
+        default=None,
+        help="已有轨迹的解析关节角速度/角加速度 CSV（网页输入脚本生成）；不提供时由关节角中心差分得到。",
+    )
     parser.add_argument("--start", default=None, help="生成新轨迹时的起点，例如 40,-100,90,10,10,0。")
     parser.add_argument("--end", default=None, help="生成新轨迹时的终点，例如 40,-70,130,10,10,0。")
     parser.add_argument("--accel-time", type=float, default=None, help="同步梯形轨迹加速时间，单位 s。")
@@ -617,12 +605,16 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
         if raw_path is None:
             raw_path = prompt_text("已有轨迹文件路径")
         config.existing_trajectory_original_path = resolve_existing_path(raw_path)
+        if args.trajectory_rates:
+            config.existing_rates_original_path = resolve_existing_path(args.trajectory_rates)
         return config
+    if args.trajectory_rates:
+        raise ValueError("--trajectory-rates 只用于已有轨迹；生成的梯形轨迹自带解析角速度。")
 
     start_values = parse_float_list(args.start, "起点") if args.start else prompt_float_list("轨迹起点")
     end_values = parse_float_list(args.end, "终点") if args.end else prompt_float_list("轨迹终点")
-    validate_joint_values("轨迹起点", start_values)
-    validate_joint_values("轨迹终点", end_values)
+    validate_pose("轨迹起点", start_values)
+    validate_pose("轨迹终点", end_values)
 
     config.start_values = start_values
     config.end_values = end_values
@@ -663,63 +655,42 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
     return config
 
 
-def prepare_trajectory(config: ExperimentConfig) -> np.ndarray:
+def prepare_trajectory(config: ExperimentConfig) -> JointTrajectory:
+    """Copy or generate trajectory.txt, check the soft limits and save the joint rates beside it."""
     trajectory_path = config.output_dir / "trajectory.txt"
 
     if config.trajectory_source == "existing":
         assert config.existing_trajectory_original_path is not None
         shutil.copyfile(config.existing_trajectory_original_path, trajectory_path)
-        trajectory = load_trajectory_txt(trajectory_path)
-        config.start_values = trajectory[0].tolist()
-        config.end_values = trajectory[-1].tolist()
-        config.delta_values = [
-            config.end_values[index] - config.start_values[index] for index in range(NUM_JOINTS)
-        ]
+        q_deg = load_angles(trajectory_path)
+        if config.existing_rates_original_path is not None:
+            planned = load_rates(config.existing_rates_original_path, q_deg)
+        else:
+            planned = from_angles(q_deg)
+        config.start_values = q_deg[0].tolist()
+        config.end_values = q_deg[-1].tolist()
+        config.delta_values = (q_deg[-1] - q_deg[0]).tolist()
     else:
         assert config.start_values is not None
         assert config.delta_values is not None
         assert config.accel_time is not None
         assert config.cruise_time is not None
         assert config.decel_time is not None
-        trajectory_list = build_trapezoid_trajectory(
-            start_values=config.start_values,
-            delta_values=config.delta_values,
-            accel_time=config.accel_time,
-            cruise_time=config.cruise_time,
-            decel_time=config.decel_time,
+        planned = trapezoid_trajectory(
+            config.start_values,
+            config.delta_values,
+            config.accel_time,
+            config.cruise_time,
+            config.decel_time,
         )
-        validate_trajectory(trajectory_list)
-        save_trajectory(trajectory_path, trajectory_list)
-        trajectory = np.asarray(trajectory_list, dtype=float)
+        save_angles(trajectory_path, planned.q_deg)
 
-    validate_joint_values("轨迹起点", trajectory[0].tolist())
-    validate_joint_values("轨迹终点", trajectory[-1].tolist())
-    validate_trajectory(trajectory.tolist())
-    save_trajectory_plot(config.output_dir / "ideal_joint_angles.png", trajectory.tolist())
-    return trajectory
-
-
-def generate_theoretical_results(output_dir: Path, trajectory: np.ndarray) -> Path:
-    trajectory_list = trajectory.tolist()
-    center_rows = [calculate_joint_centers(joint_angles) for joint_angles in trajectory_list]
-    velocity_rows = calculate_velocity_rows(center_rows, SAMPLE_PERIOD)
-    speed_rows = calculate_speed_rows(velocity_rows)
-
-    theoretical_csv = output_dir / "theoretical_joint_centers.csv"
-    theoretical_speed_plot = output_dir / "theoretical_joint_center_speeds.png"
-    component_dir = output_dir / "theoretical_joint_center_velocity_components"
-
-    write_theoretical_trajectory_csv(
-        theoretical_csv,
-        trajectory_list,
-        center_rows,
-        velocity_rows,
-        speed_rows,
-        SAMPLE_PERIOD,
-    )
-    save_theoretical_speed_plot(theoretical_speed_plot, speed_rows, SAMPLE_PERIOD)
-    save_theoretical_velocity_component_plots(component_dir, velocity_rows, SAMPLE_PERIOD)
-    return theoretical_csv
+    validate_pose("轨迹起点", planned.q_deg[0])
+    validate_pose("轨迹终点", planned.q_deg[-1])
+    validate_angles(planned.q_deg)
+    save_rates(config.output_dir / TRAJECTORY_RATES_FILE, planned)
+    config.theory_rates = describe_rates(planned)
+    return planned
 
 
 def print_experiment_summary(config: ExperimentConfig, trajectory: np.ndarray) -> None:
@@ -730,8 +701,8 @@ def print_experiment_summary(config: ExperimentConfig, trajectory: np.ndarray) -
     print(f"轨迹点数量: {len(trajectory)}")
     print(f"轨迹起点: {trajectory[0].tolist()}")
     print(f"轨迹终点: {trajectory[-1].tolist()}")
-    print(f"采样周期: {SAMPLE_PERIOD} s")
-    print(f"理论总时长: {(len(trajectory) - 1) * SAMPLE_PERIOD:.6f} s")
+    print(f"采样周期: {SAMPLE_PERIOD_S} s")
+    print(f"理论总时长: {(len(trajectory) - 1) * SAMPLE_PERIOD_S:.6f} s")
     print("软限位检查: 已通过")
     if config.mode == "full":
         print(f"机械臂 IP: {config.robot_ip}")
@@ -955,11 +926,15 @@ def write_metadata(
         f"轨迹来源: {config.trajectory_source}",
         f"轨迹类型: {config.trajectory_type}",
         f"运动学模型: {MODEL_DESCRIPTION}",
+        f"理论方法: {THEORY_DESCRIPTION}",
+        f"理论关节角速度/角加速度: {config.theory_rates or '(未生成)'}",
         f"力矩采集: 未采集",
         "",
         "轨迹参数",
         f"轨迹文件: {config.output_dir / 'trajectory.txt'}",
         f"已有轨迹原始路径: {config.existing_trajectory_original_path or '(无)'}",
+        f"关节角速度文件: {config.output_dir / TRAJECTORY_RATES_FILE}",
+        f"关节角速度原始路径: {config.existing_rates_original_path or '(无)'}",
         f"起点: {config.start_values}",
         f"终点: {config.end_values}",
         f"角度变化量: {config.delta_values}",
@@ -968,7 +943,7 @@ def write_metadata(
         f"匀速时间 s: {config.cruise_time}",
         f"减速时间 s: {config.decel_time}",
         f"总时间 s: {config.total_time}",
-        f"采样周期 s: {SAMPLE_PERIOD}",
+        f"采样周期 s: {SAMPLE_PERIOD_S}",
         "",
         "机械臂执行参数",
         f"机械臂 IP: {config.robot_ip}",
@@ -990,7 +965,7 @@ def write_metadata(
                 f"轨迹点数量: {len(trajectory)}",
                 f"轨迹起点: {trajectory[0].tolist()}",
                 f"轨迹终点: {trajectory[-1].tolist()}",
-                f"理论时长 s: {(len(trajectory) - 1) * SAMPLE_PERIOD:.6f}",
+                f"理论时长 s: {(len(trajectory) - 1) * SAMPLE_PERIOD_S:.6f}",
                 f"软限位检查: 已通过",
             ]
         )
@@ -1038,8 +1013,9 @@ def run() -> int:
     metadata_path = config.output_dir / "metadata.txt"
 
     try:
-        trajectory = prepare_trajectory(config)
-        theoretical_csv = generate_theoretical_results(config.output_dir, trajectory)
+        planned = prepare_trajectory(config)
+        trajectory = planned.q_deg
+        theoretical_csv = write_theory_outputs(config.output_dir, planned)
         write_metadata(metadata_path, config, trajectory, "theory_generated", theoretical_csv)
         print_experiment_summary(config, trajectory)
 

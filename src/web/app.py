@@ -16,6 +16,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
+from fr5lab.experiments.kinematics.theory import write_theory_outputs
+from fr5lab.model import forward_kinematics
+from fr5lab.trajectory import from_angles, load_angles
+
 
 ROOT = Path(__file__).resolve().parent
 # Runtime outputs (simulation frames, theory results, job logs) live in <repo>/work.
@@ -28,7 +32,6 @@ KINEMATICS_PROJECT_ROOT = Path(
     os.environ.get("FR5_KINEMATICS_PROJECT_ROOT", ROOT.parent / "kinematics")
 ).resolve()
 KINEMATICS_OUTPUT_ROOT = WORK_ROOT / "kinematics_results"
-KINEMATICS_SCRIPT = KINEMATICS_PROJECT_ROOT / "run_kinematics_experiment.py"
 FR5_WEB_INPUT_KINEMATICS_SCRIPT = (
     KINEMATICS_PROJECT_ROOT / "run_fr5_web_input_kinematics_experiment_sync_ready.py"
 )
@@ -70,12 +73,15 @@ SIMULATION_STYLE = {"color": "#2ca02c", "linewidth": 1.35, "linestyle": "--"}
 ACTUAL_RAW_STYLE = {"color": "#F2A6A6", "linewidth": 0.8, "alpha": 0.45, "linestyle": "-"}
 ACTUAL_SMOOTH_STYLE = {"color": "#d62728", "linewidth": 1.4, "linestyle": "-"}
 THEORY_CHALLENGE_MIN_SPEED_MM_S = 20.0
+# Analytic J4 accelerations are a few mm/s^2 while a joint cruises (scheme 1: 1.59 mm/s^2),
+# so the acceleration floor must sit well below that.
+THEORY_ACCELERATION_FLOOR_MM_S2 = 0.1
 THEORY_CHALLENGE_MIN_PEAK_RATIO = 0.20
 THEORY_CHALLENGE_EDGE_MARGIN_S = 0.5
 THEORY_CHALLENGE_TARGET_JOINT = 4
 THEORY_CHALLENGE_SPECIAL_ANGLES_DEG = tuple(float(value) for value in range(15, 181, 15))
 THEORY_CHALLENGE_SPECIAL_ANGLE_TOLERANCE_DEG = 1.0
-THEORY_CHALLENGE_SCHEMA_VERSION = "axis_xz_components_v6"
+THEORY_CHALLENGE_SCHEMA_VERSION = "axis_xz_components_v7"
 THEORY_CATEGORIES = ("position", "velocity", "acceleration")
 THEORY_CATEGORY_META = {
     "position": {
@@ -97,7 +103,7 @@ THEORY_CATEGORY_META = {
         "valueLabel": "J4 X/Z 加速度分量",
         "inputLabel": "计算加速度 ax/az mm/s^2",
         "unit": "mm/s^2",
-        "tolerancePolicy": "允许误差为 max(20 mm/s^2, 标准理论值的 5%)。",
+        "tolerancePolicy": "允许误差为 max(0.1 mm/s^2, 标准理论值的 5%)。",
     },
 }
 KINEMATICS_MODEL_METADATA_MARKER = "已确认关节中心模型"
@@ -117,29 +123,12 @@ CHRONO_DH_ORIGIN_Z_MM = 39.200295
 KINEMATICS_J1_Z_MM = 152.0
 SIMULATION_DIRECT_NORM_TOLERANCE = 1e-4
 
-if str(KINEMATICS_PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(KINEMATICS_PROJECT_ROOT))
+def joint_centers_by_name(joint_angles):
+    return dict(zip(JOINT_NAMES, map(tuple, forward_kinematics(joint_angles).centers)))
 
-try:
-    from calculate_fr5_joint_centers_chrono_cad import (
-        calculate_speed_rows as calculate_calibrated_speed_rows,
-        calculate_joint_axes as calculate_chrono_cad_joint_axes,
-        calculate_joint_centers as calculate_chrono_cad_joint_centers,
-        calculate_velocity_rows as calculate_calibrated_velocity_rows,
-        read_trajectory as read_calibrated_trajectory,
-        save_speed_plot as save_calibrated_speed_plot,
-        save_velocity_component_plots as save_calibrated_velocity_component_plots,
-        write_trajectory_csv as write_calibrated_trajectory_csv,
-    )
-except Exception:
-    calculate_calibrated_speed_rows = None
-    calculate_chrono_cad_joint_axes = None
-    calculate_chrono_cad_joint_centers = None
-    calculate_calibrated_velocity_rows = None
-    read_calibrated_trajectory = None
-    save_calibrated_speed_plot = None
-    save_calibrated_velocity_component_plots = None
-    write_calibrated_trajectory_csv = None
+
+def joint_axes_by_name(joint_angles):
+    return dict(zip(JOINT_NAMES, map(tuple, forward_kinematics(joint_angles).axes)))
 
 
 class CompletedProcessProxy:
@@ -414,10 +403,30 @@ def suppress_velocity_boundary_acceleration_spikes(
     return filtered
 
 
+def has_direct_acceleration_columns(data):
+    return all(
+        data.get(f"{joint_name}_{component}_mm_s2")
+        for joint_name in JOINT_NAMES
+        for component in ("ax", "ay", "az")
+    )
+
+
 def wide_joint_center_acceleration_series(data, source_name):
     times = data.get("time_s") or []
     if len(times) < 2:
         raise ValueError(f"{source_name} needs at least two time samples.")
+    if has_direct_acceleration_columns(data):
+        # Theory CSVs carry analytic accelerations (base-point method), which have no
+        # start/stop spikes to suppress.
+        return times, [
+            [
+                math.sqrt(ax_value * ax_value + ay_value * ay_value + az_value * az_value)
+                for ax_value, ay_value, az_value in zip(
+                    data[f"{joint_name}_ax_mm_s2"], data[f"{joint_name}_ay_mm_s2"], data[f"{joint_name}_az_mm_s2"]
+                )
+            ]
+            for joint_name in JOINT_NAMES
+        ]
 
     accelerations = []
     for joint_name in JOINT_NAMES:
@@ -447,6 +456,13 @@ def wide_joint_center_acceleration_component_series(data, source_name):
     times = data.get("time_s") or []
     if len(times) < 2:
         raise ValueError(f"{source_name} needs at least two time samples.")
+
+    if has_direct_acceleration_columns(data):
+        return times, {
+            f"{joint_name}_{component}_mm_s2": data[f"{joint_name}_{component}_mm_s2"]
+            for joint_name in JOINT_NAMES
+            for component in ("ax", "ay", "az")
+        }
 
     components = {}
     for joint_name in JOINT_NAMES:
@@ -1743,7 +1759,7 @@ def output_dir_needs_joint_center_migration(output_dir):
 def kinematics_csv_uses_legacy_joint_centers(path):
     import csv
 
-    if not path.is_file() or calculate_chrono_cad_joint_centers is None:
+    if not path.is_file():
         return False
     try:
         with path.open("r", encoding="utf-8", newline="") as handle:
@@ -1752,7 +1768,7 @@ def kinematics_csv_uses_legacy_joint_centers(path):
         if not row:
             return False
         joint_angles = [float(row[f"q{index}_deg"]) for index in range(1, NUM_JOINTS + 1)]
-        expected = calculate_chrono_cad_joint_centers(joint_angles)
+        expected = joint_centers_by_name(joint_angles)
         for joint_name in JOINT_NAMES:
             for component, value_index in (("x", 0), ("y", 1), ("z", 2)):
                 fieldname = f"{joint_name}_{component}_mm"
@@ -1960,8 +1976,7 @@ def rewrite_metadata_for_joint_center_migration(metadata_path, original_text, ac
     for line in source_lines:
         if line.startswith("运动学模型:"):
             lines.append(
-                "运动学模型: calculate_fr5_joint_centers_chrono_cad.py 已确认关节中心模型；"
-                "关节中心采用旋转轴与连杆中心线交点，J3 符号约定与 Chrono web-control 保持一致。"
+                "运动学模型: fr5lab.model 已确认关节中心模型；关节中心为关节轴线与连杆中心线的交点。"
             )
             replaced_model_line = True
         else:
@@ -1970,8 +1985,7 @@ def rewrite_metadata_for_joint_center_migration(metadata_path, original_text, ac
         lines.extend(
             [
                 "",
-                "运动学模型: calculate_fr5_joint_centers_chrono_cad.py 已确认关节中心模型；"
-                "关节中心采用旋转轴与连杆中心线交点，J3 符号约定与 Chrono web-control 保持一致。",
+                "运动学模型: fr5lab.model 已确认关节中心模型；关节中心为关节轴线与连杆中心线的交点。",
             ]
         )
     lines.extend(
@@ -2001,45 +2015,13 @@ def reset_theory_state_after_model_migration(job):
 def migrate_kinematics_output_to_current_joint_centers(job, output_dir):
     if not output_dir_needs_joint_center_migration(output_dir):
         return False
-    if not all(
-        item is not None
-        for item in (
-            read_calibrated_trajectory,
-            calculate_chrono_cad_joint_centers,
-            calculate_calibrated_velocity_rows,
-            calculate_calibrated_speed_rows,
-            write_calibrated_trajectory_csv,
-            save_calibrated_speed_plot,
-            save_calibrated_velocity_component_plots,
-        )
-    ):
-        raise RuntimeError("缺少已确认关节中心计算函数，无法迁移旧结果目录。")
-
     metadata_path = output_dir / "metadata.txt"
     original_metadata = metadata_path.read_text(encoding="utf-8", errors="replace")
     trajectory_path = output_dir / "trajectory.txt"
     if not trajectory_path.is_file():
         return False
 
-    trajectory = read_calibrated_trajectory(trajectory_path)
-    center_rows = [calculate_chrono_cad_joint_centers(joint_angles) for joint_angles in trajectory]
-    velocity_rows = calculate_calibrated_velocity_rows(center_rows, 0.008)
-    speed_rows = calculate_calibrated_speed_rows(velocity_rows)
-    theoretical_csv = output_dir / "theoretical_joint_centers.csv"
-    write_calibrated_trajectory_csv(
-        theoretical_csv,
-        trajectory,
-        center_rows,
-        velocity_rows,
-        speed_rows,
-        0.008,
-    )
-    save_calibrated_speed_plot(output_dir / "theoretical_joint_center_speeds.png", speed_rows, 0.008)
-    save_calibrated_velocity_component_plots(
-        output_dir / "theoretical_joint_center_velocity_components",
-        velocity_rows,
-        0.008,
-    )
+    write_theory_outputs(output_dir, from_angles(load_angles(trajectory_path)))
 
     actual_rebuilt = False
     actual_joint_csv = output_dir / "actual_joint_angles.csv"
@@ -2048,7 +2030,7 @@ def migrate_kinematics_output_to_current_joint_centers(job, output_dir):
         if samples:
             angle_velocity_samples = calculate_joint_angle_velocity_samples(samples)
             actual_center_rows = [
-                calculate_chrono_cad_joint_centers(joint_angles)
+                joint_centers_by_name(joint_angles)
                 for _current_time, joint_angles in samples
             ]
             actual_velocity_rows = calculate_center_velocity_rows_from_samples(samples, actual_center_rows)
@@ -2339,7 +2321,7 @@ def theory_tolerance(category, expected_value):
     if category == "position":
         return max(1.0, expected_abs * 0.02)
     if category == "acceleration":
-        return max(20.0, expected_abs * 0.05)
+        return max(THEORY_ACCELERATION_FLOOR_MM_S2, expected_abs * 0.05)
     return max(2.0, expected_abs * 0.05)
 
 
@@ -2463,6 +2445,7 @@ def public_theory_challenge(challenge):
         "jointAnglesDeg": challenge.get("jointAnglesDeg"),
         "jointAngularVelocitiesDegS": challenge.get("jointAngularVelocitiesDegS"),
         "jointAngularVelocitiesRadS": challenge.get("jointAngularVelocitiesRadS"),
+        "jointAngularAccelerationsRadS2": challenge.get("jointAngularAccelerationsRadS2"),
         "jointCentersMm": challenge.get("jointCentersMm"),
         "jointAxes": challenge.get("jointAxes"),
         "positionVectorsToTargetMm": challenge.get("positionVectorsToTargetMm"),
@@ -2568,8 +2551,8 @@ def generate_theory_challenge(job, category="velocity"):
             math.hypot(ax_value, az_value)
             for ax_value, az_value in zip(ax_values, az_values)
         ]
-        target_peak = max((abs(value) for value in target_values), default=0.0)
-        threshold = max(20.0, target_peak * THEORY_CHALLENGE_MIN_PEAK_RATIO)
+        target_peak = max((abs(target_values[index]) for index in valid_time_indices), default=0.0)
+        threshold = max(THEORY_ACCELERATION_FLOOR_MM_S2, target_peak * THEORY_CHALLENGE_MIN_PEAK_RATIO)
         candidates = [
             (abs(target_values[index]), index)
             for index in valid_time_indices
@@ -2589,7 +2572,7 @@ def generate_theory_challenge(job, category="velocity"):
         value_label = f"{target_joint_name} X/Z 加速度分量"
         input_label = "计算加速度 ax/az mm/s^2"
         formula_title = f"{target_joint_name} X/Z 加速度分量"
-        formula_text = "由理论速度分量曲线对时间做有限差分，并输入 J4 的 ax 和 az 两个分量。"
+        formula_text = "按指导书式 4.2-9（a = J q̈ + J̇ q̇）计算 J4 加速度，并输入 ax 和 az 两个分量。"
         if selected_peak_candidate:
             selection_note = "加速度题优先选择 J4 理论加速度较明显、且触发关节接近 15° 整倍数特殊角的点，并避开启动/停止边界伪峰。"
         else:
@@ -2643,6 +2626,7 @@ def generate_theory_challenge(job, category="velocity"):
     joint_angles = {}
     joint_velocities_deg_s = {}
     joint_velocities_rad_s = {}
+    joint_accelerations_rad_s2 = {}
 
     target_center = (
         data[f"{target_joint_name}_x_mm"][row_index],
@@ -2728,6 +2712,8 @@ def generate_theory_challenge(job, category="velocity"):
         joint_velocities_deg_s[joint_name] = velocity_deg_s
         velocity_rad_s = velocity_deg_s * 3.141592653589793 / 180.0
         joint_velocities_rad_s[joint_name] = velocity_rad_s
+        if data.get(f"q{joint_index}_deg_s2"):
+            joint_accelerations_rad_s2[joint_name] = math.radians(data[f"q{joint_index}_deg_s2"][row_index])
         if axis:
             r_norm = vector_norm(r_vector)
             cross_axis_r = cross_product(axis, r_vector)
@@ -2783,6 +2769,7 @@ def generate_theory_challenge(job, category="velocity"):
         "jointAnglesDeg": joint_angles,
         "jointAngularVelocitiesDegS": joint_velocities_deg_s,
         "jointAngularVelocitiesRadS": joint_velocities_rad_s,
+        "jointAngularAccelerationsRadS2": joint_accelerations_rad_s2,
         "jointCentersMm": joint_centers,
         "jointAxes": joint_axes,
         "positionVectorsToTargetMm": position_vectors,
@@ -2878,21 +2865,16 @@ def vector_norm(vector):
 
 
 def calculate_fallback_joint_axes(joint_angles):
-    if calculate_chrono_cad_joint_axes is not None:
-        return calculate_chrono_cad_joint_axes(joint_angles)
-    raise RuntimeError("calculate_fr5_joint_centers_chrono_cad.py is required for absolute omega fallback.")
+    return joint_axes_by_name(joint_angles)
 
 
 def recalculate_joint_center_fields_from_angles(data):
-    if calculate_chrono_cad_joint_centers is None:
-        raise RuntimeError("calculate_fr5_joint_centers_chrono_cad.py is required for calibrated joint centers.")
-
     times = data.get("time_s") or []
     row_count = len(times)
     center_rows = []
     for row_index in range(row_count):
         joint_angles = [data[f"q{index}_deg"][row_index] for index in range(1, NUM_JOINTS + 1)]
-        center_rows.append(calculate_chrono_cad_joint_centers(joint_angles))
+        center_rows.append(joint_centers_by_name(joint_angles))
 
     for joint_name in JOINT_NAMES:
         data[f"{joint_name}_x_mm"] = [row[joint_name][0] for row in center_rows]

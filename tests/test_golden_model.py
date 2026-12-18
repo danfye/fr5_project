@@ -1,16 +1,14 @@
-"""Golden values of the confirmed joint-centre model (calculate_fr5_joint_centers_chrono_cad).
+"""Golden values of the confirmed joint-centre model (fr5lab.model).
 
-Values were produced by the model at tag configuration-complete-20261217 and pin the
+Values were produced by calculate_fr5_joint_centers_chrono_cad.py at tag
+configuration-complete-20261217, which fr5lab.model replaced. They pin the
 geometry the restructure must preserve: joint centres in mm and joint axes as unit
 vectors, both in the base frame, for web (UI) joint angles in degrees.
 """
 
 import unittest
 
-from _support import add_kinematics_path
-
-add_kinematics_path()
-import calculate_fr5_joint_centers_chrono_cad as model  # noqa: E402
+from fr5lab.model import JOINT_NAMES, forward_kinematics
 
 CONFIGS = {
     "zero": [0, 0, 0, 0, 0, 0],
@@ -49,17 +47,17 @@ AXES = {
 class GoldenModelTest(unittest.TestCase):
     def test_joint_centers(self):
         for name, angles in CONFIGS.items():
-            centers = model.calculate_joint_centers(angles)
+            centers = forward_kinematics(angles).centers
             for joint, expected in CENTERS_MM[name].items():
-                for axis, (got, want) in enumerate(zip(centers[joint], expected)):
+                for axis, (got, want) in enumerate(zip(centers[JOINT_NAMES.index(joint)], expected)):
                     with self.subTest(config=name, joint=joint, axis="xyz"[axis]):
                         self.assertAlmostEqual(got, want, delta=1e-5)
 
     def test_joint_axes(self):
         for name, angles in CONFIGS.items():
-            axes = model.calculate_joint_axes(angles)
+            axes = forward_kinematics(angles).axes
             for joint, expected in AXES[name].items():
-                for axis, (got, want) in enumerate(zip(axes[joint], expected)):
+                for axis, (got, want) in enumerate(zip(axes[JOINT_NAMES.index(joint)], expected)):
                     with self.subTest(config=name, joint=joint, axis="xyz"[axis]):
                         self.assertAlmostEqual(got, want, delta=1e-8)
 

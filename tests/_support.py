@@ -22,13 +22,6 @@ SCHEME1_INITIAL = [0.0, -90.0, 90.0, 0.0, 20.0, 0.0]
 SCHEME1_SPEEDS_RAD_S = [0.0, 0.0523599, 0.0, 0.0, 0.0, 0.0]
 
 
-def add_kinematics_path() -> None:
-    """Make the kinematics modules importable by bare name, as the runners do."""
-    path = str(KINEMATICS_DIR)
-    if path not in sys.path:
-        sys.path.insert(0, path)
-
-
 def csv_list(values: Sequence[float]) -> str:
     return ",".join(str(value) for value in values)
 

@@ -1,15 +1,15 @@
-"""Golden values of the 8 ms web-input joint trajectory (build_fr5_web_input_trajectory).
+"""Golden values of the 8 ms web-input joint trajectory (fr5lab.trajectory.web_input_trajectory).
 
 Each joint starts at its start time, ramps its speed with the quartic ramp, cruises and
-holds its angle after its end time; rows are joint angles in degrees every 8 ms.
+holds its angle after its end time; rows are joint angles in degrees every 8 ms. The
+values were produced by build_fr5_web_input_trajectory at tag configuration-complete-20261217.
 """
 
 import unittest
 
-from _support import SCHEME1_INITIAL, SCHEME1_SPEEDS_RAD_S, add_kinematics_path
+from fr5lab.trajectory import validate_web_inputs, web_input_trajectory
 
-add_kinematics_path()
-import run_fr5_web_input_kinematics_experiment_sync_ready as web_input  # noqa: E402
+from _support import SCHEME1_INITIAL, SCHEME1_SPEEDS_RAD_S
 
 SCHEME1_ROWS = {
     0: [0.0, -90.0, 90.0, 0.0, 20.0, 0.0],
@@ -42,28 +42,28 @@ class GoldenTrajectoryTest(unittest.TestCase):
                     self.assertAlmostEqual(got, want, delta=1e-8)
 
     def test_scheme1(self):
-        trajectory = web_input.build_fr5_web_input_trajectory(
-            SCHEME1_INITIAL, SCHEME1_SPEEDS_RAD_S, [0] * 6, [0, 10, 0, 0, 0, 0], 11, 0.15, 180)
+        trajectory = web_input_trajectory(
+            SCHEME1_INITIAL, SCHEME1_SPEEDS_RAD_S, [0] * 6, [0, 10, 0, 0, 0, 0], 11, 0.15, 180).q_deg
         self.assertEqual(len(trajectory), 1376)
         self.assert_rows(trajectory, SCHEME1_ROWS)
 
     def test_staggered_multi_joint(self):
         args = MIXED_INPUT
-        trajectory = web_input.build_fr5_web_input_trajectory(
+        trajectory = web_input_trajectory(
             args["initial"], args["speeds"], args["starts"], args["ends"], args["duration"],
-            args["speed_ramp"], args["joint_limit_deg"])
+            args["speed_ramp"], args["joint_limit_deg"]).q_deg
         self.assertEqual(len(trajectory), 626)
         self.assert_rows(trajectory, MIXED_ROWS)
 
     def test_rejects_invalid_timing(self):
         speeds = [0.0] * 6
         with self.assertRaises(ValueError):
-            web_input.validate_web_inputs(SCHEME1_INITIAL, speeds, [0] * 6, [0, 12, 0, 0, 0, 0], 11, 0.15, 180)
+            validate_web_inputs(SCHEME1_INITIAL, speeds, [0] * 6, [0, 12, 0, 0, 0, 0], 11, 0.15, 180)
         with self.assertRaises(ValueError):
-            web_input.validate_web_inputs(SCHEME1_INITIAL, speeds, [0, 2, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0], 11,
+            validate_web_inputs(SCHEME1_INITIAL, speeds, [0, 2, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0], 11,
                                           0.15, 180)
         with self.assertRaises(ValueError):
-            web_input.validate_web_inputs(SCHEME1_INITIAL, speeds, [0] * 6, [0] * 6, 0, 0.15, 180)
+            validate_web_inputs(SCHEME1_INITIAL, speeds, [0] * 6, [0] * 6, 0, 0.15, 180)
 
 
 if __name__ == "__main__":

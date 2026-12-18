@@ -249,7 +249,7 @@ def write_metadata(output_dir: Path, theoretical_csv: Path, actual_csv: Path, sm
                 "说明：实际数据时间轴已平移，使第一帧为 0 秒。",
                 "说明：本脚本只做同图叠加对比，不做插值误差计算。",
                 f"说明：图中实际曲线包含原始线和移动平均平滑线，平滑窗口为 {smooth_window}。",
-                "说明：关节中心位置和速度仍基于草稿运动学模型。",
+                "说明：关节中心位置和速度基于已确认关节中心模型。",
             ]
         )
         + "\n",

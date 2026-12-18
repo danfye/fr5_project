@@ -13,11 +13,33 @@ import numpy as np
 
 from chrono_env import pychrono_available, use_vendored_chrono
 from collision import CollisionChecker
-from kinematics import motion_angle
-from reported_kinematics import recursive_motion
+from fr5lab.model import JOINT_NAMES, forward_kinematics
+from fr5lab.rigid_body import link_angular_velocities, point_motion
+from fr5lab.trajectory import web_joint_motion
+
+# kinematics.csv keeps the Chrono frame and the Chrono joint signs (J3 reversed) that
+# app.py reads and converts back to the base frame: x_c = X0 - y, y_c = z - 152 + Y0, z_c = Z0 - x.
+CHRONO_ORIGIN_IN_BASE_MM = np.array([17.017112, 722.390424 - 152.0, 39.200295])
+CHRONO_JOINT_SIGNS = np.array([1, 1, -1, 1, 1, 1])
 
 
-KINEMATICS_ROOT = Path(__file__).resolve().parents[1] / "kinematics"
+def to_chrono_vectors(vectors):
+    """Base-frame vectors (last axis xyz) expressed in the Chrono frame."""
+    return np.asarray(vectors)[..., [1, 2, 0]] * np.array([-1.0, 1.0, -1.0])
+
+
+def chrono_joint_kinematics(angles_deg, speeds_rad_s, accelerations_rad_s2):
+    """Joint-centre positions, velocities, accelerations and link angular velocities in the Chrono frame."""
+    pose = forward_kinematics(angles_deg)
+    rates = np.degrees(speeds_rad_s)
+    accelerations = np.degrees(accelerations_rad_s2)
+    motions = [point_motion(pose, rates, accelerations, name) for name in JOINT_NAMES]
+    return (
+        CHRONO_ORIGIN_IN_BASE_MM + to_chrono_vectors(pose.centers),
+        to_chrono_vectors([motion.velocity for motion in motions]),
+        to_chrono_vectors([motion.acceleration for motion in motions]),
+        to_chrono_vectors(link_angular_velocities(pose, rates)),
+    )
 
 
 def six_values(value):
@@ -64,23 +86,14 @@ def parse_args():
 
 
 def joint_values(args, elapsed):
-    angles, speeds, accelerations = [], [], []
+    """Joint angles (deg), rates (rad/s) and accelerations (rad/s^2) of the web input at time elapsed."""
     limit = math.radians(args.joint_limit_deg)
-    for initial, speed, start, end in zip(args.initial_angles_deg, args.joint_speeds, args.start_times, args.end_times):
-        delta = motion_angle(speed, start, end, args.speed_ramp, elapsed)
-        clipped = max(-limit, min(limit, delta))
-        angles.append(initial + math.degrees(clipped))
-        local_time = elapsed - start
-        velocity = 0.0
-        acceleration = 0.0
-        if 0 < local_time < end - start and abs(delta) < limit:
-            fraction = min(1.0, local_time / args.speed_ramp) if args.speed_ramp > 1e-12 else 1.0
-            velocity = speed * fraction * fraction * (3.0 - 2.0 * fraction)
-            if args.speed_ramp > 1e-12 and fraction < 1.0:
-                acceleration = speed * 6.0 * fraction * (1.0 - fraction) / args.speed_ramp
-        speeds.append(velocity)
-        accelerations.append(acceleration)
-    return angles, speeds, accelerations
+    motions = [
+        web_joint_motion(speed, start, end, args.speed_ramp, limit, elapsed)
+        for speed, start, end in zip(args.joint_speeds, args.start_times, args.end_times)
+    ]
+    angles = [initial + math.degrees(motion[0]) for initial, motion in zip(args.initial_angles_deg, motions)]
+    return angles, [motion[1] for motion in motions], [motion[2] for motion in motions]
 
 
 def write_state(path, state):
@@ -92,11 +105,6 @@ def write_state(path, state):
 def main():
     args = parse_args()
     from render import Renderer
-    project_root = Path(
-        os.environ.get("FR5_KINEMATICS_PROJECT_ROOT", KINEMATICS_ROOT)
-    ).expanduser().resolve()
-    sys.path.insert(0, str(project_root))
-    from calculate_fr5_joint_centers_chrono_cad import apply_chrono_joint_pose, joint_axis_world
 
     args.frame_dir.mkdir(parents=True, exist_ok=True)
     renderer = Renderer()
@@ -151,12 +159,9 @@ def main():
             finished = elapsed >= args.duration or detected_collision is not None
 
             if elapsed - last_sample >= args.frame_interval or last_sample < 0 or finished:
-                seeds = apply_chrono_joint_pose(angles)
-                positions = np.array([seed.point_mm for seed in seeds])
-                axes = np.array([joint_axis_world(seed) for seed in seeds])
-                signs = np.array([1, 1, -1, 1, 1, 1])
-                velocities, accelerations, omegas = recursive_motion(
-                    positions, axes, np.array(speeds) * signs, np.array(joint_accelerations) * signs)
+                positions, velocities, accelerations, omegas = chrono_joint_kinematics(
+                    angles, speeds, joint_accelerations)
+                signs = CHRONO_JOINT_SIGNS
                 endpoint_speeds = np.linalg.norm(velocities, axis=1)
                 endpoint_accelerations = np.linalg.norm(accelerations, axis=1)
                 for index, (angle, speed) in enumerate(zip(angles, speeds)):

@@ -405,7 +405,7 @@ cnde.Start()   # 返回 0 表示成功；之后用 GetRobotState() 或 SetCallba
 
 ### 7.3 单位与数值口径尚未解决的问题
 
-- 关节角：8083 的协议表写 deg，课程正文却标成 rad（打印值是度），本项目的 [机械臂相关参数](机械臂相关参数.md) 也写 rad。本项目脚本 `rebuild_actual_kinematics_from_bad_degrees.py` 的注释明确说「旧脚本把已经是度的值又做了 `np.degrees()`」。**现有证据都指向 deg**。实测：8083、20004 和 `GetActualJointPosDegree()` 三者读数一致，单位是度。
+- 关节角：8083 的协议表写 deg，课程正文却标成 rad（打印值是度），本项目的 [机械臂相关参数](机械臂相关参数.md) 也写 rad。本项目已删除的脚本 `rebuild_actual_kinematics_from_bad_degrees.py`（git 历史可查）的注释明确说「旧脚本把已经是度的值又做了 `np.degrees()`」。**现有证据都指向 deg**。实测：8083、20004 和 `GetActualJointPosDegree()` 三者读数一致，单位是度。
 - 关节力矩：课程 8083 示例的力矩是几十到上百（例如 J3 约 −173），CNDE 示例只有 0.01–0.12 量级，本项目文档还记录了 `GetJointTorques()` 与 8083 之间约 1000 倍的差异。两个示例的姿态和时间不同，不能直接拿来比。实机接入后，要在已知静止姿态下用重力矩估算来确定真实单位。实测：20004 `jt_cur_tor` 与 `GetJointTorques()` 相同，8083 `jt_cur_tor` 是它们的 1000 倍；静止时 J2 约为 −0.244，粗估乘以 100 大致对应 N·m，仍需标定。
 
 ## 8. 与本项目的对应关系
@@ -427,8 +427,8 @@ cnde.Start()   # 返回 0 表示成功；之后用 GetRobotState() 或 SetCallba
 | 脚本 | 调用 |
 | --- | --- |
 | `src/robot/move_to_joint_angle.py` | `SetToolCoord`、`SetSpeed`、`MoveJ(vel=global_speed)`、`GetActualJointPosDegree`；读取 SDK 私有属性 `_state_received`、`robot_state_pkg`（20004 通道） |
-| `src/kinematics/run_kinematics_experiment.py`、`run_kinematics_experiment_sync_ready.py` | `SetSpeed`、`SetToolCoord`、`MoveJ(vel=move_to_start_speed)`、`ServoMoveStart`/`ServoJ`/`ServoMoveEnd`、`GetActualJointPosDegree`；sync_ready 还会读 20004 的私有属性和 8083 状态做预检，遇到 14 时重试 |
-| `src/kinematics/run_joint_trajectory_with_actual_kinematics.py`（及 `_chrono_cad` 版） | 伺服调用同上，另外通过 8083 的 `RobotStatusPkg` 采集 `jt_cur_pos`（按度处理） |
+| `src/kinematics/run_kinematics_experiment_sync_ready.py`（旧版 `run_kinematics_experiment.py` 已在阶段 2 删除） | `SetSpeed`、`SetToolCoord`、`MoveJ(vel=move_to_start_speed)`、`ServoMoveStart`/`ServoJ`/`ServoMoveEnd`、`GetActualJointPosDegree`；sync_ready 还会读 20004 的私有属性和 8083 状态做预检，遇到 14 时重试 |
+| `src/kinematics/run_joint_trajectory_with_actual_kinematics.py` | 伺服调用同上，另外通过 8083 的 `RobotStatusPkg` 采集 `jt_cur_pos`（按度处理） |
 
 原表中的 `connectarm`、`duqujiaoduq`、`test*.py`、`getinva`、`read_torque*`、`raw_8083_probe`、`live_torque_monitor`、`run_joint_trajectory*` 等早期脚本已在重构阶段 0 删除（其中 7 个在导入时就会让机械臂运动），需要时从 git 历史查看。
 

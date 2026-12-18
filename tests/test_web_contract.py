@@ -37,8 +37,9 @@ KINEMATICS_KEYS = {
     "theoryUnlocked", "theoryUnlocks",
 }
 CHALLENGE_KEYS = {
-    "category", "formulaText", "id", "inputLabel", "joint", "jointAnglesDeg", "jointAngularVelocitiesRadS",
-    "jointAxes", "jointCentersMm", "positionVectorsToTargetMm", "targetComponents", "timeS", "unit",
+    "category", "formulaText", "id", "inputLabel", "joint", "jointAnglesDeg", "jointAngularAccelerationsRadS2",
+    "jointAngularVelocitiesRadS", "jointAxes", "jointCentersMm", "positionVectorsToTargetMm", "targetComponents",
+    "timeS", "unit",
 }
 ARTIFACT_KEYS = {"category", "defaultOnly", "label", "name", "order", "requiresTheoryUnlock", "runTime", "type", "url"}
 CATEGORIES = {"position", "velocity", "acceleration"}
@@ -137,8 +138,11 @@ class WebContractTest(unittest.TestCase):
         return status
 
     def test_idle_status_fields(self):
-        self.assertEqual(set(self.idle_status), STATUS_KEYS)
-        self.assertEqual(set(self.idle_kinematics), KINEMATICS_KEYS)
+        # Before any job runs, both endpoints restore the latest completed job under work/ if
+        # there is one; on a fresh checkout they return fewer keys. The full sets are checked
+        # after the jobs below.
+        for status, keys in ((self.idle_status, STATUS_KEYS), (self.idle_kinematics, KINEMATICS_KEYS)):
+            self.assertTrue({"running", "jobId"} <= set(status) <= keys, sorted(status))
 
     def test_page_and_static_files(self):
         with self.request("/") as response:
@@ -200,6 +204,20 @@ class WebContractTest(unittest.TestCase):
             omega = challenge["jointAngularVelocitiesRadS"][joint]
             velocity = [v + omega * c for v, c in zip(velocity, cross(axis, lever))]
         self.assertTrue(self.check("velocity", {"x": velocity[0], "z": velocity[2]})["passed"])
+
+    def test_acceleration_grading_matches_manual_formula(self):
+        # Only J2 turns: guide eq. 4.2-6/4.2-7, a = qdd e x r + qd^2 e x (e x r).
+        challenge = self.kin_status["theoryChallenges"]["acceleration"]
+        axis = [challenge["jointAxes"]["J2"][key] for key in "xyz"]
+        lever = [challenge["positionVectorsToTargetMm"]["J2->J4"][key] for key in "xyz"]
+        rate = challenge["jointAngularVelocitiesRadS"]["J2"]
+        accel = challenge["jointAngularAccelerationsRadS2"]["J2"]
+        tangential = cross(axis, lever)
+        normal = cross(axis, tangential)
+        answer = [accel * t + rate * rate * n for t, n in zip(tangential, normal)]
+        self.assertGreater(abs(answer[0]) + abs(answer[2]), 0.5)
+        self.assertTrue(self.check("acceleration", {"x": answer[0], "z": answer[2]})["passed"])
+        self.assertFalse(self.check("acceleration", {"x": 0.0, "z": 0.0})["passed"])
 
 
 if __name__ == "__main__":

@@ -3,14 +3,13 @@
 
 This script uses the same motion description style as the FR5 Chrono web page:
 six joint speeds in rad/s, six start times, six end times, and a total duration.
-It converts that description into an 8 ms absolute joint trajectory txt file,
-then delegates theory/full execution and comparison plots to the sync-ready
-kinematics runner.
+It converts that description into an 8 ms absolute joint trajectory txt file
+and a CSV of the analytic joint rates beside it, then delegates theory/full
+execution and comparison plots to the sync-ready kinematics runner.
 """
 
 import argparse
 import json
-import math
 import os
 import subprocess
 import sys
@@ -18,12 +17,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Sequence, Tuple
 
-from generate_joint_trajectory_sync_trapezoid import (
-    NUM_JOINTS,
-    SAMPLE_PERIOD,
-    save_trajectory,
-    validate_joint_values,
-    validate_trajectory,
+from fr5lab.model import NUM_JOINTS
+from fr5lab.trajectory import (
+    SAMPLE_PERIOD_S,
+    JointTrajectory,
+    save_angles,
+    save_rates,
+    validate_web_inputs,
+    web_input_trajectory,
 )
 
 
@@ -132,96 +133,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def web_joint_angle_rad(
-    speed_rad_s: float,
-    start_time: float,
-    end_time: float,
-    duration: float,
-    speed_ramp: float,
-    joint_limit_rad: float,
-    t: float,
-) -> float:
-    if t < start_time:
-        return 0.0
-
-    stop_t = min(duration, end_time)
-    local_t = min(t, stop_t) - start_time
-    if local_t <= 0.0:
-        return 0.0
-
-    if speed_ramp <= 1e-12:
-        angle = speed_rad_s * local_t
-    elif local_t < speed_ramp:
-        u = local_t / speed_ramp
-        angle = speed_rad_s * speed_ramp * (u**3 - 0.5 * u**4)
-    else:
-        angle = speed_rad_s * (local_t - 0.5 * speed_ramp)
-
-    return max(-joint_limit_rad, min(joint_limit_rad, angle))
-
-
-def validate_web_inputs(
-    initial: Sequence[float],
-    speeds: Sequence[float],
-    starts: Sequence[float],
-    ends: Sequence[float],
-    duration: float,
-    speed_ramp: float,
-    joint_limit_deg: float,
-) -> None:
-    validate_joint_values("初始姿态", list(initial))
-    if duration <= 0:
-        raise ValueError("--duration 必须大于 0。")
-    if speed_ramp < 0:
-        raise ValueError("--speed-ramp 不能小于 0。")
-    if joint_limit_deg <= 0:
-        raise ValueError("--joint-limit-deg 必须大于 0。")
-    for joint_index, (start, end) in enumerate(zip(starts, ends), start=1):
-        if start < 0 or end < 0:
-            raise ValueError(f"J{joint_index} start/end time 不能小于 0。")
-        if end + 1e-12 < start:
-            raise ValueError(f"J{joint_index} end time 不能早于 start time。")
-        if end > duration + 1e-12:
-            raise ValueError(f"J{joint_index} end time 不能超过 duration。")
-    for joint_index, speed in enumerate(speeds, start=1):
-        if not math.isfinite(speed):
-            raise ValueError(f"J{joint_index} speed 不是有效数字。")
-
-
-def build_fr5_web_input_trajectory(
-    initial: Sequence[float],
-    speeds: Sequence[float],
-    starts: Sequence[float],
-    ends: Sequence[float],
-    duration: float,
-    speed_ramp: float,
-    joint_limit_deg: float,
-) -> List[List[float]]:
-    step_count = max(1, round(duration / SAMPLE_PERIOD))
-    actual_duration = step_count * SAMPLE_PERIOD
-    joint_limit_rad = math.radians(joint_limit_deg)
-    trajectory: List[List[float]] = []
-
-    for step in range(step_count + 1):
-        t = step * SAMPLE_PERIOD
-        pose = []
-        for joint_index in range(NUM_JOINTS):
-            relative_angle_rad = web_joint_angle_rad(
-                speeds[joint_index],
-                starts[joint_index],
-                ends[joint_index],
-                actual_duration,
-                speed_ramp,
-                joint_limit_rad,
-                t,
-            )
-            pose.append(initial[joint_index] + math.degrees(relative_angle_rad))
-        trajectory.append(pose)
-
-    validate_trajectory(trajectory)
-    return trajectory
-
-
 def write_source_metadata(
     path: Path,
     args: argparse.Namespace,
@@ -229,36 +140,42 @@ def write_source_metadata(
     speeds: Sequence[float],
     starts: Sequence[float],
     ends: Sequence[float],
-    trajectory: Sequence[Sequence[float]],
+    trajectory: JointTrajectory,
 ) -> None:
+    q_deg = trajectory.q_deg
     payload = {
         "createdAt": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "source": "run_fr5_web_input_kinematics_experiment.py",
+        "source": Path(__file__).name,
         "inputStyle": "fr5_web_control",
-        "samplePeriodS": SAMPLE_PERIOD,
+        "samplePeriodS": SAMPLE_PERIOD_S,
         "requestedDurationS": args.duration,
-        "actualDurationS": (len(trajectory) - 1) * SAMPLE_PERIOD,
-        "pointCount": len(trajectory),
+        "actualDurationS": trajectory.duration_s,
+        "pointCount": len(q_deg),
         "initialDeg": list(initial),
         "jointSpeedsRadS": list(speeds),
         "startTimesS": list(starts),
         "endTimesS": list(ends),
         "speedRampS": args.speed_ramp,
         "jointLimitDeg": args.joint_limit_deg,
-        "startPoseDeg": list(trajectory[0]),
-        "endPoseDeg": list(trajectory[-1]),
+        "startPoseDeg": q_deg[0].tolist(),
+        "endPoseDeg": q_deg[-1].tolist(),
     }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def build_source_paths(source_root: Path, experiment_name: str) -> Tuple[Path, Path]:
+def build_source_paths(source_root: Path, experiment_name: str) -> Tuple[Path, Path, Path]:
+    """Trajectory txt, its analytic rates CSV and its metadata JSON, sharing one timestamped stem."""
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     stem = f"{safe_name(experiment_name)}_{timestamp}"
     source_root.mkdir(parents=True, exist_ok=True)
-    return source_root / f"{stem}.txt", source_root / f"{stem}_metadata.json"
+    return (
+        source_root / f"{stem}.txt",
+        source_root / f"{stem}_rates.csv",
+        source_root / f"{stem}_metadata.json",
+    )
 
 
-def build_kinematics_command(args: argparse.Namespace, trajectory_path: Path) -> List[str]:
+def build_kinematics_command(args: argparse.Namespace, trajectory_path: Path, rates_path: Path) -> List[str]:
     command = [
         args.runner_python,
         str(KINEMATICS_SCRIPT),
@@ -272,6 +189,8 @@ def build_kinematics_command(args: argparse.Namespace, trajectory_path: Path) ->
         "existing",
         "--existing-trajectory",
         str(trajectory_path),
+        "--trajectory-rates",
+        str(rates_path),
     ]
     if args.robot_ip:
         command.extend(["--robot-ip", args.robot_ip])
@@ -303,27 +222,31 @@ def main() -> int:
     ends = parse_six_floats(args.end_times, "--end-times")
     validate_web_inputs(initial, speeds, starts, ends, args.duration, args.speed_ramp, args.joint_limit_deg)
 
-    trajectory = build_fr5_web_input_trajectory(
-        initial=initial,
-        speeds=speeds,
-        starts=starts,
-        ends=ends,
-        duration=args.duration,
-        speed_ramp=args.speed_ramp,
-        joint_limit_deg=args.joint_limit_deg,
+    trajectory = web_input_trajectory(
+        initial,
+        speeds,
+        starts,
+        ends,
+        args.duration,
+        args.speed_ramp,
+        args.joint_limit_deg,
     )
-    trajectory_path, metadata_path = build_source_paths(args.source_root.expanduser(), args.experiment_name)
-    save_trajectory(trajectory_path, trajectory)
+    trajectory_path, rates_path, metadata_path = build_source_paths(
+        args.source_root.expanduser(), args.experiment_name
+    )
+    save_angles(trajectory_path, trajectory.q_deg)
+    save_rates(rates_path, trajectory)
     write_source_metadata(metadata_path, args, initial, speeds, starts, ends, trajectory)
 
     print(f"已生成 FR5 前端输入风格轨迹: {trajectory_path}")
+    print(f"解析关节角速度: {rates_path}")
     print(f"轨迹元数据: {metadata_path}")
-    print(f"轨迹点数量: {len(trajectory)}")
-    print(f"实际轨迹时长: {(len(trajectory) - 1) * SAMPLE_PERIOD:.6f} s")
-    print(f"轨迹起点: {trajectory[0]}")
-    print(f"轨迹终点: {trajectory[-1]}")
+    print(f"轨迹点数量: {len(trajectory.q_deg)}")
+    print(f"实际轨迹时长: {trajectory.duration_s:.6f} s")
+    print(f"轨迹起点: {trajectory.q_deg[0].tolist()}")
+    print(f"轨迹终点: {trajectory.q_deg[-1].tolist()}")
 
-    command = build_kinematics_command(args, trajectory_path)
+    command = build_kinematics_command(args, trajectory_path, rates_path)
     print("开始调用运动学集合脚本:")
     print(" ".join(command))
     return subprocess.run(command, cwd=str(PROJECT_ROOT), check=False).returncode

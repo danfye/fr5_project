@@ -23,3 +23,5 @@ tzdata==2026.6
 # Vendored robot SDK akai_fr_xmlrpc (not on PyPI). Path is relative to the
 # repository root; run pip from there.
 ./src/robot/vendor/akai_fr_xmlrpc
+# The repository package fr5lab (src/fr5lab), editable, from the repository root.
+-e .

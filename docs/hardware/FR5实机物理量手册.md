@@ -22,7 +22,7 @@
 | 法兰 | J6 末端法兰中心。法兰 z 轴就是 J6 转轴，方向朝外 |
 | TCP（工具 1） | 相对法兰的偏置为 `[0, 0, 195.36 mm, 0, 0, -90°]`，即沿法兰 z 轴 195.36 mm，再绕 z 轴转 −90°。实测 TCP 与法兰相距 195.357 mm |
 | 姿态角 `rx, ry, rz` | 单位为度，旋转矩阵 **R = Rz(rz)·Ry(ry)·Rx(rx)**，即绕固定轴 X→Y→Z 依次旋转（RPY）。已用实测法兰位姿和 TCP 位姿核对：用这个约定由法兰推算 TCP，位置误差 0.003 mm、姿态误差 0°；其他约定的误差在 20 mm 以上 |
-| 关节中心（项目模型） | 关节转轴与连杆中心线的交点，由 `src/kinematics/calculate_fr5_joint_centers_chrono_cad.py` 按关节角计算，标定参数来自 [joint_center_calibration_confirmed_20260715.json](joint_center_calibration_confirmed_20260715.json)。运动学实验中的「J4 点」就是 J4 关节中心。核对结果：模型的 J6 中心始终落在控制器给出的法兰 z 轴上，位于法兰后方 100.000 mm 处。静止时偏离该轴不超过 0.003 mm，运动中不超过 0.21 mm。所以从 J1 到 J6 的整条模型链与控制器自身的正解一致 |
+| 关节中心（项目模型） | 关节转轴与连杆中心线的交点，由 `src/fr5lab/model.py` 按关节角计算，标定参数来自 [joint_center_calibration_confirmed_20260715.json](joint_center_calibration_confirmed_20260715.json)。运动学实验中的「J4 点」就是 J4 关节中心。核对结果：模型的 J6 中心始终落在控制器给出的法兰 z 轴上，位于法兰后方 100.000 mm 处。静止时偏离该轴不超过 0.003 mm，运动中不超过 0.21 mm。所以从 J1 到 J6 的整条模型链与控制器自身的正解一致。`fr5lab.model` 的法兰点（J6 中心沿 J6 轴外移 100 mm）和 TCP 点（再外移 195.36 mm）在只读探针的 242 帧中与 `flange_cur_pos`、`tl_cur_pos` 相差最大 0.0065 mm 和 0.0001 mm（2026-12-17） |
 | 六维力传感器 | 读数显示传感器已激活（`ft_sensor_active=1`，`FT_GetConfig` 返回 `[0, 23, 0, 0]`），按课程说明应装在法兰与工具之间。型号和安装方式还**没有到现场确认**。读数所用的参考坐标系由 `FT_SetRCS` 设置（工具坐标系或基坐标系），当前设置无法通过接口读出 |
 
 ## 2. 读取通道

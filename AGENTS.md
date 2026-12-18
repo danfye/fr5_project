@@ -2,9 +2,10 @@
 
 ## Project Structure & Module Organization
 
-This directory is the Git repository root (restructured 2026-12-16; the pre-restructure snapshot is tag `pre-restructure-20261216`). The top level keeps only `README.md`, `机械臂理论力学实验.md`, this file, and five directories (`tests/` holds the repository-level characterization tests):
+This directory is the Git repository root (restructured 2026-12-16; the pre-restructure snapshot is tag `pre-restructure-20261216`). The top level keeps only `README.md`, `机械臂理论力学实验.md`, this file, `pyproject.toml`, and five directories (`tests/` holds the repository-level tests):
 
-- `src/kinematics/`: trajectory generation, theory kinematics, comparisons, and experiment orchestration. Modules import each other by name, so keep them in one directory. Filename prefixes describe roles: `generate_*.py` creates trajectories, `calculate_*.py` computes joint-center kinematics, `compare_*.py` produces comparisons, and `run_*.py` orchestrates experiments.
+- `src/fr5lab/`: the installable core package (`python3 -m pip install --no-deps -e .`; the three dependency files install it too). `model` is the confirmed joint-centre model and forward kinematics, `rigid_body` the base-point method of guide §4.2 (velocity contributions, tangential/normal terms, J q̈ + J̇ q̇, selectable target point, default J4 centre), `trajectory` the 8 ms trajectories with analytic joint rates and soft limits, `data` the finite differences and the joint-centre CSV, and `experiments/kinematics/theory.py` the theory outputs. New geometry or kinematics code goes here, not into a script.
+- `src/kinematics/`: the experiment-2 runners still being migrated into `fr5lab.experiments.kinematics` (web-input entry, sync-ready runner, 8083 measured results, comparison plots). They import each other by bare name, so keep them in one directory.
 - `src/robot/`: standalone real-arm control and telemetry probes. The vendor SDK `akai_fr_xmlrpc` is vendored in `src/robot/vendor/akai_fr_xmlrpc/` (MIT, case package V20260424, matched to controller v3.9.4, local patches listed in its `VENDOR.md`) and installed by `src/sim/environment.yml` / the pip requirement files; reinstall with `scripts/install_robot_sdk.sh` after editing it. Mark any further SDK change `FR5 vendor patch` and record it in `VENDOR.md`. Check `fr_state.layout_matches` when reading 20004: an SDK built for another controller version misreads every field after byte 582.
 - `src/sim/`: recovered virtual simulation, web adapter (`web_server.py`), SDK stub, STL/STEP assets, the vendored Chrono 8 runtime, and the unit tests.
 - `src/web/`: the maintained 8094 page. `src/launcher/`: launcher and migration packages.
@@ -23,12 +24,12 @@ From the repository root:
 ```bash
 python3 -m compileall -q src
 python3 -m unittest discover -s tests -v
-(cd src/sim && FR5_KINEMATICS_PROJECT_ROOT="$(cd ../kinematics && pwd)" python3 -m unittest discover -v)
-python3 src/kinematics/run_kinematics_experiment.py --help
+(cd src/sim && python3 -m unittest discover -v)
+python3 src/kinematics/run_kinematics_experiment_sync_ready.py --help
 python3 src/launcher/fr5_launcher.py check
 ```
 
-Run the web UI with `FR5_BACKGROUND=1 scripts/run_local.sh` (stop with `scripts/stop_local.sh`), or `scripts/start_kinematics_web.sh`, then open `http://127.0.0.1:8094/`. Python dependencies live in `src/sim/`: `requirements.txt` (direct dependencies, lower bounds), `requirements-lock.txt` (exact versions tested together), and `environment.yml` (conda-forge, prebuilt, no compiler). When adding or upgrading a dependency, change all three and regenerate the lock file as its header describes. There is no build system or configured `pytest` suite. `tests/` pins today's behaviour for the restructure (model and trajectory golden values, the theory-only CLI output and scheme-1 baseline, and the 8094 HTTP contract, which starts a temporary server on a free port and removes what it writes under `work/`); the 13 older `unittest` tests live in `src/sim/`. Use compilation, unit tests, CLI help, and a local web smoke check (see `docs/sim_render/本机运行与复现手册.md`) as baseline validation.
+Run the web UI with `FR5_BACKGROUND=1 scripts/run_local.sh` (stop with `scripts/stop_local.sh`), or `scripts/start_kinematics_web.sh`, then open `http://127.0.0.1:8094/`. Python dependencies live in `src/sim/`: `requirements.txt` (direct dependencies, lower bounds), `requirements-lock.txt` (exact versions tested together), and `environment.yml` (conda-forge, prebuilt, no compiler). When adding or upgrading a dependency, change all three and regenerate the lock file as its header describes. There is no configured `pytest` suite. `tests/` holds the `fr5lab` unit tests (base-point results against forward-kinematics differences and hand results, analytic rates, files) and pins the behaviour the restructure must keep (model and trajectory golden values, the theory-only CLI output and scheme-1 baseline, and the 8094 HTTP contract, which starts a temporary server on a free port and removes what it writes under `work/`); the 11 simulation `unittest` tests live in `src/sim/`. Use compilation, unit tests, CLI help, and a local web smoke check (see `docs/sim_render/本机运行与复现手册.md`) as baseline validation.
 
 ## Coding Style & Naming Conventions
 
@@ -36,7 +37,7 @@ Target Python 3.8+ with four-space, PEP 8-style formatting. Prefer type hints, `
 
 ## Testing Guidelines
 
-The scripts in `src/robot/` (`probe_robot_readonly.py`, `motion_smoke_test.py`, `move_to_joint_angle.py`, helper `fr_state.py`) are real-arm tools, not unit tests; never run the moving ones without a connected, cleared arm. The current refactor plan is `docs/planning/正式研究准备_重构计划.md`. The real arm is wired to the lab host sjtu01 (`ssh_01`, project copy `~/why/fr5`, Python `~/why/miniforge3/envs/fr5-local`); run `src/robot/probe_robot_readonly.py` (read-only) before any motion, and follow `docs/hardware/实机控制依赖与配置说明.md`. The unit tests are `src/sim/test_*.py`. For changes, compile touched modules, run their `--help` path, and exercise theory-only or virtual Chrono workflows before hardware. Record commands and results in the pull request. Do not commit logs, caches, or generated experiment output.
+The scripts in `src/robot/` (`probe_robot_readonly.py`, `motion_smoke_test.py`, `move_to_joint_angle.py`, helper `fr_state.py`) are real-arm tools, not unit tests; never run the moving ones without a connected, cleared arm. The current refactor plan is `docs/planning/正式研究准备_重构计划.md`. The real arm is wired to the lab host sjtu01 (`ssh_01`, project copy `~/why/fr5`, Python `~/why/miniforge3/envs/fr5-local`); run `src/robot/probe_robot_readonly.py` (read-only) before any motion, and follow `docs/hardware/实机控制依赖与配置说明.md`. The unit tests are `tests/test_*.py` and `src/sim/test_*.py`. For changes, compile touched modules, run their `--help` path, and exercise theory-only or virtual Chrono workflows before hardware. Record commands and results in the pull request. Do not commit logs, caches, or generated experiment output.
 
 ## Commit & Pull Request Guidelines
 

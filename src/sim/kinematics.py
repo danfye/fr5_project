@@ -52,16 +52,6 @@ def axis_rotation(axis, angle):
     return rotation_matrix((math.cos(half), *(axis * math.sin(half))))
 
 
-def motion_angle(speed_rad_s, start, end, ramp, time_s):
-    local_time = max(0.0, min(time_s, end) - start)
-    if ramp <= 1e-12:
-        return speed_rad_s * local_time
-    if local_time < ramp:
-        fraction = local_time / ramp
-        return speed_rad_s * ramp * (fraction**3 - 0.5 * fraction**4)
-    return speed_rad_s * (local_time - 0.5 * ramp)
-
-
 def obb_overlaps(first, second, clearance=0.0):
     center_a, axes_a, half_a = first
     center_b, axes_b, half_b = second

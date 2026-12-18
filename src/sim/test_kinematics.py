@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from kinematics import ARM_ORIGIN, CAD_AXES, CAD_POINTS, axis_rotation, matrix_quaternion, motion_angle, obb_overlaps, poses, rotation_matrix
+from kinematics import ARM_ORIGIN, CAD_AXES, CAD_POINTS, axis_rotation, matrix_quaternion, obb_overlaps, poses, rotation_matrix
 
 
 class KinematicsTests(unittest.TestCase):
@@ -51,11 +51,6 @@ class KinematicsTests(unittest.TestCase):
         expected = CAD_POINTS[2] + np.cross(axis, reference - CAD_POINTS[2])
         expected += axis * np.dot(axis, reference - CAD_POINTS[2])
         np.testing.assert_allclose(moved[3][:3, 3], expected, atol=1e-10)
-
-    def test_angular_ramp_and_end(self):
-        self.assertAlmostEqual(motion_angle(0.2, 1, 4, 0.5, 0.5), 0)
-        self.assertAlmostEqual(motion_angle(0.2, 1, 4, 0.5, 1.5), 0.05)
-        self.assertAlmostEqual(motion_angle(0.2, 1, 4, 0.5, 5), 0.55)
 
     def test_oriented_box_separation_and_clearance(self):
         axes = np.eye(3)

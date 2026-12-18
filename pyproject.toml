@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fr5lab"
+version = "0.1.0"
+description = "FR5 arm kinematics experiments: joint-centre model, base-point theory, trajectories and data handling"
+requires-python = ">=3.8"
+dependencies = ["numpy>=1.24", "matplotlib>=3.7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["fr5lab*"]
