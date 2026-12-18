@@ -26,7 +26,7 @@
 ├── AGENTS.md                 编码代理（Codex/Claude 等）的仓库约定
 ├── src/                      代码
 │   ├── kinematics/           轨迹生成、理论运动学、理论/实际对比、实验编排（各脚本按模块名互相导入）
-│   ├── robot/                实机控制与遥测：只读探针、小幅运动检查、旧脚本（部分会驱动真实机械臂）
+│   ├── robot/                实机工具：只读探针、小幅运动检查、MoveJ 到指定角度、20004 状态包工具
 │   │   └── vendor/akai_fr_xmlrpc/  厂商 SDK（MIT，案例包 V20260424，与控制器 v3.9.4 匹配，含本地补丁）
 │   ├── sim/                  恢复版虚拟仿真：网页适配器、simulate.py、Chrono 模型、渲染、碰撞、单元测试
 │   │   ├── akai_fr_xmlrpc/   SDK 替身（只用于理论流程，尝试连接实机时报错）
@@ -35,6 +35,7 @@
 │   ├── web/                  8094 实验页面（app.py、templates/、static/、assets/）
 │   └── launcher/             启动器与迁移包工具（fr5_launcher.py、config.json）
 ├── scripts/                  启停与安装脚本：run_local.sh、start_kinematics_web.sh、fr5ctl.sh、install_robot_sdk.sh、systemd 模板等
+├── tests/                    仓库级测试：模型/轨迹黄金值、theory-only 输出、8094 接口契约
 ├── docs/                     分类文档：experiments、hardware、sim_render、frontend、planning、tools
 └── work/                     结果：verified/、remote_materials/、samples/ 入库；其余运行产物不入库
 ```
@@ -111,13 +112,14 @@ python3 src/kinematics/run_fr5_web_input_kinematics_experiment_sync_ready.py \
 ## 测试与校验
 
 ```bash
+python3 -m unittest discover -s tests -v
 (cd src/sim && FR5_KINEMATICS_PROJECT_ROOT="$(cd ../kinematics && pwd)" python3 -m unittest discover -v)
 python3 -m compileall -q src
 python3 src/kinematics/run_kinematics_experiment.py --help
 python3 src/launcher/fr5_launcher.py check
 ```
 
-本机 13 项单元测试全部通过。省略 `FR5_KINEMATICS_PROJECT_ROOT` 会跳过标定链差分测试。
+`tests/` 的 15 项测试固定重构前的行为：模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，约 13 s，结束后删除写到 `work/` 的产物）。`src/sim` 的 13 项单元测试同样全部通过；省略 `FR5_KINEMATICS_PROJECT_ROOT` 会跳过标定链差分测试。
 `src/robot/` 里的脚本是实机工具（只读探针、冒烟测试、MoveJ），不属于单元测试，不要在未连接并清空工作空间的机械臂时运行。
 
 ## 依赖

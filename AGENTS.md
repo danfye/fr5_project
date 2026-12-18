@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-This directory is the Git repository root (restructured 2026-12-16; the pre-restructure snapshot is tag `pre-restructure-20261216`). The top level keeps only `README.md`, `机械臂理论力学实验.md`, this file, and four directories:
+This directory is the Git repository root (restructured 2026-12-16; the pre-restructure snapshot is tag `pre-restructure-20261216`). The top level keeps only `README.md`, `机械臂理论力学实验.md`, this file, and five directories (`tests/` holds the repository-level characterization tests):
 
 - `src/kinematics/`: trajectory generation, theory kinematics, comparisons, and experiment orchestration. Modules import each other by name, so keep them in one directory. Filename prefixes describe roles: `generate_*.py` creates trajectories, `calculate_*.py` computes joint-center kinematics, `compare_*.py` produces comparisons, and `run_*.py` orchestrates experiments.
 - `src/robot/`: standalone real-arm control and telemetry probes. The vendor SDK `akai_fr_xmlrpc` is vendored in `src/robot/vendor/akai_fr_xmlrpc/` (MIT, case package V20260424, matched to controller v3.9.4, local patches listed in its `VENDOR.md`) and installed by `src/sim/environment.yml` / the pip requirement files; reinstall with `scripts/install_robot_sdk.sh` after editing it. Mark any further SDK change `FR5 vendor patch` and record it in `VENDOR.md`. Check `fr_state.layout_matches` when reading 20004: an SDK built for another controller version misreads every field after byte 582.
@@ -22,12 +22,13 @@ From the repository root:
 
 ```bash
 python3 -m compileall -q src
+python3 -m unittest discover -s tests -v
 (cd src/sim && FR5_KINEMATICS_PROJECT_ROOT="$(cd ../kinematics && pwd)" python3 -m unittest discover -v)
 python3 src/kinematics/run_kinematics_experiment.py --help
 python3 src/launcher/fr5_launcher.py check
 ```
 
-Run the web UI with `FR5_BACKGROUND=1 scripts/run_local.sh` (stop with `scripts/stop_local.sh`), or `scripts/start_kinematics_web.sh`, then open `http://127.0.0.1:8094/`. Python dependencies live in `src/sim/`: `requirements.txt` (direct dependencies, lower bounds), `requirements-lock.txt` (exact versions tested together), and `environment.yml` (conda-forge, prebuilt, no compiler). When adding or upgrading a dependency, change all three and regenerate the lock file as its header describes. There is no build system or configured `pytest` suite; the 13 `unittest` tests live in `src/sim/`. Use compilation, unit tests, CLI help, and a local web smoke check (see `docs/sim_render/本机运行与复现手册.md`) as baseline validation.
+Run the web UI with `FR5_BACKGROUND=1 scripts/run_local.sh` (stop with `scripts/stop_local.sh`), or `scripts/start_kinematics_web.sh`, then open `http://127.0.0.1:8094/`. Python dependencies live in `src/sim/`: `requirements.txt` (direct dependencies, lower bounds), `requirements-lock.txt` (exact versions tested together), and `environment.yml` (conda-forge, prebuilt, no compiler). When adding or upgrading a dependency, change all three and regenerate the lock file as its header describes. There is no build system or configured `pytest` suite. `tests/` pins today's behaviour for the restructure (model and trajectory golden values, the theory-only CLI output and scheme-1 baseline, and the 8094 HTTP contract, which starts a temporary server on a free port and removes what it writes under `work/`); the 13 older `unittest` tests live in `src/sim/`. Use compilation, unit tests, CLI help, and a local web smoke check (see `docs/sim_render/本机运行与复现手册.md`) as baseline validation.
 
 ## Coding Style & Naming Conventions
 
