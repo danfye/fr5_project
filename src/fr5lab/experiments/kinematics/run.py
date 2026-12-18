@@ -6,7 +6,7 @@ The trajectory is a generated synchronous trapezoid or an existing 8 ms ``.txt``
 its analytic rates CSV when available). Every run writes the theory CSV and plots and
 the tables 4.2-1 to 4.2-7. ``--chrono`` also solves the trajectory with Chrono 8
 (``src/sim/chrono_solve.py``, in a separate process because the bundled Chrono needs
-Linux x86_64, glibc >= 2.34 and CPython 3.12) and compares it with the theory. ``--mode full`` then
+Linux x86_64, glibc >= 2.17 and CPython 3.12) and compares it with the theory. ``--mode full`` then
 drives the arm with ServoJ, records the 20004 state, and writes the measured results, the
 comparison with errors, and the tables again with the measured column.
 """
@@ -361,7 +361,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--chrono",
         action="store_true",
         help=f"再用 Chrono 8 求解同一轨迹（src/sim/chrono_solve.py），写出 {CHRONO_CSV} 并加入对比；"
-        "没有实测时数据记录表的平台列取仿真值。Chrono 需要 Linux x86_64、glibc ≥ 2.34、CPython 3.12，失败只给出警告。",
+        "没有实测时数据记录表的平台列取仿真值。Chrono 需要 Linux x86_64、glibc ≥ 2.17、CPython 3.12，失败只给出警告。",
     )
     parser.add_argument(
         "--parallel-8083",

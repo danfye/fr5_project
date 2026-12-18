@@ -10,13 +10,31 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 VENDOR_CHRONO_DIR = ROOT / "vendor" / "chrono8"
-REQUIREMENT = "Linux x86_64、glibc ≥ 2.34、CPython 3.12"
+REQUIREMENT = "Linux x86_64、glibc ≥ 2.17、libstdc++ ≥ GCC 9（GLIBCXX_3.4.26）、CPython 3.12"
+
+
+def _load_environment_libstdcxx() -> None:
+    """Load the interpreter environment's libstdc++ before Chrono can load the system one.
+
+    ``_core.so`` looks for its C++ runtime in ``vendor/chrono8/lib`` and then in the system
+    directories, and the first libstdc++ a process loads is the only one it ever uses. On an
+    older system (Ubuntu 20.04 ships GLIBCXX_3.4.28) importing Chrono before numpy would leave
+    conda's numpy, which needs a newer libstdc++, unable to import. A conda environment ships
+    its own recent libstdc++; loading it first lets Chrono and every later extension share it.
+    """
+    library = Path(sys.prefix) / "lib" / "libstdc++.so.6"
+    if library.is_file():
+        try:
+            ctypes.CDLL(str(library))
+        except OSError:
+            pass
 
 
 def use_vendored_chrono() -> Path | None:
     """Put the bundled PyChrono 8 core binding first on sys.path."""
     if not VENDOR_CHRONO_DIR.is_dir():
         return None
+    _load_environment_libstdcxx()
     vendor = str(VENDOR_CHRONO_DIR)
     if vendor in sys.path:
         sys.path.remove(vendor)

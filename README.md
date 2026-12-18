@@ -47,7 +47,7 @@
 
 ### 1. 环境要求
 
-- Linux x86_64，glibc ≥ 2.34（Ubuntu 22.04、Debian 12 或更新版本）。
+- Linux x86_64，glibc ≥ 2.17，libstdc++ 来自 GCC 9 或更新版本（Ubuntu 20.04、22.04、24.04 和 Debian 11、12 都满足）；Turing（Ubuntu 22.04）和 sjtu01（Ubuntu 20.04）已实测。
 - CPython 3.12：随仓库提供的 Chrono 8 运行库只为 3.12 编译。Ubuntu 22.04 自带 Python 3.10，请用下面的 conda 方式；
   Ubuntu 24.04 自带 3.12，两种方式都可以。
 - 其他平台或 Python 版本只能用 `FR5_SIM_ENGINE=preview`（PyBullet 预览，不含 Chrono 模型），未实测。
@@ -101,7 +101,7 @@ python3 -m fr5lab.experiments.kinematics.web_input \
   --start-times 0,0,0,0,0,0 --end-times 0,1,0,0,0,0 --duration 2
 ```
 
-结果默认写入 `work/运动学实验结果/`：理论 CSV 与图，以及指导书 §4.2 的数据记录表 `tables_4_2.md`（表 4.2-1～4.2-7，默认目标点 J4，`--point`、`--table-time` 可改）。加 `--chrono` 时再用 Chrono 8 求解同一轨迹，写出 `chrono_joint_centers.csv`，在 `comparison/` 中与理论对比，没有实测时数据记录表的平台列取仿真值；Chrono 需要 Linux x86_64、glibc ≥ 2.34、CPython 3.12，失败只给出警告。完整的复现步骤和基准值见[本机运行与复现手册](docs/sim_render/本机运行与复现手册.md)。
+结果默认写入 `work/运动学实验结果/`：理论 CSV 与图，以及指导书 §4.2 的数据记录表 `tables_4_2.md`（表 4.2-1～4.2-7，默认目标点 J4，`--point`、`--table-time` 可改）。加 `--chrono` 时再用 Chrono 8 求解同一轨迹，写出 `chrono_joint_centers.csv`，在 `comparison/` 中与理论对比，没有实测时数据记录表的平台列取仿真值；Chrono 需要 Linux x86_64、glibc ≥ 2.17、CPython 3.12，失败只给出警告。完整的复现步骤和基准值见[本机运行与复现手册](docs/sim_render/本机运行与复现手册.md)。
 
 ## 引擎与配置
 
