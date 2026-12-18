@@ -10,7 +10,7 @@
 | `hardware/` | 实机接入依赖与安全检查、实机物理量手册、实机联调报告、法奥 SDK 与课程要点、SDK 各章示例（`akai_fr_sdk_cases/`）、课程本地镜像（不入库）、机械臂参数、关节轴尺寸草稿、关节中心标定（草稿/确认版 JSON/审核图）、教学工业机器人设备参数表 | [实机控制依赖与配置说明](hardware/实机控制依赖与配置说明.md) · [FR5实机物理量手册](hardware/FR5实机物理量手册.md) · [FR5实机联调报告](hardware/FR5实机联调报告_20261217.md) · [SDK与课程要点](hardware/法奥FR机械臂SDK与课程要点.md) · [机械臂相关参数](hardware/机械臂相关参数.md) |
 | `sim_render/` | 仿真与渲染方向：现状与问题列表、本机运行与复现手册、工作日志、项目审查报告、仿真模块说明、补充包清单、页面截图 | [README](sim_render/README.md) · [运行手册](sim_render/本机运行与复现手册.md) |
 | `frontend/` | 8094 页面说明与变更记录、前端版本记录、原 FR5 前端只读分析 | [8094 说明](frontend/kinematics_web_8094_README.md) |
-| `planning/` | 项目主日志与执行规则、最终目标草稿、脚本功能说明 | [机械臂控制规划日志](planning/机械臂控制规划日志.md) · [脚本功能说明](planning/脚本功能说明.md) |
+| `planning/` | 正式研究准备与重构计划（当前执行依据）、项目主日志（待精简）、最终目标草稿、脚本功能说明 | [重构计划](planning/正式研究准备_重构计划.md) · [机械臂控制规划日志](planning/机械臂控制规划日志.md) · [脚本功能说明](planning/脚本功能说明.md) |
 | `tools/` | 启动器与迁移包工具 | [fr5_launcher](tools/fr5_launcher.md) |
 | `history/codex_logs/` | 第二至第八次 Codex 工作日志（历史记录，正文路径为当时的目录） | — |
 
