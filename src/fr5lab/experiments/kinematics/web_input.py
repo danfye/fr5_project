@@ -1,22 +1,20 @@
-#!/usr/bin/env python3
-"""Run a kinematics experiment from FR5 web-control style inputs.
+"""Experiment 2 from the 8094 page's motion inputs.
 
-This script uses the same motion description style as the FR5 Chrono web page:
-six joint speeds in rad/s, six start times, six end times, and a total duration.
-It converts that description into an 8 ms absolute joint trajectory txt file
-and a CSV of the analytic joint rates beside it, then delegates theory/full
-execution and comparison plots to the sync-ready kinematics runner.
+    python3 -m fr5lab.experiments.kinematics.web_input --help
+
+The page describes the motion as six joint speeds (rad/s), start and end times and a
+total duration. This converts it into an 8 ms trajectory ``.txt`` with its analytic
+rates CSV and metadata beside it, then runs :mod:`fr5lab.experiments.kinematics.run`
+on that trajectory.
 """
 
 import argparse
 import json
-import os
-import subprocess
-import sys
 from datetime import datetime
 from pathlib import Path
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
+from fr5lab.experiments.kinematics import run as kinematics_run
 from fr5lab.model import NUM_JOINTS
 from fr5lab.trajectory import (
     SAMPLE_PERIOD_S,
@@ -28,14 +26,8 @@ from fr5lab.trajectory import (
 )
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-WORK_ROOT = PROJECT_ROOT / "work"
-DEFAULT_OUTPUT_ROOT = WORK_ROOT / "运动学实验结果"
-DEFAULT_SOURCE_ROOT = WORK_ROOT / "fr5_web_input_trajectories"
-KINEMATICS_SCRIPT = Path(__file__).resolve().parent / "run_kinematics_experiment_sync_ready.py"
-DEFAULT_RUNNER_PYTHON = Path(
-    os.environ.get("FR5_KINEMATICS_PYTHON", sys.executable)
-).expanduser()
+DEFAULT_OUTPUT_ROOT = kinematics_run.DEFAULT_OUTPUT_ROOT
+DEFAULT_SOURCE_ROOT = kinematics_run.WORK_ROOT / "fr5_web_input_trajectories"
 
 
 def parse_six_floats(text: str, label: str) -> List[float]:
@@ -125,11 +117,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="传给集合脚本：等待启动文件的最长秒数。",
     )
     parser.add_argument("--smooth-window", type=int, default=None, help="理论/实际对比平滑窗口。")
-    parser.add_argument(
-        "--runner-python",
-        default=str(DEFAULT_RUNNER_PYTHON if DEFAULT_RUNNER_PYTHON.exists() else Path(sys.executable)),
-        help="用于运行同步 ready 集合脚本的 Python 解释器。",
-    )
+    parser.add_argument("--point", default=None, help="传给集合脚本：数据记录表的目标点，默认 J4。")
+    parser.add_argument("--table-time", type=float, default=None, help="传给集合脚本：数据记录表的时刻 t_k（s）。")
     return parser
 
 
@@ -145,7 +134,7 @@ def write_source_metadata(
     q_deg = trajectory.q_deg
     payload = {
         "createdAt": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "source": Path(__file__).name,
+        "source": __name__,
         "inputStyle": "fr5_web_control",
         "samplePeriodS": SAMPLE_PERIOD_S,
         "requestedDurationS": args.duration,
@@ -175,10 +164,8 @@ def build_source_paths(source_root: Path, experiment_name: str) -> Tuple[Path, P
     )
 
 
-def build_kinematics_command(args: argparse.Namespace, trajectory_path: Path, rates_path: Path) -> List[str]:
+def build_run_arguments(args: argparse.Namespace, trajectory_path: Path, rates_path: Path) -> List[str]:
     command = [
-        args.runner_python,
-        str(KINEMATICS_SCRIPT),
         "--experiment-name",
         args.experiment_name,
         "--output-root",
@@ -209,12 +196,16 @@ def build_kinematics_command(args: argparse.Namespace, trajectory_path: Path, ra
         command.extend(["--wait-timeout", f"{args.wait_timeout:.9g}"])
     if args.smooth_window is not None:
         command.extend(["--smooth-window", str(args.smooth_window)])
+    if args.point is not None:
+        command.extend(["--point", args.point])
+    if args.table_time is not None:
+        command.extend(["--table-time", f"{args.table_time:.9g}"])
     return command
 
 
-def main() -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     initial = parse_six_floats(args.initial, "--initial")
     speeds = parse_six_floats(args.joint_speeds, "--joint-speeds")
@@ -246,10 +237,10 @@ def main() -> int:
     print(f"轨迹起点: {trajectory.q_deg[0].tolist()}")
     print(f"轨迹终点: {trajectory.q_deg[-1].tolist()}")
 
-    command = build_kinematics_command(args, trajectory_path, rates_path)
-    print("开始调用运动学集合脚本:")
-    print(" ".join(command))
-    return subprocess.run(command, cwd=str(PROJECT_ROOT), check=False).returncode
+    arguments = build_run_arguments(args, trajectory_path, rates_path)
+    print("运行实验二集合流程: python3 -m fr5lab.experiments.kinematics.run " + " ".join(arguments), flush=True)
+    kinematics_run.install_sigterm_handler()
+    return kinematics_run.run(arguments)
 
 
 if __name__ == "__main__":

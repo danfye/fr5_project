@@ -56,9 +56,9 @@
        │     └─ 输出 work/web_runs/<job>/：state.json, latest.jpg, kinematics.csv,
        │        joint_velocity.csv, joint_acceleration.csv, joint_velocity.png,
        │        joint_acceleration.png
-       └─ POST /api/kinematics/start ──> src/kinematics/run_kinematics_experiment_sync_ready.py --mode theory-only
+       └─ POST /api/kinematics/start ──> python3 -m fr5lab.experiments.kinematics.web_input --mode theory-only
              └─ 输出 work/kinematics_results/<name>/：theoretical_joint_centers.csv,
-                ideal_joint_angles.png, theoretical_joint_center_speeds.png, metadata.txt 等
+                ideal_joint_angles.png, theoretical_joint_center_speeds.png, tables_4_2.md, metadata.txt 等
 ```
 
 Chrono 引擎只创建刚体和转动副并同步位姿，不做动力学积分；惯量是占位参数。

@@ -6,7 +6,7 @@ comes from :class:`fr5lab.robot.state.StateReader`.
 from __future__ import annotations
 
 import time
-from typing import Callable, List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from fr5lab.robot import config
 from fr5lab.robot.state import StateFrame, StateReader
@@ -18,12 +18,22 @@ ROBOT_STATES = {1: "停止", 2: "运行", 3: "暂停", 4: "拖动"}
 PROGRAM_STATES = {1: "停止", 2: "运行", 3: "暂停"}
 ROBOT_MODES = {0: "自动", 1: "手动"}
 
+# A state frame older than this is not taken as the current state.
+FRESH_FRAME_S = 0.1
+# The first ServoJ point must be this close to where the arm is, or the controller gets a step.
+START_POSE_TOLERANCE_DEG = 0.5
+
 
 def connect(ip: Optional[str] = None):
-    """XMLRPC client of the vendor SDK without its own 20004 thread."""
+    """XMLRPC client of the vendor SDK without its own 20004 connection."""
     from akai_fr_xmlrpc import AkaiFrXmlRPC
 
-    return AkaiFrXmlRPC(ip=ip or config.robot_ip(), enable_robot_state_socket=False)
+    client = AkaiFrXmlRPC(ip=ip or config.robot_ip(), enable_robot_state_socket=False)
+    if getattr(client, "sock_cli_state", None) is not None:
+        # An SDK without the FR5 vendor patch opens 20004 anyway and never reads it.
+        client.CloseRPC()
+        raise RuntimeError("已安装的 akai_fr_xmlrpc 不是仓库内打过补丁的版本，请运行 scripts/install_robot_sdk.sh 重新安装")
+    return client
 
 
 def check(result, label: str):
@@ -60,7 +70,7 @@ def blocking_reasons(frame: StateFrame) -> List[str]:
     if pkg.robot_state in (2, 3, 4):
         reasons.append(f"机械臂不是停止状态(robot_state={pkg.robot_state})")
     if pkg.main_code or pkg.sub_code:
-        reasons.append(f"控制器有故障码({pkg.main_code},{pkg.sub_code})")
+        reasons.append(f"控制器有主/子故障码({pkg.main_code},{pkg.sub_code})")
     if pkg.EmergencyStop:
         reasons.append("急停被按下")
     if pkg.collisionState:
@@ -76,20 +86,45 @@ def blocking_reasons(frame: StateFrame) -> List[str]:
     return reasons
 
 
-def latest_frame(reader: StateReader) -> StateFrame:
+def latest_frame(reader: StateReader, max_age_s: float = FRESH_FRAME_S, timeout_s: float = 0.5) -> StateFrame:
+    """The newest frame; waits for the next one if the newest is older than ``max_age_s``."""
     if reader.error:
         raise ConnectionError(reader.error)
-    return reader.latest() or reader.wait_for_frame()
+    frame = reader.latest()
+    if frame is not None and time.perf_counter() - frame.pc_time_s <= max_age_s:
+        return frame
+    return reader.wait_for_frame(reader.mark(), timeout_s)
 
 
-def ensure_ready(reader: StateReader, label: str) -> StateFrame:
-    """Print the latest state and raise if the controller would refuse motion."""
-    frame = latest_frame(reader)
-    print(f"{label}: {describe(frame)}", flush=True)
-    reasons = blocking_reasons(frame)
+def ensure_ready(reader: StateReader, label: str, settle_s: float = 1.0) -> StateFrame:
+    """Print the current state and raise if the controller would refuse motion.
+
+    Right after a blocking MoveJ the stream can show the arm running for a few more
+    frames, so the check is repeated for up to ``settle_s`` before it fails.
+    """
+    deadline = time.monotonic() + settle_s
+    while True:
+        frame = latest_frame(reader)
+        reasons = blocking_reasons(frame)
+        if not reasons or time.monotonic() >= deadline:
+            break
+        time.sleep(0.02)
+    print(f"实机预检状态（{label}）: {describe(frame)}", flush=True)
     if reasons:
         raise RuntimeError(f"实机预检失败（{label}）: " + "；".join(reasons))
     return frame
+
+
+def check_start_pose(frame: StateFrame, start_deg: Sequence[float],
+                     tolerance_deg: float = START_POSE_TOLERANCE_DEG) -> None:
+    """Raise unless every joint is within ``tolerance_deg`` of the trajectory's first point."""
+    errors = [actual - target for actual, target in zip(frame.pkg.jt_cur_pos, start_deg)]
+    worst = max(range(len(errors)), key=lambda index: abs(errors[index]))
+    if abs(errors[worst]) > tolerance_deg:
+        raise RuntimeError(
+            f"实机预检失败（轨迹起点）: J{worst + 1} 实际 {frame.pkg.jt_cur_pos[worst]:.3f}°，"
+            f"轨迹起点 {start_deg[worst]:.3f}°，相差 {errors[worst]:+.3f}°，超过 {tolerance_deg}°"
+        )
 
 
 def wait_enable_state(reader: StateReader, value: int, timeout_s: float) -> bool:
@@ -120,7 +155,9 @@ def configure_tool(arm) -> None:
     if code == ERROR_REFUSED:
         print("SetToolCoord 返回 14，沿用控制器中已有的工具 1。", flush=True)
     elif code != 0:
-        raise RuntimeError(f"SetToolCoord 失败，错误码 {code}")
+        raise RuntimeError(f"工具坐标系配置失败，错误码: {code}")
+    else:
+        print("工具坐标系配置成功", flush=True)
 
 
 def read_joint_positions(arm) -> List[float]:
@@ -137,6 +174,7 @@ def start_servo(arm) -> None:
         code = arm.ServoMoveStart(cmdType=config.SERVO_CMD_TYPE)
     if code != 0:
         raise RuntimeError(f"ServoMoveStart 失败，错误码 {code}")
+    print("伺服模式启动成功", flush=True)
 
 
 def end_servo(arm) -> int:
@@ -151,21 +189,29 @@ def send_servo_trajectory(
     before_first: Optional[Callable[[], None]] = None,
     clock: Callable[[], float] = time.perf_counter,
     sleep: Callable[[float], None] = time.sleep,
+    stalls: Optional[List[Tuple[int, float]]] = None,
 ) -> None:
     """Send one ServoJ per trajectory row at ``start + k * period_s``.
 
     Deadlines are fixed from the first command, so the time a call takes does not add up
     over the run (sleeping a full period after each call made the arm run about 3 % slow).
-    The PC time of each call is appended to ``send_times``, which keeps what was sent
-    if a call fails.
+    A call late by up to one period is sent at once; after a longer stall the remaining
+    deadlines move back by the stall, so missed points are never sent back to back.
+    Returns after the last point's period has elapsed. The PC time of each call is
+    appended to ``send_times`` and each such move to ``stalls`` as (index, seconds), so
+    both keep what happened if a call fails.
     """
     if before_first is not None:
         before_first()
     start = clock()
     for index, row in enumerate(trajectory_deg):
-        delay = start + index * period_s - clock()
-        if delay > 0:
-            sleep(delay)
+        late = clock() - (start + index * period_s)
+        if late < 0:
+            sleep(-late)
+        elif late > period_s:
+            start += late
+            if stalls is not None:
+                stalls.append((index, late))
         send_times.append(clock())
         code = arm.ServoJ(
             [float(value) for value in row],
@@ -176,3 +222,6 @@ def send_servo_trajectory(
         )
         if code != 0:
             raise RuntimeError(f"第 {index + 1} 个轨迹点 ServoJ 失败，错误码 {code}")
+    remaining = start + len(trajectory_deg) * period_s - clock()
+    if remaining > 0:
+        sleep(remaining)

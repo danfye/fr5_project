@@ -4,8 +4,7 @@
 
 This directory is the Git repository root (restructured 2026-12-16; the pre-restructure snapshot is tag `pre-restructure-20261216`). The top level keeps only `README.md`, `机械臂理论力学实验.md`, this file, `pyproject.toml`, and five directories (`tests/` holds the repository-level tests):
 
-- `src/fr5lab/`: the installable core package (`python3 -m pip install --no-deps -e .`; the three dependency files install it too). `model` is the confirmed joint-centre model and forward kinematics, `rigid_body` the base-point method of guide §4.2 (velocity contributions, tangential/normal terms, J q̈ + J̇ q̇, selectable target point, default J4 centre), `trajectory` the 8 ms trajectories with analytic joint rates and soft limits, `data` the finite differences and the joint-centre CSV, and `experiments/kinematics/theory.py` the theory outputs. New geometry or kinematics code goes here, not into a script.
-- `src/kinematics/`: the experiment-2 runners still being migrated into `fr5lab.experiments.kinematics` (web-input entry, sync-ready runner, 8083 measured results, comparison plots). They import each other by bare name, so keep them in one directory.
+- `src/fr5lab/`: the installable core package (`python3 -m pip install --no-deps -e .`; the three dependency files install it too). `model` is the confirmed joint-centre model and forward kinematics, `rigid_body` the base-point method of guide §4.2 (velocity contributions, tangential/normal terms, J q̈ + J̇ q̇, selectable target point, default J4 centre), `trajectory` the 8 ms trajectories with analytic joint rates and soft limits, `data` the finite differences, the joint-centre CSV, resampling and error measures, `robot` the real-arm interface (20004 reader, XMLRPC commands and preflight, controller settings), and `experiments/kinematics/` experiment 2: `theory`, `measured`, `tables` (guide tables 4.2-1 to 4.2-7), `compare` (theory against measured or simulated, with lag and errors), and the entry points `run` (full or theory-only) and `web_input` (the 8094 form). New geometry or kinematics code goes here, not into a script. Modules that need the SDK (`fr5lab.robot.state`/`arm`, `measured`) are imported only on the real-arm path, so theory-only runs work without it.
 - `src/robot/`: standalone real-arm control and telemetry probes. The vendor SDK `akai_fr_xmlrpc` is vendored in `src/robot/vendor/akai_fr_xmlrpc/` (MIT, case package V20260424, matched to controller v3.9.4, local patches listed in its `VENDOR.md`) and installed by `src/sim/environment.yml` / the pip requirement files; reinstall with `scripts/install_robot_sdk.sh` after editing it. Mark any further SDK change `FR5 vendor patch` and record it in `VENDOR.md`. Read 20004 with `fr5lab.robot.state.StateReader` (it rejects frames whose length differs from the SDK struct: an SDK built for another controller version misreads every field after byte 582) and use the SDK for XMLRPC commands only (`fr5lab.robot.arm.connect`). The controller address is defined once in `fr5lab.robot.config` (`FR5_ROBOT_IP` overrides it).
 - `src/sim/`: recovered virtual simulation, web adapter (`web_server.py`), SDK stub, STL/STEP assets, the vendored Chrono 8 runtime, and the unit tests.
 - `src/web/`: the maintained 8094 page. `src/launcher/`: launcher and migration packages.
@@ -25,7 +24,7 @@ From the repository root:
 python3 -m compileall -q src
 python3 -m unittest discover -s tests -v
 (cd src/sim && python3 -m unittest discover -v)
-python3 src/kinematics/run_kinematics_experiment_sync_ready.py --help
+python3 -m fr5lab.experiments.kinematics.run --help
 python3 src/launcher/fr5_launcher.py check
 ```
 

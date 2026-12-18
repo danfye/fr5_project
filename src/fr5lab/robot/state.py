@@ -190,6 +190,12 @@ class StateReader:
         self.stop()
 
     def _run(self) -> None:
+        try:
+            self._receive()
+        except Exception as exc:  # keep the reason; a silent thread death would look like a stall
+            self.error = f"20004 读取线程异常: {type(exc).__name__}: {exc}"
+
+    def _receive(self) -> None:
         last_data = time.monotonic()
         while not self._stop.is_set():
             try:
@@ -208,15 +214,13 @@ class StateReader:
                 return
             last_data = time.monotonic()
             received = time.perf_counter()
-            decoded = []
-            for raw in self.parser.feed(data):
-                try:
-                    decoded.append(decode_frame(raw, received))
-                except ValueError:
-                    self.invalid_time_frames += 1
-            if decoded:
-                with self._lock:
-                    self._frames.extend(decoded)
+            # The parser counters are read by other threads, so parse under the lock too.
+            with self._lock:
+                for raw in self.parser.feed(data):
+                    try:
+                        self._frames.append(decode_frame(raw, received))
+                    except ValueError:
+                        self.invalid_time_frames += 1
 
     def mark(self) -> int:
         with self._lock:
@@ -240,22 +244,31 @@ class StateReader:
             if self.error:
                 raise ConnectionError(self.error)
             time.sleep(0.005)
-        if self.parser.foreign_lengths:
+        counters = self.counters()
+        if counters["foreign_lengths"]:
             raise LayoutMismatch(
                 f"控制器 20004 帧长与 SDK 结构体不符：SDK 数据段 {PAYLOAD_BYTES} 字节，"
-                f"收到 {dict(self.parser.foreign_lengths)}；请用 scripts/install_robot_sdk.sh 安装仓库内的 SDK"
+                f"收到 {counters['foreign_lengths']}；请用 scripts/install_robot_sdk.sh 安装仓库内的 SDK"
             )
-        raise TimeoutError(f"{self.address[0]}:{self.address[1]} 在 {timeout_s} s 内没有收到新的 20004 状态帧")
+        raise TimeoutError(
+            f"{self.address[0]}:{self.address[1]} 在 {timeout_s} s 内没有收到新的 20004 状态帧"
+            f"（校验失败 {counters['checksum_errors']} 帧，控制器时间无效 {counters['invalid_time_frames']} 帧）"
+        )
+
+    def counters(self) -> Dict[str, object]:
+        """Parser and decoder counters, read consistently with the receiving thread."""
+        with self._lock:
+            return {
+                "checksum_errors": self.parser.checksum_errors,
+                "discarded_bytes": self.parser.discarded_bytes,
+                "foreign_lengths": dict(self.parser.foreign_lengths),
+                "invalid_time_frames": self.invalid_time_frames,
+            }
 
     def stats(self, frames: Optional[Sequence[StateFrame]] = None) -> Dict[str, object]:
         """Parser counters plus the spacing of ``frames`` (default: all frames so far)."""
-        result: Dict[str, object] = {
-            "checksum_errors": self.parser.checksum_errors,
-            "discarded_bytes": self.parser.discarded_bytes,
-            "foreign_lengths": dict(self.parser.foreign_lengths),
-            "invalid_time_frames": self.invalid_time_frames,
-            "reader_error": self.error,
-        }
+        result = self.counters()
+        result["reader_error"] = self.error
         result.update(stream_stats(self.frames() if frames is None else frames))
         return result
 

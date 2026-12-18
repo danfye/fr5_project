@@ -1,13 +1,21 @@
 """fr5lab.robot without the arm: 20004 framing, the reader over a local socket,
-measured kinematics on controller time, preflight reasons and ServoJ pacing."""
+measured kinematics on controller time, preflight checks, ServoJ pacing, and the
+full-mode runner against a virtual controller."""
 
+import contextlib
+import http.client
+import io
+import os
 import random
+import signal
 import socket
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -17,6 +25,7 @@ except ImportError:  # pragma: no cover - the SDK is part of every environment f
     RobotStatePkg = None
 
 if RobotStatePkg is not None:
+    from fr5lab.experiments.kinematics import run as kinematics_run
     from fr5lab.experiments.kinematics.measured import measured_table
     from fr5lab.model import forward_kinematics
     from fr5lab.rigid_body import point_motion
@@ -38,7 +47,7 @@ T0 = datetime(2026, 12, 17, 18, 30, 0, 0)
 Q_START = [0.0, -60.0, 90.0, 0.0, 20.0, 0.0]
 
 
-def make_frame(count, stamp, q=Q_START, qd=(0.0,) * 6, servoj=0, data_len=None):
+def make_frame(count, stamp, q=Q_START, qd=(0.0,) * 6, servoj=0, data_len=None, robot_state=1):
     pkg = RobotStatePkg()
     pkg.frame_head = 0x5A5A
     pkg.frame_cnt = count % 256
@@ -49,7 +58,7 @@ def make_frame(count, stamp, q=Q_START, qd=(0.0,) * 6, servoj=0, data_len=None):
     pkg.jt_cur_pos[:] = list(q)
     pkg.actual_qd[:] = list(qd)
     pkg.servoJCmdNum = servoj
-    pkg.robot_state = 1
+    pkg.robot_state = robot_state
     pkg.program_state = 1
     pkg.rbtEnableState = 1
     raw = bytearray(bytes(pkg))
@@ -176,6 +185,16 @@ class MeasuredTableTest(unittest.TestCase):
             np.testing.assert_allclose(table.velocities_mm_s[k, 3], expected, atol=0.01)
         np.testing.assert_allclose(table.qd_deg_s[:, 1], 3.0)
 
+    def test_acceleration_is_central_difference_of_velocity(self):
+        table = measured_table(self.frames, self.frames[0])
+        qd = np.array([0.0, 3.0, 0.0, 0.0, 0.0, 0.0])
+        self.assertTrue(table.has_acceleration)
+        np.testing.assert_allclose(table.qdd_deg_s2[:, 1], 0.0, atol=1e-9)
+        for k in range(2, len(table.time_s) - 2):
+            expected = point_motion(forward_kinematics(table.q_deg[k]), qd, np.zeros(6), point="J4").acceleration
+            # Only the normal term omega^2 d (about 1.4 mm/s^2 here); differencing twice keeps it within 0.01.
+            np.testing.assert_allclose(table.accelerations_mm_s2[k, 3], expected, atol=0.01)
+
     def test_repeated_controller_time_is_dropped(self):
         frames = self.frames[:3] + [self.frames[2]] + self.frames[3:]
         self.assertEqual(len(measured_table(frames, frames[0]).time_s), len(self.frames))
@@ -197,13 +216,14 @@ class MeasuredTableTest(unittest.TestCase):
 
 
 class _FakeArm:
-    def __init__(self, clock, call_cost_s, fail_at=None):
+    def __init__(self, clock, call_cost_s, fail_at=None, stall_at=None, stall_s=0.0):
         self.clock, self.call_cost_s, self.fail_at = clock, call_cost_s, fail_at
+        self.stall_at, self.stall_s = stall_at, stall_s
         self.calls = []
 
     def ServoJ(self, joints, axis_pos, cmdT, id, cmdType):
         self.calls.append((id, joints, cmdT, cmdType))
-        self.clock.now += self.call_cost_s
+        self.clock.now += self.stall_s if id == self.stall_at else self.call_cost_s
         return 3 if id == self.fail_at else 0
 
 
@@ -216,6 +236,27 @@ class _FakeClock:
 
     def sleep(self, seconds):
         self.now += seconds
+
+
+class _StubReader:
+    """Returns the frames ``make()`` builds, one per call, as the reader's latest frame."""
+
+    def __init__(self, make, stale_first=False):
+        self.make, self.stale_first, self.error = make, stale_first, None
+        self.waited = []
+
+    def latest(self):
+        frame = self.make()
+        if self.stale_first:
+            return decode_frame(bytes(frame.pkg), time.perf_counter() - 1.0)
+        return frame
+
+    def mark(self):
+        return 42
+
+    def wait_for_frame(self, after=0, timeout_s=None):
+        self.waited.append((after, timeout_s))
+        return self.make()
 
 
 @unittest.skipIf(RobotStatePkg is None, "akai_fr_xmlrpc not installed")
@@ -231,6 +272,30 @@ class ServoPacingTest(unittest.TestCase):
         self.assertEqual([call[0] for call in arm.calls], list(range(500)))
         np.testing.assert_allclose(np.diff(send_times), 0.008, atol=1e-9)
         self.assertAlmostEqual(send_times[-1] - send_times[0], 499 * 0.008, places=9)
+        # It returns only after the last point's period, so ServoMoveEnd cannot cut it short.
+        self.assertAlmostEqual(clock.now, send_times[-1] + 0.008, places=9)
+
+    def test_stall_moves_later_deadlines_instead_of_bursting(self):
+        clock = _FakeClock()
+        arm = _FakeArm(clock, call_cost_s=0.0003, stall_at=5, stall_s=0.05)
+        send_times, stalls = [], []
+        robot_arm.send_servo_trajectory(arm, [Q_START] * 20, send_times, clock=clock, sleep=clock.sleep,
+                                        stalls=stalls)
+        steps = np.diff(send_times)
+        self.assertEqual([index for index, _ in stalls], [6])
+        self.assertAlmostEqual(stalls[0][1], 0.05 - 0.008, places=9)
+        self.assertAlmostEqual(steps[5], 0.05, places=9)
+        np.testing.assert_allclose(np.delete(steps, 5), 0.008, atol=1e-9)
+        self.assertAlmostEqual(clock.now, send_times[-1] + 0.008, places=9)
+
+    def test_late_by_less_than_a_period_catches_up(self):
+        clock = _FakeClock()
+        arm = _FakeArm(clock, call_cost_s=0.0003, stall_at=5, stall_s=0.012)
+        send_times, stalls = [], []
+        robot_arm.send_servo_trajectory(arm, [Q_START] * 20, send_times, clock=clock, sleep=clock.sleep,
+                                        stalls=stalls)
+        self.assertEqual(stalls, [])
+        self.assertAlmostEqual(send_times[-1] - send_times[0], 19 * 0.008, places=9)
 
     def test_failed_call_keeps_what_was_sent(self):
         clock = _FakeClock()
@@ -247,7 +312,215 @@ class ServoPacingTest(unittest.TestCase):
         pkg.rbtEnableState, pkg.main_code, pkg.sub_code, pkg.robot_mode = 0, 1, 149, 1
         reasons = robot_arm.blocking_reasons(decode_frame(bytes(pkg), 0.0))
         self.assertEqual(len(reasons), 3)
-        self.assertIn("控制器有故障码(1,149)", reasons)
+        self.assertIn("控制器有主/子故障码(1,149)", reasons)
+
+    def test_stale_latest_frame_waits_for_the_next(self):
+        reader = _StubReader(lambda: decode_frame(make_frame(1, T0), time.perf_counter()), stale_first=True)
+        frame = robot_arm.latest_frame(reader)
+        self.assertEqual(reader.waited, [(42, 0.5)])
+        self.assertLess(time.perf_counter() - frame.pc_time_s, 0.1)
+
+    def test_ensure_ready_waits_for_a_finishing_move(self):
+        states = iter([2, 2, 2] + [1] * 100)
+        reader = _StubReader(lambda: decode_frame(make_frame(1, T0, robot_state=next(states)), time.perf_counter()))
+        blocked = _StubReader(lambda: decode_frame(make_frame(1, T0, robot_state=3), time.perf_counter()))
+        with contextlib.redirect_stdout(io.StringIO()):
+            frame = robot_arm.ensure_ready(reader, "test")
+            with self.assertRaisesRegex(RuntimeError, "实机预检失败（test）"):
+                robot_arm.ensure_ready(blocked, "test", settle_s=0.05)
+        self.assertEqual(frame.pkg.robot_state, 1)
+
+
+class _VirtualController:
+    """Streams 20004 frames every 8 ms; the joints follow the last ServoJ, whose id is servoJCmdNum.
+
+    With ``silent_after_id`` the stream stops (connection left open) once that ServoJ id arrives.
+    """
+
+    def __init__(self, silent_after_id=None):
+        self.q, self.last_id, self.silent_after_id = list(Q_START), 0, silent_after_id
+        self.closed = threading.Event()
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(1)
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        conn, _ = self.listener.accept()
+        start, count = time.monotonic(), 0
+        try:
+            with conn:
+                while not self.closed.is_set():
+                    if self.silent_after_id is not None and self.last_id >= self.silent_after_id:
+                        self.closed.wait()
+                        break
+                    stamp = T0 + timedelta(milliseconds=int((time.monotonic() - start) * 1000))
+                    conn.sendall(make_frame(count, stamp, self.q, servoj=self.last_id))
+                    count += 1
+                    time.sleep(0.008)
+        except OSError:
+            pass
+
+    def close(self):
+        self.closed.set()
+        self.listener.close()
+
+
+class _VirtualArm:
+    """The XMLRPC calls the runner makes, answered like the controller does.
+
+    ``failing`` calls always raise, ``fail_once`` calls raise the first time; both raise what
+    the SDK lets through after an interrupted request. ``terminate_at`` makes that ServoJ raise
+    the runner's SIGTERM exception, as if Stop was pressed during the call.
+    """
+
+    def __init__(self, controller, failing=(), fail_once=(), terminate_at=None):
+        self.controller, self.failing, self.fail_once = controller, set(failing), set(fail_once)
+        self.terminate_at, self.closed, self.servo_started, self.servo_end_calls = terminate_at, False, False, 0
+
+    def _maybe_fail(self, name):
+        if name in self.failing or name in self.fail_once:
+            self.fail_once.discard(name)
+            raise http.client.CannotSendRequest("Request-sent")
+
+    def SetToolCoord(self, *args):
+        return 0
+
+    def SetSpeed(self, speed):
+        return 0
+
+    def MoveJ(self, joints, tool, user, vel):
+        self.controller.q = list(joints)
+        return 0
+
+    def ServoMoveStart(self, cmdType):
+        self.servo_started = True
+        return 0
+
+    def ServoJ(self, joints, axis_pos, cmdT, id, cmdType):
+        if id == self.terminate_at:
+            raise kinematics_run.Terminated("收到 SIGTERM，实验被停止")
+        self.controller.q, self.controller.last_id = list(joints), id
+        return 0
+
+    def ServoMoveEnd(self, cmdType):
+        self.servo_end_calls += 1
+        self._maybe_fail("ServoMoveEnd")
+        return 0
+
+    def GetActualJointPosDegree(self):
+        self._maybe_fail("GetActualJointPosDegree")
+        return 0, list(self.controller.q)
+
+    def CloseRPC(self):
+        self.closed = True
+
+
+def _reader_on_port(port):
+    """StateReader on a test port with a short no-data timeout."""
+    return lambda ip: StateReader(ip, port, timeout_s=0.2)
+
+
+@unittest.skipIf(RobotStatePkg is None, "akai_fr_xmlrpc not installed")
+class MotionRunTest(unittest.TestCase):
+    POINTS = 60
+
+    def run_motion(self, silent_after_id=None, skip_start_move=False, start_offset_deg=0.0, **arm_options):
+        controller = _VirtualController(silent_after_id)
+        controller.q[2] += start_offset_deg
+        arm = _VirtualArm(controller, **arm_options)
+        trajectory = np.linspace(Q_START, np.add(Q_START, [0, 1, 0, 0, 0, 0]), self.POINTS)
+        reader_class = _reader_on_port(controller.port)
+        with tempfile.TemporaryDirectory() as tmp:
+            config = kinematics_run.ExperimentConfig(
+                experiment_name="virtual", output_root=Path(tmp), output_dir=Path(tmp), mode="full",
+                trajectory_source="generate", robot_ip="127.0.0.1", skip_start_move=skip_start_move,
+            )
+            with mock.patch("fr5lab.robot.state.StateReader", reader_class), \
+                    mock.patch("fr5lab.robot.arm.connect", lambda ip: arm), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                result = kinematics_run.execute_motion_and_collect(config, trajectory)
+        controller.close()
+        return result, arm
+
+    def test_full_run_records_every_servoj(self):
+        result, arm = self.run_motion()
+        self.assertIsNone(result.error_message)
+        self.assertEqual(result.cleanup_errors, [])
+        self.assertTrue(arm.closed)
+        self.assertEqual(len(result.send_times), self.POINTS)
+        self.assertEqual(result.last_servoj_id(), self.POINTS - 1)
+        self.assertIsNone(result.servoj_mismatch())
+        self.assertIsNotNone(result.origin)
+        np.testing.assert_allclose(result.endpoint_errors, 0.0, atol=1e-9)
+        self.assertEqual(result.stream_stats["checksum_errors"], 0)
+
+    def test_failing_cleanup_steps_do_not_lose_the_data(self):
+        result, arm = self.run_motion(failing=("ServoMoveEnd", "GetActualJointPosDegree"))
+        self.assertIsNone(result.error_message)
+        self.assertEqual(len(result.cleanup_errors), 3)
+        self.assertEqual(arm.servo_end_calls, 2)
+        self.assertTrue(arm.closed)
+        self.assertGreater(len(result.frames), self.POINTS * 0.008 / 0.010)
+        self.assertIsNone(result.final_joint_angles)
+
+    def test_servo_end_is_retried_after_an_interrupted_request(self):
+        result, arm = self.run_motion(fail_once=("ServoMoveEnd",))
+        self.assertEqual(arm.servo_end_calls, 2)
+        self.assertEqual(len(result.cleanup_errors), 1)
+        self.assertIn("ServoMoveEnd 调用失败", result.cleanup_errors[0])
+
+    def test_start_pose_far_from_the_trajectory_stops_before_servo(self):
+        result, arm = self.run_motion(skip_start_move=True, start_offset_deg=2.0)
+        self.assertIn("实机预检失败（轨迹起点）: J3", result.error_message)
+        self.assertFalse(arm.servo_started)
+        self.assertEqual(result.send_times, [])
+
+    def test_stop_during_the_trajectory_still_ends_the_servo_session(self):
+        started = time.monotonic()
+        result, arm = self.run_motion(terminate_at=20)
+        self.assertTrue(result.terminated)
+        self.assertIn("Terminated", result.error_message)
+        self.assertEqual(arm.servo_end_calls, 1)
+        self.assertEqual(result.cleanup_errors, [])
+        self.assertTrue(arm.closed)
+        self.assertEqual(len(result.send_times), 21)
+        self.assertLess(time.monotonic() - started, 2.0)  # the 0.5 s recording tail is skipped
+
+    def test_reader_dying_mid_run_fails_the_run(self):
+        result, _ = self.run_motion(silent_after_id=10)
+        self.assertIn("20004 采集中断", result.error_message)
+        self.assertEqual(len(result.send_times), self.POINTS)
+        self.assertIsNotNone(result.servoj_mismatch())
+
+
+@unittest.skipIf(RobotStatePkg is None, "akai_fr_xmlrpc not installed")
+class SigtermTest(unittest.TestCase):
+    def test_sigterm_raises_once_then_is_ignored(self):
+        previous = signal.getsignal(signal.SIGTERM)
+        try:
+            kinematics_run.install_sigterm_handler()
+            with self.assertRaises(kinematics_run.Terminated):
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(1.0)
+            self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+    def test_signals_during_cleanup_are_held_and_reported(self):
+        previous = signal.getsignal(signal.SIGTERM)
+        try:
+            kinematics_run.install_sigterm_handler()
+            with kinematics_run.deferred_signals() as received:
+                os.kill(os.getpid(), signal.SIGTERM)
+                os.kill(os.getpid(), signal.SIGINT)
+                time.sleep(0.1)
+            self.assertEqual(sorted(received), sorted([signal.SIGTERM, signal.SIGINT]))
+            self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
+            self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
 
 
 if __name__ == "__main__":

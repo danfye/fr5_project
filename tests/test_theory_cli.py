@@ -6,6 +6,8 @@ the analytic base-point values that replaced them differ by less than 0.006 mm/s
 the velocity tolerance below.
 """
 
+import csv
+import re
 import shutil
 import tempfile
 import unittest
@@ -27,8 +29,8 @@ EXPECTED_HEADER = (
 )
 EXPECTED_FILES = {
     "trajectory.txt", "trajectory_rates.csv", "metadata.txt", "theoretical_joint_centers.csv", "ideal_joint_angles.png",
-    "theoretical_joint_center_speeds.png", "theoretical_joint_center_velocity_components",
-}
+    "theoretical_joint_center_speeds.png", "theoretical_joint_center_velocity_components", "tables_4_2.md",
+} | {f"table_4_2_{number}.csv" for number in range(1, 8)}
 
 
 class TheoryCliTest(unittest.TestCase):
@@ -83,6 +85,22 @@ class TheoryCliTest(unittest.TestCase):
         self.assertAlmostEqual(row["q2_deg_s2"], 0.0, delta=1e-9)
         self.assertAlmostEqual(row["J4_acceleration_mm_s2"], 0.0523599 * 30.381, delta=2e-3)
         self.assertAlmostEqual(rows[-1]["q2_deg"], -60.224987, delta=1e-6)
+
+    def test_tables_match_theory_csv(self):
+        markdown = (self.out / "tables_4_2.md").read_text(encoding="utf-8")
+        time_k = float(re.search(r"t_k = ([0-9.]+) s", markdown).group(1))
+        row = min(read_numeric_csv(self.out / "theoretical_joint_centers.csv"), key=lambda item: abs(item["time_s"] - time_k))
+        with (self.out / "table_4_2_4.csv").open(encoding="utf-8") as handle:
+            velocity = {cells[0]: cells[1] for cells in csv.reader(handle)}
+        for axis in "xyz":
+            self.assertAlmostEqual(float(velocity[f"v_{axis}"]), row[f"J4_v{axis}_mm_s"], delta=1e-3)
+        self.assertAlmostEqual(float(velocity["‖v_J4‖"]), row["J4_speed_mm_s"], delta=1e-3)
+        with (self.out / "table_4_2_7.csv").open(encoding="utf-8") as handle:
+            check = {cells[0]: cells[1:3] for cells in csv.reader(handle)}
+        theory, difference = (float(value) for value in check["‖a_J4‖"])
+        self.assertAlmostEqual(theory, row["J4_acceleration_mm_s2"], delta=1e-3)
+        self.assertAlmostEqual(difference, theory, delta=1e-3)
+        self.assertIn("单关节模式", markdown)
 
 
 if __name__ == "__main__":

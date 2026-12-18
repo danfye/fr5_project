@@ -390,7 +390,7 @@ cnde.Start()   # 返回 0 表示成功；之后用 GetRobotState() 或 SetCallba
 | 8083 `error_code`、`main/sub_err_code` | 状态帧 | 含义对照厂商 xlsx 的「4-错误码明细」工作表，镜像中没有这张表 |
 
 本项目脚本把 `SetToolCoord` 和 `ServoMoveStart` 返回的 **14** 当作「已存在或已处于伺服状态」处理，见
-`src/kinematics/run_kinematics_experiment_sync_ready.py`。这个含义**课程没有给出**，需要用厂商错误码表核实。
+`src/fr5lab/robot/arm.py` 的 `configure_tool`、`start_servo`。这个含义**课程没有给出**，需要用厂商错误码表核实。
 
 ### 7.2 常见问题与处理
 
@@ -427,8 +427,8 @@ cnde.Start()   # 返回 0 表示成功；之后用 GetRobotState() 或 SetCallba
 | 脚本 | 调用 |
 | --- | --- |
 | `src/robot/move_to_joint_angle.py` | `SetToolCoord`、`SetSpeed`、`MoveJ(vel=global_speed)`、`GetActualJointPosDegree`；预检状态来自 `fr5lab.robot.state` 读取的 20004 |
-| `src/kinematics/run_kinematics_experiment_sync_ready.py`（旧版 `run_kinematics_experiment.py` 已在阶段 2 删除） | `SetSpeed`、`SetToolCoord`、`MoveJ(vel=move_to_start_speed)`、`ServoMoveStart`/`ServoJ`/`ServoMoveEnd`、`GetActualJointPosDegree`，经 `fr5lab.robot.arm` 调用；预检和实测数据来自 20004，`ServoMoveStart` 遇到 14 时先 `ServoMoveEnd` 再重试 |
-| `src/fr5lab/robot/arm.py`、`src/fr5lab/robot/state.py` | 伺服调用同上（ServoJ 按固定截止时刻发送）；SDK 以 `enable_robot_state_socket=False` 连接，只发 XMLRPC 命令；20004 由自写读取器读取 |
+| `src/fr5lab/experiments/kinematics/run.py`（阶段 4 由 `src/kinematics/run_kinematics_experiment_sync_ready.py` 迁入；旧版 `run_kinematics_experiment.py` 已在阶段 2 删除） | `SetSpeed`、`SetToolCoord`、`MoveJ(vel=move_to_start_speed)`、`ServoMoveStart`/`ServoJ`/`ServoMoveEnd`、`GetActualJointPosDegree`，经 `fr5lab.robot.arm` 调用；预检和实测数据来自 20004，`ServoMoveStart` 遇到 14 时先 `ServoMoveEnd` 再重试 |
+| `src/fr5lab/robot/arm.py`、`src/fr5lab/robot/state.py` | 伺服调用同上（ServoJ 按固定截止时刻发送，卡顿超过一个周期后整体顺延，不补发）；SDK 以 `enable_robot_state_socket=False` 连接，只发 XMLRPC 命令，`connect` 发现 SDK 仍连了 20004（未装补丁版）时报错；20004 由自写读取器读取 |
 
 原表中的 `connectarm`、`duqujiaoduq`、`test*.py`、`getinva`、`read_torque*`、`raw_8083_probe`、`live_torque_monitor`、`run_joint_trajectory*` 等早期脚本已在重构阶段 0 删除（其中 7 个在导入时就会让机械臂运动），需要时从 git 历史查看。
 
@@ -444,7 +444,8 @@ cnde.Start()   # 返回 0 表示成功；之后用 GetRobotState() 或 SetCallba
 8. **依赖未公开的接口**：`_state_received`、`_last_state_update_time`、`robot_state_pkg` 是 SDK 内部属性，课程没有记载，换 SDK 版本可能失效。阶段 3 起项目代码不再使用它们，20004 由 `fr5lab.robot.state` 自己读取。错误码 14 的含义课程没有记载。第 8 次 Codex 工作日志（2026-07-26，已删除，可从 git 历史查看）引用厂商 SDK 错误码表：14 = Interface execution failed（接口执行失败，即控制器拒绝执行），建议先检查机器人状态反馈。当时 20004 状态包的主/子故障码是 `(1,149)`：主码 1 = Command Point Error，子码 149 = Joint status word feedback abnormal（关节状态字反馈异常，可复位，需排查通信线路干扰），控制器同时处于手动模式。在这种状态下 `SetToolCoord`、`MoveJ`、`ServoMoveStart` 都返回 14。处理方法：在 WebApp 查看报警、复位故障、切到自动模式并使能后再试。
 9. **软限位**：[机械臂相关参数](机械臂相关参数.md) 记录的 J2 −265~85、J3 ±160、J4 −265~85，和课程示例中的控制器读数（J2 −160~0、J3 1~150、J4 −210~80）以及推荐值（J4 −220~85）相差很大。实机上要用 `GetJointSoftLimitDeg()` 读出实际值，再写入项目文档。实测：控制器读数与 [机械臂相关参数](机械臂相关参数.md) 一致。
 10. **版本**：项目日志引用的案例包是 V20260421（SDK 2.2.4 / Web 3.9.4），课程当前版本是 2.2.5 / 3.9.5。实机的 Web 版本决定用哪一版。实测：控制器是 Web v3.9.4，案例包 V20260606 按 v3.9.5 编写，20004 偏移 582 之后的字段因此读错；已改用并入库 V20260424，见联调报告 6.1 节。
-11. **替身模块**：`src/sim/akai_fr_xmlrpc/` 里只有 `AkaiFrXmlRPC` 和 `AkaiFrStatus`。改用 CNDE（`AkaiFrCNDEClient`、`RobotStateEnum`）时，替身也要补上；真实 SDK 必须优先于替身导入（见 [实机控制依赖与配置说明](实机控制依赖与配置说明.md)）。
+11. **替身模块**：`src/sim/akai_fr_xmlrpc/` 里只有 `AkaiFrXmlRPC` 和 `AkaiFrStatus`。改用 CNDE（`AkaiFrCNDEClient`、`RobotStateEnum`）时，替身也要补上；真实 SDK 必须优先于替身导入（见 [实机控制依赖与配置说明](实机控制依赖与配置说明.md)）。现状：`src/sim/web_server.py` 把 `src/sim` 放在子进程 `PYTHONPATH` 最前，网页任务里导入的是替身（没有 `state` 模块），所以网页暂时不能跑实机；网页现在也去掉了 full 选项。阶段 6 恢复网页 full 前先把替身移出默认路径。
+12. **重试与超时**（2026-12-18 代码审查发现，尚未处理）：SDK 的 `ServoMoveEnd`、`ServoJ`、`MoveJ` 遇到 `socket.error` 会无限重试且不等待，XMLRPC 调用也没有超时（`_verify_connection` 把默认超时设回 `None`）。控制器断线时，运行脚本的收尾会卡在这些调用里，而不是逐步报错。另一方面，Ctrl+C 打断一次 XMLRPC 调用后，下一次调用抛 `http.client.CannotSendRequest`（不是 `socket.error`，SDK 不重试），再下一次才恢复；`run.py` 的收尾因此在 `ServoMoveEnd` 失败时再试一次。
 
 ### 8.4 资料本身含糊或矛盾之处
 

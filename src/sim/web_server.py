@@ -13,10 +13,6 @@ from recovery_history import matching_frame
 
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_PROJECT = ROOT.parent / "kinematics"
-PROJECT = Path(
-    os.environ.get("FR5_KINEMATICS_PROJECT_ROOT", DEFAULT_PROJECT)
-).expanduser().resolve()
 ENGINE = os.environ.get(
     "FR5_SIM_ENGINE",
     os.environ.get("FR5_RECOVERY_ENGINE", "auto"),
@@ -29,8 +25,8 @@ if ENGINE not in {"preview", "chrono"}:
     raise ValueError("FR5_SIM_ENGINE must be 'preview' or 'chrono'.")
 os.environ["FR5_SIM_ENGINE"] = ENGINE
 os.environ["FR5_KINEMATICS_PYTHON"] = sys.executable
-os.environ["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(PROJECT), os.environ.get("PYTHONPATH", "")])
-sys.path[:0] = [str(ROOT), str(PROJECT)]
+os.environ["PYTHONPATH"] = os.pathsep.join([str(ROOT), os.environ.get("PYTHONPATH", "")])
+sys.path[:0] = [str(ROOT)]
 source = ROOT.parent / "web" / "app.py"
 spec = importlib.util.spec_from_file_location("original_fr5_web", source)
 app = importlib.util.module_from_spec(spec)

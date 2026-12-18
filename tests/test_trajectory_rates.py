@@ -108,6 +108,9 @@ class FilesAndDifferencesTest(unittest.TestCase):
         np.testing.assert_allclose(second_difference(2.0 * time_s**2 - time_s, time_s), 4.0)
         even = np.arange(6) * 0.008
         np.testing.assert_allclose(central_difference(even**2, even)[1:-1], 2 * even[1:-1])
+        # Controller time steps 6 or 12 ms: still exact for a quadratic, at t[k] itself.
+        uneven = np.cumsum([0.0, 0.006, 0.012, 0.006, 0.006, 0.012, 0.012, 0.006])
+        np.testing.assert_allclose(central_difference(uneven**2, uneven)[1:-1], 2 * uneven[1:-1])
 
     def test_kinematics_csv(self):
         count = 3

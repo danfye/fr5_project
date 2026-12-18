@@ -20,17 +20,17 @@
 
 ## 运动学输入
 
-页面输入初始关节角、六关节角速度、开始时间、结束时间和总时长。后端调用
-`src/kinematics/run_fr5_web_input_kinematics_experiment_sync_ready.py` 生成 8 ms 轨迹，再由它调用
-`src/kinematics/run_kinematics_experiment_sync_ready.py` 输出理论结果。理论速度和加速度由 `fr5lab` 的基点法解析计算，
+页面输入初始关节角、六关节角速度、开始时间、结束时间和总时长。后端以
+`python3 -m fr5lab.experiments.kinematics.web_input` 生成 8 ms 轨迹，再由它在同一进程里调用
+`fr5lab.experiments.kinematics.run` 输出理论结果和数据记录表 `tables_4_2.md`（表 4.2-1～4.2-7）。理论速度和加速度由 `fr5lab` 的基点法解析计算，
 加速度题取理论 CSV 中的解析加速度，题目附带各关节角速度和角加速度。
 
 ## 关节软限位
 
 页面本身没有单独的检查入口。以下三处会做软限位检查：
 
-- `run_fr5_web_input_kinematics_experiment_sync_ready.py`（经 `fr5lab.trajectory`）：检查初始姿态、时间参数和角速度，生成整条轨迹后再逐行检查。
-- `run_kinematics_experiment_sync_ready.py`：检查轨迹起点、终点和每一行。
+- `fr5lab.experiments.kinematics.web_input`（经 `fr5lab.trajectory`）：检查初始姿态、时间参数和角速度，生成整条轨迹后再逐行检查。
+- `fr5lab.experiments.kinematics.run`：检查轨迹起点、终点和每一行。
 - `src/robot/move_to_joint_angle.py`：实机 MoveJ 到起点前检查目标角度。
 
 软限位的数值见 [实机控制依赖与配置说明](../hardware/实机控制依赖与配置说明.md) 第 3 节。

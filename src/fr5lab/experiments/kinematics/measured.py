@@ -1,9 +1,12 @@
 """Measured joint-centre kinematics from 20004 frames, timed by the controller clock.
 
 Joint angles and joint rates are the controller's readings (``jt_cur_pos``,
-``actual_qd``). Joint-centre positions follow from the joint angles with fr5lab.model;
-their velocities are central differences on controller time (guide eq. 4.2-8), and the
-link angular velocities are built from ``actual_qd``.
+``actual_qd``). Joint-centre positions follow from the joint angles with fr5lab.model.
+Every derivative is a central difference on controller time, without filtering: joint
+angular accelerations from ``actual_qd`` (guide eq. 4.2-8), joint-centre velocities from
+the positions, and joint-centre accelerations from those velocities (eq. 4.2-11b). The
+link angular velocities are built from ``actual_qd``. Plots add a moving average for
+display only.
 """
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from fr5lab.data import KinematicsTable, central_difference, write_kinematics_csv
+from fr5lab.data import KinematicsTable, central_difference, smooth_series, write_kinematics_csv
 from fr5lab.model import JOINT_NAMES, NUM_JOINTS, forward_kinematics
 from fr5lab.rigid_body import link_angular_velocities, point_motion
 from fr5lab.robot.state import StateFrame, StateReader, controller_seconds, increasing_in_time, write_state_csv
@@ -34,7 +37,8 @@ COMPONENT_PLOT_DIR = "joint_center_velocity_components"
 
 SAMPLING_DESCRIPTION = (
     "20004 实时状态，按控制器时间戳计时（零点为发出第一个 ServoJ 时收到的最新一帧）；"
-    "关节角速度为控制器读数 actual_qd，关节中心速度为关节中心位置对控制器时间的中心差分（式 4.2-8）。"
+    "关节角速度为控制器读数 actual_qd；关节角加速度、关节中心速度和加速度都是对控制器时间的中心差分"
+    "（式 4.2-8、4.2-11b），CSV 不做滤波，图中平滑线只用于显示。"
 )
 
 
@@ -48,13 +52,16 @@ def measured_table(frames: Sequence[StateFrame], origin: StateFrame) -> Kinemati
     qd_deg_s = np.array([frame.pkg.actual_qd[:] for frame in frames], dtype=float)
     poses = [forward_kinematics(angles) for angles in q_deg]
     centers = np.array([pose.centers for pose in poses])
+    velocities = central_difference(centers, time_s)
     return KinematicsTable(
         time_s=time_s,
         q_deg=q_deg,
         qd_deg_s=qd_deg_s,
         centers_mm=centers,
-        velocities_mm_s=central_difference(centers, time_s),
+        velocities_mm_s=velocities,
         omegas_rad_s=np.array([link_angular_velocities(pose, rates) for pose, rates in zip(poses, qd_deg_s)]),
+        qdd_deg_s2=central_difference(qd_deg_s, time_s),
+        accelerations_mm_s2=central_difference(velocities, time_s),
     )
 
 
@@ -102,19 +109,6 @@ class LiveSpeedWriter:
             temporary = self.path.with_suffix(".tmp")
             temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             temporary.replace(self.path)
-
-
-def smooth_series(values: np.ndarray, window_size: int) -> np.ndarray:
-    """Centred moving average with edge padding, for plots only; windows are forced odd."""
-    values = np.asarray(values, dtype=float)
-    window_size = min(window_size, len(values))
-    if window_size % 2 == 0:
-        window_size -= 1
-    if window_size < 3:
-        return values.copy()
-    pad = window_size // 2
-    padded = np.pad(values, (pad, pad), mode="edge")
-    return np.convolve(padded, np.ones(window_size) / window_size, mode="valid")
 
 
 def save_joint_series_csv(path: Path, time_s: np.ndarray, values: np.ndarray, suffix: str) -> None:
@@ -165,6 +159,7 @@ def write_measured_outputs(
     frames: Sequence[StateFrame],
     origin: Optional[StateFrame],
     smooth_window: int,
+    plots: bool = True,
 ) -> Optional[Path]:
     """Write the raw 20004 CSV and, when the trajectory started, the measured tables and plots.
 
@@ -179,6 +174,8 @@ def write_measured_outputs(
     save_joint_series_csv(output_dir / JOINT_ANGLE_CSV, table.time_s, table.q_deg, "deg")
     save_joint_series_csv(output_dir / JOINT_RATE_CSV, table.time_s, table.qd_deg_s, "deg_s")
     write_kinematics_csv(output_dir / KINEMATICS_CSV, table)
+    if not plots:
+        return output_dir / KINEMATICS_CSV
     joint_labels = [f"J{index} " for index in range(1, NUM_JOINTS + 1)]
     _save_series_figure(output_dir / "actual_joint_angles.png", table.time_s, table.q_deg,
                         [label + "(deg)" for label in joint_labels], "Actual Joint Angles", "#1f77b4", smooth_window)

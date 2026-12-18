@@ -35,7 +35,6 @@ if [[ "${SIM_ENGINE}" == "chrono" ]] && ! "${PYTHON_BIN}" -c 'import sys; sys.pa
   exit 1
 fi
 
-export FR5_KINEMATICS_PROJECT_ROOT="${FR5_KINEMATICS_PROJECT_ROOT:-${REPO_ROOT}/src/kinematics}"
 export FR5_RECOVERY_ENGINE="${SIM_ENGINE}"
 export FR5_SIM_ENGINE="${SIM_ENGINE}"
 export FR5_WEB_HOST="${WEB_HOST}"

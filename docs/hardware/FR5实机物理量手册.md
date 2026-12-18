@@ -102,23 +102,25 @@ v3.9.5 才有的字段（指令关节位置/速度/加速度、关节电流、TC
 
 ## 5. 运动学实验的派生量
 
-`run_fr5_web_input_kinematics_experiment_sync_ready.py --mode full` 输出以下文件。阶段 3 起实测数据来自 20004，时间列 `time_s`
-是控制器时间，零点为发出第一个 ServoJ 时收到的最新一帧（代码 2026-12-17 完成，尚未在实机上运行）：
+`python3 -m fr5lab.experiments.kinematics.web_input --mode full`（或 `fr5lab.experiments.kinematics.run`）输出以下文件。阶段 3 起实测数据来自 20004，时间列 `time_s`
+是控制器时间，零点为发出第一个 ServoJ 时收到的最新一帧（代码 2026-12-17 完成，已用本地虚拟控制器测试，尚未在实机上运行）：
 
 | 文件 | 内容 | 单位 | 计算方法与准确性 |
 | --- | --- | --- | --- |
 | `actual_state_20004.csv` | 每一帧的原始数据：控制器时间、PC 接收时间、帧计数、ServoJ 计数、运动状态、故障码、关节角 `q*_deg`、`actual_qd`、`actual_qdd`、实测与指令力矩 `tau*_raw`、`tau*_cmd_raw`、TCP 与法兰位姿、六维力。包括 `ServoMoveStart` 前的几帧（`time_s` < 0）和最后一个点之后 0.5 s | 见第 3 节 | 控制器原始读数；力矩未标定 |
 | `actual_joint_angles.csv` | 关节角 q1–q6 | ° | `jt_cur_pos`，**已核实** |
 | `actual_joint_angle_velocities.csv` | 关节角速度 | °/s | 控制器读数 `actual_qd`（3.1 节） |
-| `actual_joint_centers_and_velocities.csv` | J1–J6 关节中心位置 `Jk_x/y/z_mm`、速度分量 `Jk_vx/vy/vz_mm_s`、合速度 `Jk_speed_mm_s`、连杆绝对角速度 `Jk_absolute_omega_*_rad_s` | mm、mm/s、rad/s | 位置由关节角代入项目模型得到，模型链已与控制器正解核对（第 1 节）。速度为位置对控制器时间的中心差分（式 4.2-8），连杆角速度由 `actual_qd` 得到 |
-| `theoretical_joint_centers.csv` | 按指令轨迹计算的理论值：上面的 79 列，再加 30 列加速度 | 同上，加速度 mm/s²、°/s² | 基点法解析值，没有测量误差 |
+| `actual_joint_centers_and_velocities.csv` | J1–J6 关节中心位置 `Jk_x/y/z_mm`、速度分量 `Jk_vx/vy/vz_mm_s`、合速度 `Jk_speed_mm_s`、连杆绝对角速度 `Jk_absolute_omega_*_rad_s`，再加 30 列加速度（`q*_deg_s2`、`Jk_ax/ay/az_mm_s2`、`Jk_acceleration_mm_s2`），共 109 列 | mm、mm/s、rad/s、°/s²、mm/s² | 位置由关节角代入项目模型得到，模型链已与控制器正解核对（第 1 节）。速度为位置对控制器时间的中心差分（式 4.2-8），加速度再对速度差分（式 4.2-11b）；控制器时间步长为 6 或 12 ms，用不等间隔三点公式。连杆角速度由 `actual_qd` 得到 |
+| `theoretical_joint_centers.csv` | 按指令轨迹计算的理论值，与上面同样的 109 列 | 同上 | 基点法解析值，没有测量误差 |
+| `comparison/errors.md`、`errors.csv` | 实测相对理论的滞后（由关节角估计），以及未对齐和对齐滞后两种情况下关节角、目标点位置、速度、加速度误差的 RMS 和最大值 | °、mm、mm/s、mm/s² | 在理论采样时刻线性插值实测数据，实测数据不滤波 |
+| `tables_4_2.md`、`table_4_2_1.csv`…`table_4_2_7.csv` | 指导书表 4.2-1～4.2-7：t_k 时刻目标点（默认 J4）的理论值；实测列取 t_k + 滞后时刻 | 按指导书 | 见[脚本功能说明](../planning/脚本功能说明.md)的 `tables.py` |
 
 注意：
 
 - 2026-12-17 的实验仍是旧采样（8083、PC 时间、后向差分）：J4 匀速段单个样本在 15.2–58.7 mm/s 之间波动，平均 39.66 mm/s，
   理论值 40.87 mm/s；实测 5%–95% 行程用时比指令长 2.7%，滞后从 0.08 s 增大到 0.20 s（平均约 0.148 s）。原因是 ServoJ
   每点固定等待 8 ms，调用耗时累积（[SDK 要点](法奥FR机械臂SDK与课程要点.md) 8.3 节第 7 条）；阶段 3 已改为按固定截止时刻发送。
-- 实测加速度在阶段 4 按式 4.2-11b 对控制器时间做中心差分；`actual_qdd` 本身噪声很大（3.1 节）。
+- 实测加速度按式 4.2-11b 对控制器时间做中心差分（阶段 4）；差分两次会放大位置噪声，图中的平滑线只用于显示。`actual_qdd` 本身噪声很大（3.1 节）。
 - 力矩和六维力已记录在 `actual_state_20004.csv`，但都未标定（第 6 节）。
 
 ## 6. 待办（TODO）

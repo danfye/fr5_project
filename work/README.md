@@ -23,7 +23,7 @@
 | `kinematics_job_logs/`、`sync_job_logs/` | 8094 后端任务日志 |
 | `logs/` | 网页服务日志和 PID（`scripts/run_local.sh`、`start_kinematics_web.sh`、启动器） |
 | `fr5_web_input_trajectories/` | 前端风格输入生成的轨迹 `.txt` 与元数据 |
-| `运动学实验结果/`、`运动学计算结果/`、`运动学实际结果/`、`运动学对比结果/`、`理想运动状况/`、`实际运动状况/`、`力矩数据与图像/` | `src/kinematics/` 与 `src/robot/` 的命令行脚本 |
+| `运动学实验结果/`、`运动学计算结果/`、`运动学实际结果/`、`运动学对比结果/`、`理想运动状况/`、`实际运动状况/`、`力矩数据与图像/` `fr5lab.experiments.kinematics`（原 `src/kinematics/`）与 `src/robot/` 的命令行脚本 |
 | `robot_probe/`、`robot_motion/` | `src/robot/probe_robot_readonly.py`、`motion_smoke_test.py` |
 | `sjtu01_runs/` | 从 sjtu01 拷回的实机运行输出 |
 | `migration_packages/` | 启动器导出的迁移包 |

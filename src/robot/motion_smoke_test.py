@@ -35,8 +35,7 @@ def check(code, label: str) -> None:
     robot_arm.check(code, label)
 
 
-def state_summary(reader: StateReader) -> dict:
-    frame = robot_arm.latest_frame(reader)
+def state_summary(frame) -> dict:
     return {name: frame.value(name) for name in SCALARS}
 
 
@@ -80,7 +79,7 @@ def main() -> int:
         return frame.controller_time.strftime("%H:%M:%S.%f")[:-3]
 
     try:
-        before = state_summary(reader)
+        before = state_summary(robot_arm.latest_frame(reader))
         report["state_before"] = before
         print("state before:", before, flush=True)
         for name in ("EmergencyStop", "collisionState", "main_code", "sub_code"):
@@ -106,7 +105,7 @@ def main() -> int:
         if before["robot_mode"] != 0:
             check(robot.Mode(0), "Mode(0) auto")
             time.sleep(1.0)
-        report["state_ready"] = state_summary(reader)
+        report["state_ready"] = state_summary(robot_arm.latest_frame(reader))
         print("state ready:", report["state_ready"], flush=True)
         check(robot.SetSpeed(args.global_speed), f"SetSpeed({args.global_speed})")
 
@@ -139,8 +138,13 @@ def main() -> int:
                 except Exception as exc:
                     print(f"{label} failed: {exc}", flush=True)
             robot_arm.wait_enable_state(reader, 0, 3.0)
-        report["state_after"] = state_summary(reader)
-        robot.CloseRPC()
+        # The reader may have failed; report its last frame rather than raise again here.
+        last = reader.latest()
+        report["state_after"] = state_summary(last) if last is not None else None
+        try:
+            robot.CloseRPC()
+        except Exception as exc:
+            print(f"CloseRPC failed: {exc}", flush=True)
         reader.stop()
         frames = reader.frames(first)
         if frames:

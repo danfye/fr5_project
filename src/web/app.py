@@ -28,13 +28,9 @@ INDEX_PATH = ROOT / "templates" / "index.html"
 STATIC_ROOT = ROOT / "static"
 ASSETS_ROOT = ROOT / "assets"
 JOB_ROOT = WORK_ROOT / "web_runs"
-KINEMATICS_PROJECT_ROOT = Path(
-    os.environ.get("FR5_KINEMATICS_PROJECT_ROOT", ROOT.parent / "kinematics")
-).resolve()
+REPO_ROOT = ROOT.parents[1]
 KINEMATICS_OUTPUT_ROOT = WORK_ROOT / "kinematics_results"
-FR5_WEB_INPUT_KINEMATICS_SCRIPT = (
-    KINEMATICS_PROJECT_ROOT / "run_fr5_web_input_kinematics_experiment_sync_ready.py"
-)
+WEB_INPUT_KINEMATICS_MODULE = "fr5lab.experiments.kinematics.web_input"
 KINEMATICS_PYTHON = os.environ.get("FR5_KINEMATICS_PYTHON", sys.executable)
 CHRONO_PROJECT_ROOT = Path(
     os.environ.get("FR5_CHRONO_PROJECT_ROOT", ROOT.parents[1])
@@ -5114,7 +5110,7 @@ def run_move_to_start(payload, job):
     with job["move_log_path"].open("w", encoding="utf-8") as log_file:
         process = subprocess.Popen(
             command,
-            cwd=str(KINEMATICS_PROJECT_ROOT),
+            cwd=str(REPO_ROOT),
             stdout=log_file,
             stderr=subprocess.STDOUT,
             start_new_session=True,
@@ -5263,9 +5259,6 @@ def sync_status_payload():
 
 
 def build_kinematics_command(payload, job_id):
-    if not FR5_WEB_INPUT_KINEMATICS_SCRIPT.exists():
-        raise FileNotFoundError(f"Kinematics script not found: {FR5_WEB_INPUT_KINEMATICS_SCRIPT}")
-
     initial_values = parse_joint_list(payload, "initial")
     speeds = parse_joint_list(payload, "speeds")
     starts = parse_joint_list(payload, "starts")
@@ -5300,7 +5293,8 @@ def build_kinematics_command(payload, job_id):
 
     command = [
         KINEMATICS_PYTHON,
-        str(FR5_WEB_INPUT_KINEMATICS_SCRIPT),
+        "-m",
+        WEB_INPUT_KINEMATICS_MODULE,
         "--experiment-name",
         experiment_prefix,
         "--output-root",
@@ -5357,7 +5351,7 @@ def start_kinematics_job(payload):
     log_file = log_path.open("w", encoding="utf-8")
     process = subprocess.Popen(
         command,
-        cwd=str(KINEMATICS_PROJECT_ROOT),
+        cwd=str(REPO_ROOT),
         stdout=log_file,
         stderr=subprocess.STDOUT,
         start_new_session=True,
@@ -5403,13 +5397,13 @@ def summarize_kinematics_log(log_text, return_code):
     append_latest("终点", ["轨迹终点"])
     append_latest("限位", ["软限位检查"])
     append_latest("机械臂", ["机械臂 IP", "未连接机械臂", "机械臂连接已关闭"])
-    append_latest("连接", ["8083 TCP 连接成功", "工具坐标系配置成功", "伺服模式启动成功"])
+    append_latest("连接", ["20004 状态连接成功", "工具坐标系配置成功", "伺服模式启动成功"])
     append_latest("执行", ["已收到仿真 ready 启动信号", "轨迹点发送完成", "运动学集合实验完成"])
     append_latest("同步", ["同步任务启动", "虚拟仿真首帧已生成", "MoveJ 到初始关节角完成"])
     append_latest("实机状态", ["实机预检状态", "控制器状态快照"])
     append_latest("阻断原因", ["实机预检失败", "可能原因"])
 
-    if "工具坐标系配置失败，错误码: 14" in str(log_text or ""):
+    if "工具坐标系配置失败" in str(log_text or ""):
         summary.append("提示: 工具坐标系配置被控制器拒绝，请检查机械臂使能、报警/急停/暂停状态。")
     if "控制器有主/子故障码" in str(log_text or ""):
         summary.append("提示: 控制器存在故障码，请先在示教器确认并清除报警。")

@@ -26,8 +26,9 @@
 ├── AGENTS.md                 编码代理（Codex/Claude 等）的仓库约定
 ├── pyproject.toml            fr5lab 包的安装描述（依赖文件会以可编辑方式安装它）
 ├── src/                      代码
-│   ├── fr5lab/               核心包：关节中心模型与正运动学、基点法（指导书 §4.2）、轨迹与解析角速度、差分与 CSV、理论输出
-│   ├── kinematics/           实验二的运行脚本：网页输入入口、集合脚本、理论/实际对比图（正在迁入 fr5lab）
+│   ├── fr5lab/               核心包：关节中心模型与正运动学、基点法（指导书 §4.2）、轨迹与解析角速度、差分与 CSV
+│   │   ├── robot/            实机接口：20004 状态读取（控制器时间）、XMLRPC 指令与预检、控制器地址和工具参数
+│   │   └── experiments/kinematics/  实验二：理论、实测、数据记录表 4.2-1～4.2-7、理论与平台对比，运行入口 run / web_input
 │   ├── robot/                实机工具：只读探针、小幅运动检查、MoveJ 到指定角度
 │   │   └── vendor/akai_fr_xmlrpc/  厂商 SDK（MIT，案例包 V20260424，与控制器 v3.9.4 匹配，含本地补丁）
 │   ├── sim/                  恢复版虚拟仿真：网页适配器、simulate.py、Chrono 模型、渲染、碰撞、单元测试
@@ -91,16 +92,16 @@ scripts/start_kinematics_web.sh        # 停止：scripts/stop_kinematics_web.sh
 scripts/fr5ctl.sh start                # 启动器；还支持 status / stop / logs / check / export
 ```
 
-不经过网页，也可以直接在命令行跑理论计算（SDK 缺失时会自动使用替身）：
+不经过网页，也可以直接在命令行跑理论计算（theory-only 不需要 SDK）：
 
 ```bash
-python3 src/kinematics/run_fr5_web_input_kinematics_experiment_sync_ready.py \
+python3 -m fr5lab.experiments.kinematics.web_input \
   --experiment-name cli_check --mode theory-only \
   --initial 0,-90,90,0,20,0 --joint-speeds 0,0.0523599,0,0,0,0 \
   --start-times 0,0,0,0,0,0 --end-times 0,1,0,0,0,0 --duration 2
 ```
 
-结果默认写入 `work/运动学实验结果/`。完整的复现步骤和基准值见[本机运行与复现手册](docs/sim_render/本机运行与复现手册.md)。
+结果默认写入 `work/运动学实验结果/`：理论 CSV 与图，以及指导书 §4.2 的数据记录表 `tables_4_2.md`（表 4.2-1～4.2-7，默认目标点 J4，`--point`、`--table-time` 可改）。完整的复现步骤和基准值见[本机运行与复现手册](docs/sim_render/本机运行与复现手册.md)。
 
 ## 引擎与配置
 
@@ -108,7 +109,6 @@ python3 src/kinematics/run_fr5_web_input_kinematics_experiment_sync_ready.py \
   `run_local.sh` 找到 `pychrono` 包但加载原生库失败时会直接退出，此时请显式指定 `FR5_SIM_ENGINE=preview`。
 - `scripts/run_local.sh` 使用 `FR5_WEB_PORT`、`FR5_WEB_HOST`、`FR5_PYTHON`；
   `scripts/start_kinematics_web.sh` 使用 `WEB_PORT`、`FR5_WEB_PYTHON`。两者默认都监听 `127.0.0.1:8094`。
-- `FR5_KINEMATICS_PROJECT_ROOT` 默认指向 `src/kinematics`，一般无需设置。
 - 启动器配置在 `src/launcher/config.json`，相对路径按仓库根目录解析，移动整个仓库后无需修改。
 
 ## 测试与校验
@@ -117,11 +117,11 @@ python3 src/kinematics/run_fr5_web_input_kinematics_experiment_sync_ready.py \
 python3 -m unittest discover -s tests -v
 (cd src/sim && python3 -m unittest discover -v)
 python3 -m compileall -q src
-python3 src/kinematics/run_kinematics_experiment_sync_ready.py --help
+python3 -m fr5lab.experiments.kinematics.run --help
 python3 src/launcher/fr5_launcher.py check
 ```
 
-`tests/` 共 45 项：fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，文件读写，20004 分帧与读取、按控制器时间的实测运动学、ServoJ 定时，均不需要机械臂），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，约 13 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 11 项单元测试；未能导入 PyChrono 时约束测试跳过。
+`tests/` 共 73 项：fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，文件读写，数据记录表的手算对照，理论与平台的滞后和误差，20004 分帧与读取、按控制器时间的实测运动学、ServoJ 定时与停顿，以及用本地虚拟控制器跑通的 full 模式流程，均不需要机械臂），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，约 13 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 11 项单元测试；未能导入 PyChrono 时约束测试跳过。
 `src/robot/` 里的脚本是实机工具（只读探针、冒烟测试、MoveJ），不属于单元测试，不要在未连接并清空工作空间的机械臂时运行。
 
 ## 依赖
@@ -135,7 +135,7 @@ python3 src/launcher/fr5_launcher.py check
 | `fr5lab`（本仓库 `src/fr5lab`） | 随仓库提供 | 由三个依赖文件以可编辑方式安装（`pyproject.toml`）；网页、仿真和运行脚本都从它导入模型与运动学 |
 | 厂商 SDK `akai_fr_xmlrpc` | 随仓库提供 | `src/robot/vendor/akai_fr_xmlrpc/`（MIT，与控制器 v3.9.4 匹配），随上面的依赖一起安装；单独重装用 `scripts/install_robot_sdk.sh`。见[实机控制依赖与配置说明](docs/hardware/实机控制依赖与配置说明.md) |
 
-Python 依赖文件都在 `src/sim/`，覆盖整个仓库（fr5lab、kinematics、sim、web、robot）：
+Python 依赖文件都在 `src/sim/`，覆盖整个仓库（fr5lab、sim、web、robot）：
 
 | 文件 | 内容 | 用途 |
 | --- | --- | --- |
@@ -149,7 +149,7 @@ Python 依赖文件都在 `src/sim/`，覆盖整个仓库（fr5lab、kinematics�
 
 ## 实机安全
 
-`src/robot/` 和 `src/kinematics/` 中的部分脚本会驱动真实 FR5 机械臂（默认 IP `192.168.58.2`）。
+`src/robot/` 中的部分脚本和 `python3 -m fr5lab.experiments.kinematics.run --mode full` 会驱动真实 FR5 机械臂（默认 IP `192.168.58.2`）。
 恢复版网页服务明确拒绝实机控制。运行实机脚本前，必须安装厂商 SDK，确认机械臂周围无人、无障碍、
 急停可用，并核对关节限位、速度参数和工具坐标；建议先做理论计算和虚拟仿真，再上实机。
 先用只读探针 `src/robot/probe_robot_readonly.py` 检查状态，运行前检查清单见

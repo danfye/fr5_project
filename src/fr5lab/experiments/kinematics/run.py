@@ -1,26 +1,33 @@
+"""Experiment 2 (guide §4.2) in one run: trajectory, theory, tables and, in full mode, the real arm.
+
+    python3 -m fr5lab.experiments.kinematics.run --help
+
+The trajectory is a generated synchronous trapezoid or an existing 8 ms ``.txt`` (with
+its analytic rates CSV when available). Every run writes the theory CSV and plots and
+the tables 4.2-1 to 4.2-7. ``--mode full`` then drives the arm with ServoJ, records the
+20004 state, and writes the measured results, the comparison with errors, and the
+tables again with the measured column.
+"""
 import argparse
 import shutil
+import signal
 import sys
+import threading
 import time
 import traceback
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
-from compare_theoretical_actual_kinematics import (
-    DEFAULT_SMOOTH_WINDOW,
-    ensure_joint_angle_velocity_fields,
-    plot_center_component_comparison,
-    plot_center_speed_grid,
-    plot_joint_grid,
-    read_csv as read_kinematics_csv,
-    write_metadata as write_comparison_metadata,
-)
+from fr5lab.data import read_kinematics_csv
+from fr5lab.experiments.kinematics.compare import COMPARISON_DIR, DEFAULT_SMOOTH_WINDOW, write_comparison
+from fr5lab.experiments.kinematics.tables import TABLES_MARKDOWN, write_kinematics_tables
 from fr5lab.experiments.kinematics.theory import write_theory_outputs
-from fr5lab.model import NUM_JOINTS
+from fr5lab.model import JOINT_NAMES, NUM_JOINTS
 from fr5lab.robot import config as robot_config
 from fr5lab.trajectory import (
     SAMPLE_PERIOD_S,
@@ -44,7 +51,7 @@ if TYPE_CHECKING:
 # vendor SDK. They are imported where the real-arm path uses them, so theory-only runs work
 # without it (the 8094 server puts the src/sim SDK stand-in first on PYTHONPATH).
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
 WORK_ROOT = PROJECT_ROOT / "work"
 DEFAULT_OUTPUT_ROOT = WORK_ROOT / "运动学实验结果"
 TRAJECTORY_TYPE_TRAPEZOID = "trapezoid"
@@ -54,6 +61,43 @@ TRAJECTORY_RATES_FILE = "trajectory_rates.csv"
 # The arm follows the last ServoJ point for about 0.2 s; keep recording that long and more.
 RECORD_TAIL_S = 0.5
 PARALLEL_8083_CSV = "actual_8083_joint_angles.csv"
+
+
+class Terminated(Exception):
+    """SIGTERM (the 8094 Stop button), raised as an exception so cleanup and metadata still run."""
+
+
+def _raise_terminated(signum, frame) -> None:
+    # Ignore further SIGTERMs so they cannot cut the cleanup short; 8094 sends SIGKILL after 3 s.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise Terminated("收到 SIGTERM，实验被停止")
+
+
+def install_sigterm_handler() -> None:
+    signal.signal(signal.SIGTERM, _raise_terminated)
+
+
+@contextmanager
+def deferred_signals() -> Iterator[List[int]]:
+    """Hold SIGTERM and SIGINT while the arm is released and the data collected.
+
+    The signals that arrive are listed instead of raising, so no cleanup step is cut
+    short. A SIGTERM held here stays ignored afterwards, as after :func:`_raise_terminated`.
+    """
+    received: List[int] = []
+    if threading.current_thread() is not threading.main_thread():
+        yield received
+        return
+    previous = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGINT)}
+    for number in previous:
+        signal.signal(number, lambda signum, frame: received.append(signum))
+    try:
+        yield received
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+        if signal.SIGTERM in received:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
 
 @dataclass
@@ -85,6 +129,9 @@ class ExperimentConfig:
     wait_for_start_file: Optional[Path] = None
     wait_timeout: float = 30.0
     parallel_8083: bool = False
+    point: str = "J4"
+    table_time: Optional[float] = None
+    lag_s: Optional[float] = None
     created_at: str = field(default_factory=lambda: datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
 
@@ -94,15 +141,29 @@ class MotionResult:
     origin: Optional["StateFrame"] = None
     stream_stats: Dict[str, object] = field(default_factory=dict)
     send_times: List[float] = field(default_factory=list)
+    # (index, seconds): a ServoJ call was late by more than a period and the later points moved back.
+    servo_stalls: List[Tuple[int, float]] = field(default_factory=list)
     final_joint_angles: Optional[List[float]] = None
-    final_joint_read_error: Optional[str] = None
     endpoint_errors: Optional[List[float]] = None
     error_message: Optional[str] = None
-    servo_end_error: Optional[str] = None
+    # Stopped by SIGTERM (8094 Stop) or Ctrl+C: the outputs are kept to what is quick to write.
+    terminated: bool = False
+    cleanup_errors: List[str] = field(default_factory=list)
     parallel_8083_csv: Optional[Path] = None
 
+    def last_servoj_id(self) -> Optional[int]:
+        """Id of the last ServoJ the controller received (``servoJCmdNum`` of the last frame)."""
+        return int(self.frames[-1].pkg.servoJCmdNum) if self.frames else None
+
+    def servoj_mismatch(self) -> Optional[str]:
+        """Warning when the controller did not receive the last ServoJ that was sent (ids 0..n-1)."""
+        last_id = self.last_servoj_id()
+        if not self.send_times or last_id is None or last_id == len(self.send_times) - 1:
+            return None
+        return f"控制器最后收到的 ServoJ 编号是 {last_id}，发送的最后一个编号是 {len(self.send_times) - 1}"
+
     def servo_timing(self) -> str:
-        """Spacing of the ServoJ calls on the PC and the commands the controller counted."""
+        """Spacing of the ServoJ calls on the PC, stalls, and the last id the controller received."""
         if len(self.send_times) < 2:
             return f"已发送 {len(self.send_times)} 个点"
         steps_ms = np.diff(self.send_times) * 1000
@@ -110,9 +171,12 @@ class MotionResult:
             f"已发送 {len(self.send_times)} 个点，间隔平均 {steps_ms.mean():.3f} ms、"
             f"最大 {steps_ms.max():.3f} ms，总用时 {self.send_times[-1] - self.send_times[0]:.3f} s"
         )
-        if self.origin is not None and self.frames:
-            counted = (int(self.frames[-1].pkg.servoJCmdNum) - int(self.origin.pkg.servoJCmdNum)) % 2 ** 32
-            text += f"；控制器 ServoJ 计数增加 {counted}"
+        if self.servo_stalls:
+            delay_ms = sum(seconds for _, seconds in self.servo_stalls) * 1000
+            text += f"；调用卡顿超过一个周期 {len(self.servo_stalls)} 次，之后的点共顺延 {delay_ms:.1f} ms"
+        last_id = self.last_servoj_id()
+        if last_id is not None:
+            text += f"；控制器最后收到的 ServoJ 编号 {last_id}"
         return text
 
 
@@ -278,6 +342,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="等待 --wait-for-start-file 的最长秒数，默认 30。",
     )
     parser.add_argument(
+        "--point", choices=JOINT_NAMES[1:], default="J4", help="数据记录表和误差统计的目标点，默认 J4（关节 4 中心）。"
+    )
+    parser.add_argument(
+        "--table-time", type=float, default=None, help="数据记录表的时刻 t_k（s）；默认取目标点明显运动区间的中点。"
+    )
+    parser.add_argument(
         "--parallel-8083",
         action="store_true",
         help="同时用旧的 8083 采集器记录关节角，只用于阶段 3 的一次并行核对。",
@@ -325,6 +395,8 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
         wait_for_start_file=args.wait_for_start_file.expanduser() if args.wait_for_start_file else None,
         wait_timeout=args.wait_timeout,
         parallel_8083=args.parallel_8083,
+        point=args.point,
+        table_time=args.table_time,
     )
 
     if not 0 <= config.global_speed <= 100:
@@ -498,6 +570,7 @@ def execute_motion_and_collect(config: ExperimentConfig, trajectory: np.ndarray)
     try:
         reader = StateReader(config.robot_ip).start()
         reader.wait_for_frame()
+        print("20004 状态连接成功", flush=True)
         arm = robot_arm.connect(config.robot_ip)
         robot_arm.ensure_ready(reader, "连接后")
         if config.skip_tool_config:
@@ -515,115 +588,125 @@ def execute_motion_and_collect(config: ExperimentConfig, trajectory: np.ndarray)
                           vel=config.move_to_start_speed),
                 "MoveJ 到轨迹起点",
             )
-            print("已移动到轨迹起点")
+            print("MoveJ 到初始关节角完成")
 
         wait_for_start_file(config)
-        robot_arm.ensure_ready(reader, "ServoMoveStart 前")
+        ready = robot_arm.ensure_ready(reader, "ServoMoveStart 前")
+        robot_arm.check_start_pose(ready, trajectory[0])
         live_writer = LiveSpeedWriter(reader, config.output_dir / LIVE_SPEED_JSON)
         live_writer.start()
         if config.parallel_8083:
-            from parallel_8083 import ActualJointCollector
+            from fr5lab.robot.legacy_8083 import ActualJointCollector
 
             collector_8083 = ActualJointCollector(config.robot_ip)
             collector_8083.start()
         record_start = reader.mark()
-        robot_arm.start_servo(arm)
+        # Set first: a start call that raises may still have opened the servo session.
         servo_started = True
-        robot_arm.send_servo_trajectory(arm, trajectory, result.send_times, before_first=mark_origin)
+        robot_arm.start_servo(arm)
+        robot_arm.send_servo_trajectory(arm, trajectory, result.send_times, before_first=mark_origin,
+                                        stalls=result.servo_stalls)
         print("轨迹点发送完成")
-    except Exception:
+    except (Exception, KeyboardInterrupt) as exc:
         result.error_message = traceback.format_exc()
+        result.terminated = isinstance(exc, (Terminated, KeyboardInterrupt))
     finally:
-        if servo_started:
-            end_error = robot_arm.end_servo(arm)
-            if end_error != 0:
-                result.servo_end_error = f"ServoMoveEnd 失败，错误码 {end_error}"
-                print(result.servo_end_error)
-        if result.origin is not None:
-            time.sleep(RECORD_TAIL_S)
-        if live_writer is not None:
-            live_writer.stop()
-        if collector_8083 is not None:
-            from parallel_8083 import write_samples
-
-            collector_8083.stop()
-            if result.origin is not None:
-                result.parallel_8083_csv = config.output_dir / PARALLEL_8083_CSV
-                write_samples(result.parallel_8083_csv, collector_8083, result.origin.pc_time_s)
-        if arm is not None:
+        with deferred_signals() as received:
             try:
-                result.final_joint_angles = robot_arm.read_joint_positions(arm)
-                result.endpoint_errors = (np.array(result.final_joint_angles) - trajectory[-1]).tolist()
-            except Exception as exc:
-                result.final_joint_read_error = f"读取最终关节角失败: {exc}"
-            arm.CloseRPC()
-            print("XMLRPC 连接已关闭")
-        if reader is not None:
-            reader.stop()
-            result.frames = reader.frames(record_start)
-            result.stream_stats = reader.stats(result.frames)
-            print(f"20004 采集结束: {len(result.frames)} 帧，{result.servo_timing()}")
+                _clean_up_motion(config, trajectory, result, arm, servo_started, live_writer, collector_8083)
+            finally:
+                if reader is not None:
+                    reader.stop()
+                    result.frames = reader.frames(record_start)
+                    result.stream_stats = reader.stats(result.frames)
+                    if reader.error and result.error_message is None:
+                        result.error_message = f"20004 采集中断，实测数据不完整: {reader.error}"
+                    print(f"20004 采集结束: {len(result.frames)} 帧，{result.servo_timing()}", flush=True)
+                    mismatch = result.servoj_mismatch()
+                    if mismatch:
+                        print(f"警告: {mismatch}", flush=True)
+        if received:
+            result.terminated = True
+            if result.error_message is None:
+                result.error_message = f"收尾时收到信号 {', '.join(signal.Signals(n).name for n in received)}，实验被停止"
 
     return result
 
 
+def _clean_up_motion(config, trajectory, result, arm, servo_started, live_writer, collector_8083) -> None:
+    """End the servo session and release everything; each step runs even if an earlier one fails."""
+    from fr5lab.robot import arm as robot_arm
+
+    def attempt(label: str, action: Callable[[], object]) -> object:
+        try:
+            return action()
+        except Exception as exc:
+            message = f"{label}失败: {type(exc).__name__}: {exc}"
+            result.cleanup_errors.append(message)
+            print(message, flush=True)
+            return None
+
+    if servo_started:
+        code = attempt("ServoMoveEnd 调用", lambda: robot_arm.end_servo(arm))
+        if code is None:
+            # A call interrupted by Ctrl+C leaves the XMLRPC connection unusable for exactly one more
+            # request (http.client.CannotSendRequest); that request resets it, so try once more.
+            code = attempt("ServoMoveEnd 重试", lambda: robot_arm.end_servo(arm))
+        if code not in (None, 0):
+            result.cleanup_errors.append(f"ServoMoveEnd 失败，错误码 {code}")
+            print(result.cleanup_errors[-1], flush=True)
+    if result.origin is not None and not result.terminated:
+        time.sleep(RECORD_TAIL_S)
+    if live_writer is not None:
+        attempt("停止实时速度文件", live_writer.stop)
+    if collector_8083 is not None:
+        from fr5lab.robot.legacy_8083 import write_samples
+
+        attempt("停止 8083 采集", collector_8083.stop)
+        if result.origin is not None:
+            path = config.output_dir / PARALLEL_8083_CSV
+            attempt("写入 8083 记录", lambda: write_samples(path, collector_8083, result.origin.pc_time_s))
+            result.parallel_8083_csv = path if path.exists() else None
+    if arm is not None:
+        angles = attempt("读取最终关节角", lambda: robot_arm.read_joint_positions(arm))
+        if angles is not None:
+            result.final_joint_angles = angles
+            result.endpoint_errors = (np.array(angles) - trajectory[-1]).tolist()
+        attempt("关闭 XMLRPC 连接", arm.CloseRPC)
+        print("机械臂连接已关闭", flush=True)
+
+
 def save_actual_results_if_possible(config: ExperimentConfig, motion_result: MotionResult) -> Optional[Path]:
+    """Measured CSVs and, unless the run was stopped (8094 kills it 3 s after SIGTERM), the plots."""
     from fr5lab.experiments.kinematics.measured import write_measured_outputs
 
     if not motion_result.frames:
         print("没有收到 20004 状态帧，跳过实测结果。")
         return None
     return write_measured_outputs(
-        config.output_dir, motion_result.frames, motion_result.origin, config.smooth_window
+        config.output_dir, motion_result.frames, motion_result.origin, config.smooth_window,
+        plots=not motion_result.terminated,
     )
 
 
-def generate_comparison_results(
-    output_dir: Path,
-    theoretical_csv: Path,
-    actual_csv: Path,
-    smooth_window: int,
-) -> Path:
-    theoretical = read_kinematics_csv(theoretical_csv, normalize_time=False)
-    actual = read_kinematics_csv(actual_csv, normalize_time=True)
-    ensure_joint_angle_velocity_fields(theoretical)
-    ensure_joint_angle_velocity_fields(actual)
-
-    comparison_dir = output_dir / "comparison"
-    comparison_dir.mkdir(parents=True, exist_ok=True)
-
-    plot_joint_grid(
-        comparison_dir / "joint_angle_compare.png",
-        theoretical,
-        actual,
-        "q{joint_index}_deg",
-        "Theoretical vs Actual Joint Angles",
-        "(deg)",
-        smooth_window,
+def generate_comparison_results(config: ExperimentConfig, theoretical_csv: Path, actual_csv: Path) -> Path:
+    comparison_dir = config.output_dir / COMPARISON_DIR
+    lags = write_comparison(
+        comparison_dir,
+        read_kinematics_csv(theoretical_csv),
+        {"actual": read_kinematics_csv(actual_csv)},
+        {"理论": theoretical_csv, "实测": actual_csv},
+        config.point,
+        config.smooth_window,
     )
-    plot_joint_grid(
-        comparison_dir / "joint_angle_velocity_compare.png",
-        theoretical,
-        actual,
-        "q{joint_index}_deg_s",
-        "Theoretical vs Actual Joint Angular Velocities",
-        "(deg/s)",
-        smooth_window,
-    )
-    plot_center_speed_grid(
-        comparison_dir / "joint_center_speed_compare.png",
-        theoretical,
-        actual,
-        smooth_window,
-    )
-    plot_center_component_comparison(
-        comparison_dir / "joint_center_velocity_components_compare",
-        theoretical,
-        actual,
-        smooth_window,
-    )
-    write_comparison_metadata(comparison_dir, theoretical_csv, actual_csv, smooth_window)
+    config.lag_s = lags["actual"]
     return comparison_dir
+
+
+def describe_lag(lag_s: Optional[float], actual_csv: Optional[Path]) -> str:
+    if actual_csv is None:
+        return "(无实测)"
+    return f"{lag_s:.3f}" if lag_s is not None else "(关节角重叠不足，无法估计)"
 
 
 def write_metadata(
@@ -649,7 +732,7 @@ def write_metadata(
         f"运动学模型: {MODEL_DESCRIPTION}",
         f"理论方法: {THEORY_DESCRIPTION}",
         f"理论关节角速度/角加速度: {config.theory_rates or '(未生成)'}",
-        f"力矩采集: 20004 原始数据中的 tau*_raw 列（未标定）",
+        "力矩采集: 20004 原始数据中的 tau*_raw 列（未标定）",
         "",
         "轨迹参数",
         f"轨迹文件: {config.output_dir / 'trajectory.txt'}",
@@ -687,7 +770,7 @@ def write_metadata(
                 f"轨迹起点: {trajectory[0].tolist()}",
                 f"轨迹终点: {trajectory[-1].tolist()}",
                 f"理论时长 s: {(len(trajectory) - 1) * SAMPLE_PERIOD_S:.6f}",
-                f"软限位检查: 已通过",
+                "软限位检查: 已通过",
             ]
         )
 
@@ -701,6 +784,8 @@ def write_metadata(
             f"理论关节中心 XYZ 速度分量目录: {config.output_dir / 'theoretical_joint_center_velocity_components'}",
             f"实际运动学 CSV: {actual_csv or '(未生成)'}",
             f"理论/实际对比目录: {comparison_dir or '(未生成)'}",
+            f"数据记录表（表 4.2-1 至 4.2-7，目标点 {config.point}）: {config.output_dir / TABLES_MARKDOWN}",
+            f"实测相对理论滞后 s: {describe_lag(config.lag_s, actual_csv)}",
         ]
     )
 
@@ -721,8 +806,7 @@ def write_metadata(
                 f"最终实际关节角: {motion_result.final_joint_angles}",
                 f"目标终点: {trajectory[-1].tolist() if trajectory is not None else None}",
                 f"终点误差 actual-target deg: {motion_result.endpoint_errors}",
-                f"最终关节角读取错误: {motion_result.final_joint_read_error or '(无)'}",
-                f"ServoMoveEnd 错误: {motion_result.servo_end_error or '(无)'}",
+                f"收尾错误: {'；'.join(motion_result.cleanup_errors) or '(无)'}",
                 f"运动/采集错误: {motion_result.error_message or '(无)'}",
             ]
         )
@@ -730,9 +814,9 @@ def write_metadata(
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def run() -> int:
+def run(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     config = collect_config(args)
     trajectory: Optional[np.ndarray] = None
     theoretical_csv: Optional[Path] = None
@@ -745,6 +829,7 @@ def run() -> int:
         planned = prepare_trajectory(config)
         trajectory = planned.q_deg
         theoretical_csv = write_theory_outputs(config.output_dir, planned)
+        write_kinematics_tables(config.output_dir, planned, config.point, config.table_time)
         write_metadata(metadata_path, config, trajectory, "theory_generated", theoretical_csv)
         print_experiment_summary(config, trajectory)
 
@@ -759,6 +844,10 @@ def run() -> int:
             return 0
 
         motion_result = execute_motion_and_collect(config, trajectory)
+        # Record the motion before the slower outputs; 8094 kills a stopped job 3 s after SIGTERM.
+        write_metadata(metadata_path, config, trajectory,
+                       "motion_failed" if motion_result.error_message else "motion_recorded",
+                       theoretical_csv, None, None, motion_result)
         actual_csv = save_actual_results_if_possible(config, motion_result)
 
         if motion_result.error_message:
@@ -777,12 +866,9 @@ def run() -> int:
             return 1
 
         if actual_csv is not None:
-            comparison_dir = generate_comparison_results(
-                config.output_dir,
-                theoretical_csv,
-                actual_csv,
-                config.smooth_window,
-            )
+            comparison_dir = generate_comparison_results(config, theoretical_csv, actual_csv)
+            write_kinematics_tables(config.output_dir, planned, config.point, config.table_time,
+                                    read_kinematics_csv(actual_csv), "实测", config.lag_s)
 
         write_metadata(
             metadata_path,
@@ -816,8 +902,9 @@ def run() -> int:
         return 1
 
 
-def main() -> None:
-    raise SystemExit(run())
+def main(argv: Optional[List[str]] = None) -> None:
+    install_sigterm_handler()
+    raise SystemExit(run(argv))
 
 
 if __name__ == "__main__":

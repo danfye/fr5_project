@@ -12,10 +12,9 @@ from pathlib import Path
 from typing import Dict, List, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-KINEMATICS_DIR = REPO_ROOT / "src" / "kinematics"
 WORK_ROOT = REPO_ROOT / "work"
 WEB_INPUT_TRAJECTORY_DIR = WORK_ROOT / "fr5_web_input_trajectories"
-WEB_INPUT_RUNNER = KINEMATICS_DIR / "run_fr5_web_input_kinematics_experiment_sync_ready.py"
+WEB_INPUT_MODULE = "fr5lab.experiments.kinematics.web_input"
 
 # Scheme 1 of the course guide: J2 at 3 deg/s for 10 s from [0,-90,90,0,20,0].
 SCHEME1_INITIAL = [0.0, -90.0, 90.0, 0.0, 20.0, 0.0]
@@ -30,7 +29,7 @@ def run_theory_only(output_root: Path, experiment_name: str, ends: Sequence[floa
                     speed_ramp: float = 0.15) -> subprocess.CompletedProcess:
     """Run the web-input kinematics CLI in theory-only mode for scheme 1."""
     command = [
-        sys.executable, str(WEB_INPUT_RUNNER),
+        sys.executable, "-m", WEB_INPUT_MODULE,
         "--experiment-name", experiment_name,
         "--output-root", str(output_root),
         "--mode", "theory-only",

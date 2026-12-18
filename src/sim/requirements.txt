@@ -1,5 +1,5 @@
 # Direct third-party dependencies of the whole repository
-# (src/kinematics, src/sim, src/web, src/robot). Lower bounds only.
+# (src/fr5lab, src/sim, src/web, src/robot). Lower bounds only.
 # For a reproducible install use requirements-lock.txt (versions tested together).
 #
 # Needs CPython 3.12 on Linux x86_64 for the bundled Chrono 8 runtime (vendor/chrono8).
