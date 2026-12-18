@@ -26,6 +26,7 @@ Each patch is marked `FR5 vendor patch` in the source.
 | --- | --- | --- |
 | `akai_fr_xmlrpc/fr_status.py` `_recv_frame` | Read a 2-byte little-endian checksum and compare `& 0xFFFF` | The 8083 frame ends with a 2-byte sum (frames are 657 bytes apart for a 650-byte payload). The 1-byte read only worked because the low byte matches and the header search skipped the high byte |
 | `akai_fr_xmlrpc/fr_status.py` `empty_cache` | Drain only what is already buffered (non-blocking) | The original loop waited for the socket to stay idle for 0.1 s, which never happens while the controller streams a frame every 10 ms, so `AkaiFrStatus.update()` never returned |
+| `akai_fr_xmlrpc/connection.py` `_connect` | Connect to 20004 only when `enable_robot_state_socket` is True | With the buffer disabled the SDK still opened 20004 and never read it, so the controller kept streaming into an idle socket; the experiments read 20004 themselves (`fr5lab.robot.state`) |
 | `akai_fr_xmlrpc/rpc_methods/system.py` `GetRobotMotionDone` | Call `self.robot.GetRobotMotionDone()` without the undefined `flag` | The XMLRPC fallback (used when the 20004 buffer is disabled or stale) raised `UnboundLocalError`; the controller answers `[0, done]` with no argument |
 
 Install: part of `src/sim/environment.yml` and the pip requirement files; to reinstall into an

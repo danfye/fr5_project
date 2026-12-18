@@ -426,9 +426,9 @@ cnde.Start()   # 返回 0 表示成功；之后用 GetRobotState() 或 SetCallba
 
 | 脚本 | 调用 |
 | --- | --- |
-| `src/robot/move_to_joint_angle.py` | `SetToolCoord`、`SetSpeed`、`MoveJ(vel=global_speed)`、`GetActualJointPosDegree`；读取 SDK 私有属性 `_state_received`、`robot_state_pkg`（20004 通道） |
-| `src/kinematics/run_kinematics_experiment_sync_ready.py`（旧版 `run_kinematics_experiment.py` 已在阶段 2 删除） | `SetSpeed`、`SetToolCoord`、`MoveJ(vel=move_to_start_speed)`、`ServoMoveStart`/`ServoJ`/`ServoMoveEnd`、`GetActualJointPosDegree`；sync_ready 还会读 20004 的私有属性和 8083 状态做预检，遇到 14 时重试 |
-| `src/kinematics/run_joint_trajectory_with_actual_kinematics.py` | 伺服调用同上，另外通过 8083 的 `RobotStatusPkg` 采集 `jt_cur_pos`（按度处理） |
+| `src/robot/move_to_joint_angle.py` | `SetToolCoord`、`SetSpeed`、`MoveJ(vel=global_speed)`、`GetActualJointPosDegree`；预检状态来自 `fr5lab.robot.state` 读取的 20004 |
+| `src/kinematics/run_kinematics_experiment_sync_ready.py`（旧版 `run_kinematics_experiment.py` 已在阶段 2 删除） | `SetSpeed`、`SetToolCoord`、`MoveJ(vel=move_to_start_speed)`、`ServoMoveStart`/`ServoJ`/`ServoMoveEnd`、`GetActualJointPosDegree`，经 `fr5lab.robot.arm` 调用；预检和实测数据来自 20004，`ServoMoveStart` 遇到 14 时先 `ServoMoveEnd` 再重试 |
+| `src/fr5lab/robot/arm.py`、`src/fr5lab/robot/state.py` | 伺服调用同上（ServoJ 按固定截止时刻发送）；SDK 以 `enable_robot_state_socket=False` 连接，只发 XMLRPC 命令；20004 由自写读取器读取 |
 
 原表中的 `connectarm`、`duqujiaoduq`、`test*.py`、`getinva`、`read_torque*`、`raw_8083_probe`、`live_torque_monitor`、`run_joint_trajectory*` 等早期脚本已在重构阶段 0 删除（其中 7 个在导入时就会让机械臂运动），需要时从 git 历史查看。
 
@@ -440,8 +440,8 @@ cnde.Start()   # 返回 0 表示成功；之后用 GetRobotState() 或 SetCallba
 4. **状态周期要和控制器一致**：课程要求 `period_ms` 等于维护模式里设置的 8083 周期，项目脚本里 100 ms 和 8 ms 都有。实机上只有一个设置值，需要统一。
 5. **速度重复缩放**：`move_to_joint_angle.py` 先 `SetSpeed(g)`，再 `MoveJ(vel=g)`，实际速度是 g²/100（g=30 时只有 9%）。`run_kinematics_experiment*.py` 默认把 `move_to_start_speed` 设成全局速度，情况相同。如果本意是按 g% 运动，应改为 `vel=0` 或 `vel=100`。
 6. **满速风险**：`test01.py`、`test_includeangularv*.py`、`duqujiaoduq.py` 等脚本先 `SetSpeed(100)`，再调用 `MoveJ(vel=0)`，也就是 100% 速度。第一次在教学机上测试前，要把速度改低。（这些脚本已删除。）
-7. **伺服周期与全局速度**：项目和课程一样，在每次 `ServoJ` 调用之后 `sleep(0.008)`，实际周期是 8 ms 加上调用耗时，执行时间会比轨迹规划的长，这会直接影响 J4 实测速度、加速度与理论值的对比。另外，课程**没有说明** `ServoJ` 是否受 `SetSpeed` 缩放，需要在实机上用 `ServoJCmdNum` 或时间戳核对。
-8. **依赖未公开的接口**：`_state_received`、`_last_state_update_time`、`robot_state_pkg` 是 SDK 内部属性，课程没有记载，换 SDK 版本可能失效；错误码 14 的含义课程没有记载。第 8 次 Codex 工作日志（2026-07-26，已删除，可从 git 历史查看）引用厂商 SDK 错误码表：14 = Interface execution failed（接口执行失败，即控制器拒绝执行），建议先检查机器人状态反馈。当时 20004 状态包的主/子故障码是 `(1,149)`：主码 1 = Command Point Error，子码 149 = Joint status word feedback abnormal（关节状态字反馈异常，可复位，需排查通信线路干扰），控制器同时处于手动模式。在这种状态下 `SetToolCoord`、`MoveJ`、`ServoMoveStart` 都返回 14。处理方法：在 WebApp 查看报警、复位故障、切到自动模式并使能后再试。
+7. **伺服周期与全局速度**：项目和课程一样，在每次 `ServoJ` 调用之后 `sleep(0.008)`，实际周期是 8 ms 加上调用耗时，执行时间会比轨迹规划的长，这会直接影响 J4 实测速度、加速度与理论值的对比。2026-12-17 的 J2 15° 实验中，实测 5%–95% 行程用时比指令长 2.7%，J4 匀速段实测 39.66 mm/s、理论 40.87 mm/s，与此一致。阶段 3 起 `fr5lab.robot.arm.send_servo_trajectory` 按固定截止时刻发送，调用耗时不再累积（待实机复核）。另外，课程**没有说明** `ServoJ` 是否受 `SetSpeed` 缩放，需要在实机上用 `ServoJCmdNum` 或时间戳核对。
+8. **依赖未公开的接口**：`_state_received`、`_last_state_update_time`、`robot_state_pkg` 是 SDK 内部属性，课程没有记载，换 SDK 版本可能失效。阶段 3 起项目代码不再使用它们，20004 由 `fr5lab.robot.state` 自己读取。错误码 14 的含义课程没有记载。第 8 次 Codex 工作日志（2026-07-26，已删除，可从 git 历史查看）引用厂商 SDK 错误码表：14 = Interface execution failed（接口执行失败，即控制器拒绝执行），建议先检查机器人状态反馈。当时 20004 状态包的主/子故障码是 `(1,149)`：主码 1 = Command Point Error，子码 149 = Joint status word feedback abnormal（关节状态字反馈异常，可复位，需排查通信线路干扰），控制器同时处于手动模式。在这种状态下 `SetToolCoord`、`MoveJ`、`ServoMoveStart` 都返回 14。处理方法：在 WebApp 查看报警、复位故障、切到自动模式并使能后再试。
 9. **软限位**：[机械臂相关参数](机械臂相关参数.md) 记录的 J2 −265~85、J3 ±160、J4 −265~85，和课程示例中的控制器读数（J2 −160~0、J3 1~150、J4 −210~80）以及推荐值（J4 −220~85）相差很大。实机上要用 `GetJointSoftLimitDeg()` 读出实际值，再写入项目文档。实测：控制器读数与 [机械臂相关参数](机械臂相关参数.md) 一致。
 10. **版本**：项目日志引用的案例包是 V20260421（SDK 2.2.4 / Web 3.9.4），课程当前版本是 2.2.5 / 3.9.5。实机的 Web 版本决定用哪一版。实测：控制器是 Web v3.9.4，案例包 V20260606 按 v3.9.5 编写，20004 偏移 582 之后的字段因此读错；已改用并入库 V20260424，见联调报告 6.1 节。
 11. **替身模块**：`src/sim/akai_fr_xmlrpc/` 里只有 `AkaiFrXmlRPC` 和 `AkaiFrStatus`。改用 CNDE（`AkaiFrCNDEClient`、`RobotStateEnum`）时，替身也要补上；真实 SDK 必须优先于替身导入（见 [实机控制依赖与配置说明](实机控制依赖与配置说明.md)）。

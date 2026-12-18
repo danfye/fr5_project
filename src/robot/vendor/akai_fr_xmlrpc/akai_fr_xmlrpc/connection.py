@@ -168,11 +168,12 @@ class AkaiFrXmlRPC(MotionMethods, LoadMethods, IoMethods, SystemMethods,
         link = f'http://{self.ip_address}:{self.ROBOT_XMLRPC_PORT}'
         self.robot = xmlrpc.client.ServerProxy(link)
 
-        # 创建 TCP 状态连接
-        self._connect_to_robot()
-
         # 启动状态接收线程（仅当启用 UDP 缓存时）
         if self.enable_robot_state_socket:
+            # 创建 TCP 状态连接
+            # FR5 vendor patch: 原实现无论是否启用都连接 20004, 关闭时这个连接无人读取, 却仍占用
+            # 控制器的状态推送; 关闭缓存时改由调用方自己读取 20004 (fr5lab.robot.state)。
+            self._connect_to_robot()
             self.thread = threading.Thread(
                 target=self._robot_state_routine_thread,
                 daemon=True

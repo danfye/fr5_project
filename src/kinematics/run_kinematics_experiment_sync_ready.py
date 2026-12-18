@@ -1,24 +1,14 @@
 import argparse
-import ctypes
-import json
 import shutil
 import sys
-import threading
 import time
 import traceback
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 import numpy as np
-
-try:
-    from akai_fr_xmlrpc import AkaiFrXmlRPC
-except ImportError:
-    # Vendor SDK absent: fall back to the in-repo stub under src/sim/akai_fr_xmlrpc.
-    sys.path.append(str(Path(__file__).resolve().parents[1] / "sim"))
-    from akai_fr_xmlrpc import AkaiFrXmlRPC
 
 from compare_theoretical_actual_kinematics import (
     DEFAULT_SMOOTH_WINDOW,
@@ -30,7 +20,8 @@ from compare_theoretical_actual_kinematics import (
     write_metadata as write_comparison_metadata,
 )
 from fr5lab.experiments.kinematics.theory import write_theory_outputs
-from fr5lab.model import NUM_JOINTS, forward_kinematics
+from fr5lab.model import NUM_JOINTS
+from fr5lab.robot import config as robot_config
 from fr5lab.trajectory import (
     SAMPLE_PERIOD_S,
     JointTrajectory,
@@ -45,23 +36,13 @@ from fr5lab.trajectory import (
     validate_phase_times,
     validate_pose,
 )
-from run_joint_trajectory_with_actual_kinematics import (
-    AXIS_POS,
-    AXES_ID,
-    AXES_TYPE,
-    CMD_T,
-    CMD_TYPE,
-    GLOBAL_SPEED,
-    INSTALL_TYPE,
-    LOAD_NUM,
-    ROBOT_ARM_IP,
-    TCP,
-    TOOL_ID,
-    USER_ID,
-    ActualJointCollector,
-    save_all_results,
-)
 
+if TYPE_CHECKING:
+    from fr5lab.robot.state import StateFrame
+
+# The real-arm modules (fr5lab.robot.state/arm, fr5lab.experiments.kinematics.measured) need the
+# vendor SDK. They are imported where the real-arm path uses them, so theory-only runs work
+# without it (the 8094 server puts the src/sim SDK stand-in first on PYTHONPATH).
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 WORK_ROOT = PROJECT_ROOT / "work"
@@ -70,6 +51,9 @@ TRAJECTORY_TYPE_TRAPEZOID = "trapezoid"
 MODEL_DESCRIPTION = "fr5lab.model 已确认关节中心模型；关节中心为关节轴线与连杆中心线的交点。"
 THEORY_DESCRIPTION = "基点法（实验指导书 v14 式 4.2-1c、4.2-9），关节中心速度和加速度为解析值。"
 TRAJECTORY_RATES_FILE = "trajectory_rates.csv"
+# The arm follows the last ServoJ point for about 0.2 s; keep recording that long and more.
+RECORD_TAIL_S = 0.5
+PARALLEL_8083_CSV = "actual_8083_joint_angles.csv"
 
 
 @dataclass
@@ -91,8 +75,8 @@ class ExperimentConfig:
     decel_time: Optional[float] = None
     total_time: Optional[float] = None
     time_input_mode: Optional[str] = None
-    robot_ip: str = ROBOT_ARM_IP
-    global_speed: float = GLOBAL_SPEED
+    robot_ip: str = field(default_factory=robot_config.robot_ip)
+    global_speed: float = robot_config.DEFAULT_GLOBAL_SPEED
     move_to_start_speed: Optional[float] = None
     skip_start_move: bool = False
     skip_tool_config: bool = False
@@ -100,292 +84,36 @@ class ExperimentConfig:
     smooth_window: int = DEFAULT_SMOOTH_WINDOW
     wait_for_start_file: Optional[Path] = None
     wait_timeout: float = 30.0
+    parallel_8083: bool = False
     created_at: str = field(default_factory=lambda: datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
 
 @dataclass
 class MotionResult:
-    samples: List[Tuple[float, List[float]]] = field(default_factory=list)
+    frames: List["StateFrame"] = field(default_factory=list)
+    origin: Optional["StateFrame"] = None
+    stream_stats: Dict[str, object] = field(default_factory=dict)
+    send_times: List[float] = field(default_factory=list)
     final_joint_angles: Optional[List[float]] = None
     final_joint_read_error: Optional[str] = None
     endpoint_errors: Optional[List[float]] = None
     error_message: Optional[str] = None
     servo_end_error: Optional[str] = None
+    parallel_8083_csv: Optional[Path] = None
 
-
-class ActualLiveSpeedWriter:
-    def __init__(self, collector: ActualJointCollector, output_path: Path, interval_s: float = 0.1):
-        self.collector = collector
-        self.output_path = output_path
-        self.interval_s = interval_s
-        self.running = False
-        self.thread = threading.Thread(target=self._worker, daemon=True)
-
-    def start(self) -> None:
-        self.running = True
-        self.thread.start()
-
-    def stop(self) -> None:
-        self.running = False
-        if self.thread.is_alive():
-            self.thread.join(timeout=1.0)
-
-    def _write_latest(self) -> None:
-        samples = self.collector.position_samples[-2:]
-        if len(samples) < 2:
-            return
-        previous_t, previous_angles = samples[0]
-        current_t, current_angles = samples[1]
-        dt = current_t - previous_t
-        if dt <= 0:
-            return
-
-        displacement = forward_kinematics(current_angles).centers - forward_kinematics(previous_angles).centers
-        speeds = (np.linalg.norm(displacement, axis=1) / dt).tolist()
-
-        payload = {
-            "time_s": float(current_t),
-            "sample_count": len(self.collector.position_samples),
-            "actualMmS": speeds,
-            "updated_at": time.time(),
-        }
-        tmp_path = self.output_path.with_suffix(".tmp")
-        tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        tmp_path.replace(self.output_path)
-
-    def _worker(self) -> None:
-        while self.running:
-            try:
-                self._write_latest()
-            except Exception:
-                pass
-            time.sleep(self.interval_s)
-
-
-PROGRAM_STATE_MSG = {
-    1: "STOP",
-    2: "RUNNING",
-    3: "PAUSE",
-    4: "DRAG",
-}
-ROBOT_STATE_MSG = {
-    1: "STOP",
-    2: "RUNNING",
-    3: "PAUSE",
-    4: "DRAG",
-}
-ROBOT_MODE_MSG = {
-    0: "AUTO",
-    1: "MANUAL",
-    2: "DRAG",
-}
-
-
-def _format_number_list(values, limit: int = 6) -> str:
-    try:
-        items = list(values)[:limit]
-    except TypeError:
-        return str(values)
-    return "[" + ", ".join(f"{float(value):.6f}" for value in items) + "]"
-
-
-def _field_received(pkg, name: str) -> bool:
-    """Return False when a 20004 field lies beyond the payload the controller sent.
-
-    With the vendored SDK (V20260424, matched to controller v3.9.4) every field is sent.
-    An SDK built for v3.9.5 has a longer struct, so its trailing fields such as
-    rbtEnableState would hold stale buffer bytes. The struct starts with
-    frame_head(2) + frame_cnt(1) + data_len(2).
-    """
-    descriptor = getattr(type(pkg), name, None)
-    data_len = getattr(pkg, "data_len", None)
-    if descriptor is None or data_len is None or not hasattr(descriptor, "offset"):
-        return True
-    return descriptor.offset + descriptor.size <= 5 + int(data_len)
-
-
-def _state_value(pkg, *names, default=None):
-    for name in names:
-        if hasattr(pkg, name):
-            return getattr(pkg, name) if _field_received(pkg, name) else default
-    return default
-
-
-def format_robot_state_snapshot(label: str, source: str, pkg, age_s: Optional[float] = None) -> str:
-    fields = [f"{label} ({source})"]
-    if age_s is not None:
-        fields.append(f"状态年龄={age_s * 1000:.1f}ms")
-
-    program_state = _state_value(pkg, "program_state")
-    if program_state is not None:
-        fields.append(f"program_state={program_state}({PROGRAM_STATE_MSG.get(int(program_state), 'UNKNOWN')})")
-
-    robot_state = _state_value(pkg, "robot_state")
-    if robot_state is not None:
-        fields.append(f"robot_state={robot_state}({ROBOT_STATE_MSG.get(int(robot_state), 'UNKNOWN')})")
-
-    robot_mode = _state_value(pkg, "robot_mode")
-    if robot_mode is not None:
-        fields.append(f"robot_mode={robot_mode}({ROBOT_MODE_MSG.get(int(robot_mode), 'UNKNOWN')})")
-
-    main_code = _state_value(pkg, "main_code", "main_err_code")
-    sub_code = _state_value(pkg, "sub_code", "sub_err_code")
-    if main_code is not None or sub_code is not None:
-        fields.append(f"error=({main_code},{sub_code})")
-
-    compact_fields = [
-        ("emergency", "EmergencyStop"),
-        ("motion_done", "motion_done", "robot_motion_done"),
-        ("queue", "mc_queue_len"),
-        ("collision", "collisionState"),
-        ("safety0", "safety_stop0_state"),
-        ("safety1", "safety_stop1_state"),
-        ("enable", "rbtEnableState"),
-        ("servoJCmdNum", "servoJCmdNum"),
-        ("tool", "tool", "tool_id"),
-        ("user", "user"),
-    ]
-    for label_name, *attr_names in compact_fields:
-        value = _state_value(pkg, *attr_names)
-        if value is not None:
-            fields.append(f"{label_name}={value}")
-
-    joints = _state_value(pkg, "jt_cur_pos")
-    if joints is not None:
-        fields.append(f"joints={_format_number_list(joints)}")
-
-    tool_coord = _state_value(pkg, "toolCoord", "tool_coord")
-    if tool_coord is not None:
-        fields.append(f"toolCoord={_format_number_list(tool_coord)}")
-
-    load = _state_value(pkg, "load", "load_weight")
-    if load is not None:
-        fields.append(f"load={float(load):.6f}")
-
-    return "控制器状态快照: " + " | ".join(fields)
-
-
-def print_robot_state_snapshot(label: str, arm: Optional[AkaiFrXmlRPC] = None, collector=None) -> None:
-    printed = False
-    if arm is not None and getattr(arm, "_state_received", False):
-        age_s = time.time() - float(getattr(arm, "_last_state_update_time", time.time()))
-        print(format_robot_state_snapshot(label, "20004", arm.robot_state_pkg, age_s=age_s))
-        printed = True
-
-    collector_pkg = getattr(collector, "last_status_pkg", None) if collector is not None else None
-    if collector_pkg is not None:
-        print(format_robot_state_snapshot(label, "8083", collector_pkg))
-        printed = True
-
-    if not printed:
-        print(f"控制器状态快照: {label} 暂无可用状态帧")
-
-
-def describe_layout_mismatch(pkg) -> Optional[str]:
-    """Describe a 20004 layout mismatch between the installed SDK and the controller.
-
-    A frame is 5 header bytes + data_len payload bytes + 2 checksum bytes. When the SDK
-    struct has another size it was built for another controller version, and every
-    field after the first difference is read from the wrong offset (V20260606 vs
-    controller v3.9.4 diverge after byte 582), so no state value can be trusted.
-    """
-    data_len = int(getattr(pkg, "data_len", 0) or 0)
-    if data_len <= 0:
-        return None
-    sdk_size = ctypes.sizeof(type(pkg))
-    frame_size = 5 + data_len + 2
-    if sdk_size == frame_size:
-        return None
-    return (
-        f"SDK 状态结构与控制器版本不匹配(SDK {sdk_size} 字节, 控制器帧 {frame_size} 字节)，"
-        "请用 scripts/install_robot_sdk.sh 安装仓库内的 SDK"
-    )
-
-
-def infer_servo_reject_reasons(arm: Optional[AkaiFrXmlRPC], collector=None) -> List[str]:
-    pkg = None
-    if arm is not None and getattr(arm, "_state_received", False):
-        pkg = arm.robot_state_pkg
-        mismatch = describe_layout_mismatch(pkg)
-        if mismatch:
-            return [mismatch]
-    elif collector is not None:
-        pkg = getattr(collector, "last_status_pkg", None)
-
-    if pkg is None:
-        return ["未取得控制器状态帧"]
-
-    reasons = []
-    program_state = _state_value(pkg, "program_state")
-    if program_state is not None and int(program_state) in (2, 3, 4):
-        reasons.append(f"程序状态不是停止(program_state={program_state})")
-
-    robot_state = _state_value(pkg, "robot_state")
-    if robot_state is not None and int(robot_state) in (2, 3, 4):
-        reasons.append(f"机器人运动状态不是停止(robot_state={robot_state})")
-
-    main_code = _state_value(pkg, "main_code", "main_err_code", default=0)
-    sub_code = _state_value(pkg, "sub_code", "sub_err_code", default=0)
-    if int(main_code or 0) != 0 or int(sub_code or 0) != 0:
-        reasons.append(f"控制器有主/子故障码({main_code},{sub_code})")
-
-    emergency = _state_value(pkg, "EmergencyStop", default=0)
-    if int(emergency or 0) != 0:
-        reasons.append(f"急停有效(EmergencyStop={emergency})")
-
-    collision = _state_value(pkg, "collisionState", default=0)
-    if int(collision or 0) != 0:
-        reasons.append(f"碰撞状态有效(collisionState={collision})")
-
-    safety0 = _state_value(pkg, "safety_stop0_state", default=0)
-    safety1 = _state_value(pkg, "safety_stop1_state", default=0)
-    if int(safety0 or 0) != 0 or int(safety1 or 0) != 0:
-        reasons.append(f"安全停止有效(safety0={safety0}, safety1={safety1})")
-
-    queue_len = _state_value(pkg, "mc_queue_len", default=0)
-    if int(queue_len or 0) > 0:
-        reasons.append(f"运动队列未清空(queue={queue_len})")
-
-    enable = _state_value(pkg, "rbtEnableState")
-    if enable is not None and int(enable) == 0:
-        reasons.append(f"机器人未使能(enable={enable})")
-
-    return reasons
-
-
-def ensure_robot_ready_for_external_control(arm: AkaiFrXmlRPC, label: str) -> None:
-    print_robot_state_snapshot(label, arm=arm)
-    reasons = infer_servo_reject_reasons(arm)
-    blocking_reasons = [reason for reason in reasons if reason != "未取得控制器状态帧"]
-    if blocking_reasons:
-        raise RuntimeError("实机预检失败，控制器当前不允许外部轨迹控制: " + "；".join(blocking_reasons))
-
-
-def configure_tool_for_servo(arm: AkaiFrXmlRPC) -> None:
-    error_code = arm.SetToolCoord(AXES_ID, TCP, AXES_TYPE, INSTALL_TYPE, TOOL_ID, LOAD_NUM)
-    print(f"工具坐标系配置错误码: {error_code}")
-    if error_code == 0:
-        print("工具坐标系配置成功")
-        return
-    if error_code == 14:
-        print("工具坐标系配置返回 14，按已存在工具坐标继续执行。")
-        return
-    raise RuntimeError(f"工具坐标系配置失败，错误码: {error_code}")
-
-
-def start_servo_with_retry(arm: AkaiFrXmlRPC) -> int:
-    error_code = arm.ServoMoveStart(cmdType=CMD_TYPE)
-    if error_code == 0:
-        return 0
-    print(f"ServoMoveStart 首次错误码: {error_code}")
-    if error_code == 14:
-        end_error = arm.ServoMoveEnd(cmdType=CMD_TYPE)
-        print(f"ServoMoveStart 恢复调用 ServoMoveEnd 错误码: {end_error}")
-        time.sleep(0.2)
-        retry_error = arm.ServoMoveStart(cmdType=CMD_TYPE)
-        print(f"ServoMoveStart 重试错误码: {retry_error}")
-        return retry_error
-    return error_code
+    def servo_timing(self) -> str:
+        """Spacing of the ServoJ calls on the PC and the commands the controller counted."""
+        if len(self.send_times) < 2:
+            return f"已发送 {len(self.send_times)} 个点"
+        steps_ms = np.diff(self.send_times) * 1000
+        text = (
+            f"已发送 {len(self.send_times)} 个点，间隔平均 {steps_ms.mean():.3f} ms、"
+            f"最大 {steps_ms.max():.3f} ms，总用时 {self.send_times[-1] - self.send_times[0]:.3f} s"
+        )
+        if self.origin is not None and self.frames:
+            counted = (int(self.frames[-1].pkg.servoJCmdNum) - int(self.origin.pkg.servoJCmdNum)) % 2 ** 32
+            text += f"；控制器 ServoJ 计数增加 {counted}"
+        return text
 
 
 def parse_float_list(raw: str, label: str) -> List[float]:
@@ -523,8 +251,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="只输入总时间时使用，脚本按 2:3:2 自动分配加速/匀速/减速时间。",
     )
-    parser.add_argument("--robot-ip", default=None, help=f"机械臂 IP，默认 {ROBOT_ARM_IP}。")
-    parser.add_argument("--global-speed", type=float, default=None, help=f"全局速度百分比，默认 {GLOBAL_SPEED}。")
+    parser.add_argument(
+        "--robot-ip", default=None, help=f"机械臂 IP，默认读环境变量 {robot_config.ROBOT_IP_ENV} 或 {robot_config.DEFAULT_ROBOT_IP}。"
+    )
+    parser.add_argument(
+        "--global-speed", type=float, default=None, help=f"全局速度百分比，默认 {robot_config.DEFAULT_GLOBAL_SPEED}。"
+    )
     parser.add_argument("--move-to-start-speed", type=float, default=None, help="MoveJ 到起点的速度，默认等于全局速度。")
     parser.add_argument("--skip-start-move", action="store_true", help="跳过 MoveJ 到轨迹起点。")
     parser.add_argument(
@@ -544,6 +276,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=30.0,
         help="等待 --wait-for-start-file 的最长秒数，默认 30。",
+    )
+    parser.add_argument(
+        "--parallel-8083",
+        action="store_true",
+        help="同时用旧的 8083 采集器记录关节角，只用于阶段 3 的一次并行核对。",
     )
     parser.add_argument(
         "--smooth-window",
@@ -578,8 +315,8 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
         output_dir=output_dir,
         mode=mode,
         trajectory_source=trajectory_source,
-        robot_ip=args.robot_ip or ROBOT_ARM_IP,
-        global_speed=args.global_speed if args.global_speed is not None else GLOBAL_SPEED,
+        robot_ip=args.robot_ip or robot_config.robot_ip(),
+        global_speed=args.global_speed if args.global_speed is not None else robot_config.DEFAULT_GLOBAL_SPEED,
         move_to_start_speed=args.move_to_start_speed,
         skip_start_move=args.skip_start_move,
         skip_tool_config=args.skip_tool_config,
@@ -587,6 +324,7 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
         smooth_window=args.smooth_window if args.smooth_window is not None else DEFAULT_SMOOTH_WINDOW,
         wait_for_start_file=args.wait_for_start_file.expanduser() if args.wait_for_start_file else None,
         wait_timeout=args.wait_timeout,
+        parallel_8083=args.parallel_8083,
     )
 
     if not 0 <= config.global_speed <= 100:
@@ -742,119 +480,102 @@ def wait_for_start_file(config: ExperimentConfig) -> None:
 
 
 def execute_motion_and_collect(config: ExperimentConfig, trajectory: np.ndarray) -> MotionResult:
+    from fr5lab.experiments.kinematics.measured import LIVE_SPEED_JSON, LiveSpeedWriter
+    from fr5lab.robot import arm as robot_arm
+    from fr5lab.robot.state import StateReader
+
     result = MotionResult()
+    reader = None
     arm = None
-    collector = None
-    live_speed_writer = None
+    live_writer = None
+    collector_8083 = None
+    record_start = 0
     servo_started = False
 
+    def mark_origin() -> None:
+        result.origin = robot_arm.latest_frame(reader)
+
     try:
-        arm = AkaiFrXmlRPC(ip=config.robot_ip)
-        ensure_robot_ready_for_external_control(arm, "实机连接建立后")
+        reader = StateReader(config.robot_ip).start()
+        reader.wait_for_frame()
+        arm = robot_arm.connect(config.robot_ip)
+        robot_arm.ensure_ready(reader, "连接后")
         if config.skip_tool_config:
             print("已按参数跳过工具坐标系配置。")
         else:
-            configure_tool_for_servo(arm)
-            print_robot_state_snapshot("工具坐标系配置后", arm=arm)
-
-        error_code = arm.SetSpeed(config.global_speed)
-        if error_code != 0:
-            raise RuntimeError(f"全局速度设置失败，错误码: {error_code}")
-        print(f"全局速度设置成功: {config.global_speed}%")
+            robot_arm.configure_tool(arm)
+        robot_arm.check(arm.SetSpeed(config.global_speed), f"SetSpeed({config.global_speed})")
+        print(f"全局速度: {config.global_speed}%")
 
         if config.skip_start_move:
             print("已按参数跳过 MoveJ 到轨迹起点。")
         else:
-            error_code = arm.MoveJ(trajectory[0].tolist(), TOOL_ID, USER_ID, vel=config.move_to_start_speed)
-            if error_code != 0:
-                raise RuntimeError(f"移动到轨迹起点失败，错误码: {error_code}")
+            robot_arm.check(
+                arm.MoveJ(trajectory[0].tolist(), robot_config.TOOL_ID, robot_config.USER_ID,
+                          vel=config.move_to_start_speed),
+                "MoveJ 到轨迹起点",
+            )
             print("已移动到轨迹起点")
 
         wait_for_start_file(config)
-        print_robot_state_snapshot("仿真 ready 后 ServoMoveStart 前", arm=arm)
+        robot_arm.ensure_ready(reader, "ServoMoveStart 前")
+        live_writer = LiveSpeedWriter(reader, config.output_dir / LIVE_SPEED_JSON)
+        live_writer.start()
+        if config.parallel_8083:
+            from parallel_8083 import ActualJointCollector
 
-        collector = ActualJointCollector(robot_ip=config.robot_ip)
-        collector.start()
-        live_speed_writer = ActualLiveSpeedWriter(
-            collector,
-            config.output_dir / "actual_live_speed.json",
-        )
-        live_speed_writer.start()
-        print("仿真 ready 后开始采集实际关节角度")
-
-        error_code = start_servo_with_retry(arm)
-        if error_code != 0:
-            print_robot_state_snapshot("ServoMoveStart 失败后", arm=arm, collector=collector)
-            reasons = infer_servo_reject_reasons(arm, collector=collector)
-            reason_text = "；".join(reasons) if reasons else "控制器状态未显示明确禁止原因"
-            raise RuntimeError(f"伺服位置控制开始失败，错误码: {error_code}；可能原因: {reason_text}")
+            collector_8083 = ActualJointCollector(config.robot_ip)
+            collector_8083.start()
+        record_start = reader.mark()
+        robot_arm.start_servo(arm)
         servo_started = True
-        print("伺服模式启动成功")
-
-        for cmd_id, joint_angle_deg in enumerate(trajectory):
-            error_code = arm.ServoJ(joint_angle_deg.tolist(), AXIS_POS, cmdT=CMD_T, id=cmd_id, cmdType=CMD_TYPE)
-            if error_code != 0:
-                raise RuntimeError(f"第 {cmd_id + 1} 个轨迹点执行失败，错误码: {error_code}")
-            time.sleep(CMD_T)
-
+        robot_arm.send_servo_trajectory(arm, trajectory, result.send_times, before_first=mark_origin)
         print("轨迹点发送完成")
     except Exception:
         result.error_message = traceback.format_exc()
     finally:
-        if servo_started and arm is not None:
-            end_error = arm.ServoMoveEnd(cmdType=CMD_TYPE)
+        if servo_started:
+            end_error = robot_arm.end_servo(arm)
             if end_error != 0:
-                result.servo_end_error = f"伺服位置控制结束失败，错误码: {end_error}"
+                result.servo_end_error = f"ServoMoveEnd 失败，错误码 {end_error}"
                 print(result.servo_end_error)
+        if result.origin is not None:
+            time.sleep(RECORD_TAIL_S)
+        if live_writer is not None:
+            live_writer.stop()
+        if collector_8083 is not None:
+            from parallel_8083 import write_samples
 
-        if live_speed_writer is not None:
-            live_speed_writer.stop()
-
-        if collector is not None:
-            collector.stop()
-            result.samples = collector.position_samples[:]
-            print(f"实际关节角采集已停止，样本数: {len(result.samples)}")
-
+            collector_8083.stop()
+            if result.origin is not None:
+                result.parallel_8083_csv = config.output_dir / PARALLEL_8083_CSV
+                write_samples(result.parallel_8083_csv, collector_8083, result.origin.pc_time_s)
         if arm is not None:
             try:
-                read_error, final_angles = arm.GetActualJointPosDegree()
-                if read_error == 0:
-                    result.final_joint_angles = [float(value) for value in final_angles]
-                    target = trajectory[-1].tolist()
-                    result.endpoint_errors = [
-                        result.final_joint_angles[index] - target[index] for index in range(NUM_JOINTS)
-                    ]
-                else:
-                    result.final_joint_read_error = f"读取最终关节角失败，错误码: {read_error}"
+                result.final_joint_angles = robot_arm.read_joint_positions(arm)
+                result.endpoint_errors = (np.array(result.final_joint_angles) - trajectory[-1]).tolist()
             except Exception as exc:
-                result.final_joint_read_error = f"读取最终关节角异常: {exc}"
-            finally:
-                arm.CloseRPC()
-                print("机械臂连接已关闭")
+                result.final_joint_read_error = f"读取最终关节角失败: {exc}"
+            arm.CloseRPC()
+            print("XMLRPC 连接已关闭")
+        if reader is not None:
+            reader.stop()
+            result.frames = reader.frames(record_start)
+            result.stream_stats = reader.stats(result.frames)
+            print(f"20004 采集结束: {len(result.frames)} 帧，{result.servo_timing()}")
 
     return result
 
 
-def save_actual_results_if_possible(
-    output_dir: Path,
-    trajectory_path: Path,
-    config: ExperimentConfig,
-    trajectory: np.ndarray,
-    samples: List[Tuple[float, List[float]]],
-) -> Optional[Path]:
-    if not samples:
-        print("没有采集到实际关节角度数据，跳过实际图像和实际 CSV 生成。")
+def save_actual_results_if_possible(config: ExperimentConfig, motion_result: MotionResult) -> Optional[Path]:
+    from fr5lab.experiments.kinematics.measured import write_measured_outputs
+
+    if not motion_result.frames:
+        print("没有收到 20004 状态帧，跳过实测结果。")
         return None
-    save_all_results(
-        output_dir,
-        trajectory_path,
-        config.robot_ip,
-        config.global_speed,
-        trajectory,
-        samples,
-        config.smooth_window,
+    return write_measured_outputs(
+        config.output_dir, motion_result.frames, motion_result.origin, config.smooth_window
     )
-    return output_dir / "actual_joint_centers_and_velocities.csv"
 
 
 def generate_comparison_results(
@@ -928,7 +649,7 @@ def write_metadata(
         f"运动学模型: {MODEL_DESCRIPTION}",
         f"理论方法: {THEORY_DESCRIPTION}",
         f"理论关节角速度/角加速度: {config.theory_rates or '(未生成)'}",
-        f"力矩采集: 未采集",
+        f"力矩采集: 20004 原始数据中的 tau*_raw 列（未标定）",
         "",
         "轨迹参数",
         f"轨迹文件: {config.output_dir / 'trajectory.txt'}",
@@ -953,7 +674,7 @@ def write_metadata(
         f"是否跳过工具坐标系配置: {config.skip_tool_config}",
         f"等待启动文件: {config.wait_for_start_file or '(无)'}",
         f"等待启动文件超时 s: {config.wait_timeout}",
-        f"ServoJ cmdT: {CMD_T}",
+        f"ServoJ cmdT: {robot_config.SERVO_PERIOD_S}（按固定截止时刻发送）",
         f"平滑窗口: {config.smooth_window}",
     ]
 
@@ -984,11 +705,19 @@ def write_metadata(
     )
 
     if motion_result is not None:
+        from fr5lab.experiments.kinematics.measured import SAMPLING_DESCRIPTION, STATE_CSV
+
         lines.extend(
             [
                 "",
                 "实机结果",
-                f"采集样本数: {len(motion_result.samples)}",
+                f"实测采样: {SAMPLING_DESCRIPTION}",
+                f"20004 原始数据: {config.output_dir / STATE_CSV if motion_result.frames else '(未生成)'}",
+                f"20004 帧数（含 ServoMoveStart 前和结束后 {RECORD_TAIL_S} s）: {len(motion_result.frames)}",
+                f"20004 读取统计: {motion_result.stream_stats}",
+                f"零点控制器时间: {motion_result.origin.controller_time if motion_result.origin else '(未发出 ServoJ)'}",
+                f"ServoJ 发送: {motion_result.servo_timing()}",
+                f"8083 并行记录: {motion_result.parallel_8083_csv or '(未启用)'}",
                 f"最终实际关节角: {motion_result.final_joint_angles}",
                 f"目标终点: {trajectory[-1].tolist() if trajectory is not None else None}",
                 f"终点误差 actual-target deg: {motion_result.endpoint_errors}",
@@ -1030,13 +759,7 @@ def run() -> int:
             return 0
 
         motion_result = execute_motion_and_collect(config, trajectory)
-        actual_csv = save_actual_results_if_possible(
-            config.output_dir,
-            config.output_dir / "trajectory.txt",
-            config,
-            trajectory,
-            motion_result.samples,
-        )
+        actual_csv = save_actual_results_if_possible(config, motion_result)
 
         if motion_result.error_message:
             write_metadata(

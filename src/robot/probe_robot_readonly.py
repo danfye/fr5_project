@@ -1,8 +1,9 @@
 """Read-only FR5 connectivity and telemetry probe.
 
 Calls only query methods of the vendor SDK ``akai_fr_xmlrpc`` (no enable/disable, mode,
-speed, coordinate-system or motion commands), samples the 20004 realtime state buffer,
-optionally reads a few 8083 status frames, and writes everything to ``work/robot_probe/``.
+speed, coordinate-system or motion commands), records the 20004 realtime state with
+fr5lab.robot.state, optionally reads a few 8083 status frames, and writes everything to
+``work/robot_probe/``.
 Safe to run while the arm is powered; it never moves the arm.
 """
 from __future__ import annotations
@@ -22,12 +23,13 @@ WORK_ROOT = PROJECT_ROOT / "work"
 
 try:
     import akai_fr_xmlrpc
-    from akai_fr_xmlrpc import AkaiFrXmlRPC
     from akai_fr_xmlrpc.fr_status import RobotStatusPkg
 except ImportError:
     sys.exit("akai_fr_xmlrpc is not installed; run scripts/install_robot_sdk.sh first.")
 
-from fr_state import controller_time, layout_matches, read_field, wait_first_frame
+from fr5lab.robot import arm as robot_arm
+from fr5lab.robot import config
+from fr5lab.robot.state import FRAME_BYTES, StateReader
 
 if "src/sim" in str(Path(akai_fr_xmlrpc.__file__)):
     sys.exit("Imported the src/sim stub instead of the vendor SDK; run outside src/sim.")
@@ -98,7 +100,7 @@ def to_jsonable(value):
         return repr(value)
 
 
-def run_queries(robot: AkaiFrXmlRPC) -> dict:
+def run_queries(robot) -> dict:
     results = {}
     for label, name, args in QUERIES:
         method = getattr(robot, name, None)
@@ -112,45 +114,30 @@ def run_queries(robot: AkaiFrXmlRPC) -> dict:
     return results
 
 
-def sample_state(robot: AkaiFrXmlRPC, seconds: float, period: float, csv_path: Path) -> dict:
-    # The SDK replaces robot_state_pkg with a new object for every 20004 frame,
-    # so read the attribute on each iteration instead of keeping a reference.
-    # Fields the controller did not send (see fr_state) are written as blank cells.
-    pkg = getattr(robot, "robot_state_pkg", None)
-    if pkg is None:
-        return {"error": "SDK has no robot_state_pkg (20004 buffer disabled?)"}
-    if not wait_first_frame(robot):
-        return {"error": "no 20004 realtime state frame received within 3 s"}
-    pkg = robot.robot_state_pkg
+def sample_state(reader: StateReader, seconds: float, csv_path: Path) -> dict:
+    """Write every 20004 frame received during ``seconds`` and the reader statistics."""
+    first = reader.mark()
+    reader.wait_for_frame(first)
+    time.sleep(seconds)
+    frames = reader.frames(first)
+    pkg = frames[0].pkg
     widths = {name: len(getattr(pkg, name)) for name in STATE_ARRAYS}
-    header = ["t_s", "frame_cnt", "ctrl_time"] + STATE_FIELDS + [
+    header = ["controller_time", "frame_cnt"] + STATE_FIELDS + [
         f"{name}[{i}]" for name in STATE_ARRAYS for i in range(widths[name])]
-    not_sent = [f for f in STATE_FIELDS + STATE_ARRAYS if read_field(pkg, f) is None]
-    rows, frames = [], []
-    t0 = time.perf_counter()
-    while time.perf_counter() - t0 < seconds:
-        pkg = robot.robot_state_pkg
-        frames.append(int(pkg.frame_cnt))
-        stamp = controller_time(pkg)
-        row = [round(time.perf_counter() - t0, 4), int(pkg.frame_cnt),
-               "" if stamp is None else "%04d-%02d-%02d %02d:%02d:%02d.%03d" % stamp]
-        for f in STATE_FIELDS:
-            value = read_field(pkg, f)
-            row.append("" if value is None else value)
+    rows = []
+    for frame in frames:
+        row = [frame.controller_time.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3], frame.frame_count]
+        row += [frame.value(name) for name in STATE_FIELDS]
         for name in STATE_ARRAYS:
-            value = read_field(pkg, name)
-            row += [""] * widths[name] if value is None else [float(v) for v in value]
+            row += frame.value(name)
         rows.append(row)
-        time.sleep(period)
     with csv_path.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
         writer.writerow(header)
         writer.writerows(rows)
-    last = dict(zip(header, rows[-1])) if rows else {}
-    return {"samples": len(rows), "distinct_frames": len(set(frames)), "csv": str(csv_path),
-            "data_len": int(pkg.data_len), "layout_matches": layout_matches(pkg),
-            "fields_not_sent": not_sent, "load_kg": read_field(pkg, "load"),
-            "last": {k: to_jsonable(v) for k, v in last.items()}}
+    return {"csv": str(csv_path), "frame_bytes": FRAME_BYTES, "load_kg": frames[-1].value("load"),
+            "stats": reader.stats(frames),
+            "last": {k: to_jsonable(v) for k, v in zip(header, rows[-1])}}
 
 
 def read_8083(ip: str, frames: int) -> dict:
@@ -197,29 +184,31 @@ def read_8083(ip: str, frames: int) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--ip", default="192.168.58.2", help="controller IP")
-    parser.add_argument("--seconds", type=float, default=2.0, help="20004 state sampling time")
-    parser.add_argument("--period", type=float, default=0.008, help="state sampling period [s]")
+    parser.add_argument("--ip", default=None, help=f"controller IP (default: ${config.ROBOT_IP_ENV} or {config.DEFAULT_ROBOT_IP})")
+    parser.add_argument("--seconds", type=float, default=2.0, help="20004 recording time [s]")
     parser.add_argument("--skip-8083", action="store_true", help="do not open the 8083 status port")
     parser.add_argument("--out-dir", type=Path, default=None, help="default: work/robot_probe/<timestamp>")
     args = parser.parse_args()
 
     out_dir = args.out_dir or WORK_ROOT / "robot_probe" / datetime.now().strftime("%Y%m%d_%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
-    report = {"ip": args.ip, "sdk_version": akai_fr_xmlrpc.__version__,
+    ip = args.ip or config.robot_ip()
+    report = {"ip": ip, "sdk_version": akai_fr_xmlrpc.__version__,
               "started": datetime.now().isoformat(timespec="seconds")}
 
-    robot = AkaiFrXmlRPC(args.ip)
-    try:
-        report["connected"] = bool(getattr(robot, "is_connect", False))
-        report["queries"] = run_queries(robot)
-        report["state_20004"] = sample_state(robot, args.seconds, args.period, out_dir / "state_20004.csv")
-    finally:
-        robot.CloseRPC()
+    with StateReader(ip) as reader:
+        reader.wait_for_frame()
+        robot = robot_arm.connect(ip)
+        try:
+            report["connected"] = bool(getattr(robot, "is_connect", False))
+            report["queries"] = run_queries(robot)
+            report["state_20004"] = sample_state(reader, args.seconds, out_dir / "state_20004.csv")
+        finally:
+            robot.CloseRPC()
 
     if not args.skip_8083:
         try:
-            report["status_8083"] = read_8083(args.ip, frames=50)
+            report["status_8083"] = read_8083(ip, frames=50)
         except Exception as exc:
             report["status_8083"] = {"error": f"{type(exc).__name__}: {exc}"}
 
