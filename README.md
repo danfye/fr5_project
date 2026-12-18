@@ -35,7 +35,7 @@
 │   ├── web/                  8094 实验页面（app.py、templates/、static/、assets/）
 │   └── launcher/             启动器与迁移包工具（fr5_launcher.py、config.json）
 ├── scripts/                  启停与安装脚本：run_local.sh、start_kinematics_web.sh、fr5ctl.sh、install_robot_sdk.sh、systemd 模板等
-├── docs/                     分类文档：experiments、hardware、sim_render、frontend、planning、tools、history
+├── docs/                     分类文档：experiments、hardware、sim_render、frontend、planning、tools
 └── work/                     结果：verified/、remote_materials/、samples/ 入库；其余运行产物不入库
 ```
 
@@ -118,7 +118,7 @@ python3 src/launcher/fr5_launcher.py check
 ```
 
 本机 13 项单元测试全部通过。省略 `FR5_KINEMATICS_PROJECT_ROOT` 会跳过标定链差分测试。
-`src/robot/test_*.py` 是实机探针，不属于单元测试，不要在未连接机械臂时运行。
+`src/robot/` 里的脚本是实机工具（只读探针、冒烟测试、MoveJ），不属于单元测试，不要在未连接并清空工作空间的机械臂时运行。
 
 ## 依赖
 

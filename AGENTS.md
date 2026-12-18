@@ -35,7 +35,7 @@ Target Python 3.8+ with four-space, PEP 8-style formatting. Prefer type hints, `
 
 ## Testing Guidelines
 
-Files named `test_*.py` in `src/robot/` are hardware or telemetry probes, not unit tests; never run them without a connected, cleared arm. The real arm is wired to the lab host sjtu01 (`ssh_01`, project copy `~/why/fr5`, Python `~/why/miniforge3/envs/fr5-local`); run `src/robot/probe_robot_readonly.py` (read-only) before any motion, and follow `docs/hardware/实机控制依赖与配置说明.md`. The unit tests are `src/sim/test_*.py`. For changes, compile touched modules, run their `--help` path, and exercise theory-only or virtual Chrono workflows before hardware. Record commands and results in the pull request. Do not commit logs, caches, or generated experiment output.
+The scripts in `src/robot/` (`probe_robot_readonly.py`, `motion_smoke_test.py`, `move_to_joint_angle.py`, helper `fr_state.py`) are real-arm tools, not unit tests; never run the moving ones without a connected, cleared arm. The current refactor plan is `docs/planning/正式研究准备_重构计划.md`. The real arm is wired to the lab host sjtu01 (`ssh_01`, project copy `~/why/fr5`, Python `~/why/miniforge3/envs/fr5-local`); run `src/robot/probe_robot_readonly.py` (read-only) before any motion, and follow `docs/hardware/实机控制依赖与配置说明.md`. The unit tests are `src/sim/test_*.py`. For changes, compile touched modules, run their `--help` path, and exercise theory-only or virtual Chrono workflows before hardware. Record commands and results in the pull request. Do not commit logs, caches, or generated experiment output.
 
 ## Commit & Pull Request Guidelines
 

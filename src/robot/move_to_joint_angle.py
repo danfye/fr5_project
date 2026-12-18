@@ -4,6 +4,8 @@ from typing import List
 
 from akai_fr_xmlrpc import AkaiFrXmlRPC
 
+from fr_state import layout_matches
+
 
 ROBOT_ARM_IP = "192.168.58.2"
 GLOBAL_SPEED = 30.0
@@ -97,6 +99,12 @@ def validate_external_control_ready(arm: AkaiFrXmlRPC) -> None:
         return
 
     pkg = arm.robot_state_pkg
+    if not layout_matches(pkg):
+        # An SDK built for another controller version misreads every field after the
+        # first layout change, so none of the checks below could be trusted.
+        raise RuntimeError(
+            "实机预检失败: SDK 状态结构与控制器版本不匹配，请用 scripts/install_robot_sdk.sh 安装仓库内的 SDK"
+        )
     age_ms = (time.time() - float(getattr(arm, "_last_state_update_time", time.time()))) * 1000.0
     program_state = int(getattr(pkg, "program_state", -1))
     robot_state = int(getattr(pkg, "robot_state", -1))
