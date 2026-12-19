@@ -5,15 +5,15 @@
 实机部分已在实验室主机 sjtu01 上接通真实 FR5，并完成了一次运动学实验（见 [FR5实机联调报告](docs/hardware/FR5实机联调报告_20261217.md)）；
 可以读出的物理量及其含义、单位和准确性见 [FR5实机物理量手册](docs/hardware/FR5实机物理量手册.md)。
 
-实验设计见 [机械臂理论力学实验.md](机械臂理论力学实验.md)，全部文档见 [docs/README.md](docs/README.md)。
+实验总纲见 [机械臂理论力学实验.md](机械臂理论力学实验.md)（发给学生的正式文档），三个实验、标定和桌面软件的当前规划见 [实验设计与软件规划](docs/planning/实验设计与软件规划.md)，全部文档见 [docs/README.md](docs/README.md)。
 
 ## 实验与实现状态
 
 | 实验 | 内容 | 仓库现状 |
 | --- | --- | --- |
-| 实验一（静力学） | 末端力系的简化与平衡验证（六维力传感器） | 尚未开发 |
+| 实验一（静力学） | 开孔板挂砝码，末端平行力系的简化与平衡验证（六维力传感器） | 尚未开发；工况与两层标定已定（[规划](docs/planning/实验设计与软件规划.md)、[标定规程](docs/hardware/六维力传感器标定规程.md)） |
 | 实验二（运动学） | 机械臂上给定点 J4 的位置、速度、加速度 | 8094 页面支持理论计算（可同时用 Chrono 求解）、虚拟仿真和答题判定；实机实验已在 sjtu01 上用命令行跑通（`full` 模式）。网页实机流程需以 `FR5_ENABLE_REAL_ROBOT=1` 启动服务，尚未在实机上验证 |
-| 实验三（动力学） | 挖沙装置在不同工况下的挖掘力和力矩 | 尚未开发；实机已能读出关节力矩（单位待标定）和六维力传感器的力与力矩 |
+| 实验三（动力学） | 推板推沙：不同深度、倾角、速度下的推沙阻力与力矩 | 尚未开发；理论与 SPH 方案见 [推板推沙SPH方案](docs/experiments/推板推沙SPH方案.md)；实机已能读出六维力传感器的力与力矩 |
 
 **教学提示**：理论加速度是解析值，方案 1 的加速度题取匀速段 t = 5.072 s 的法向加速度（问题 P-1 已修复，见[仿真 README](docs/sim_render/README.md) 的已知问题表）。实测加速度不能直接读出，由关节角拟合得到，见[物理量参考](docs/experiments/理论仿真实测物理量参考.md)第 4 节。
 
@@ -22,7 +22,7 @@
 ```text
 .
 ├── README.md                 本文件
-├── 机械臂理论力学实验.md      三个实验的内容与目的
+├── 机械臂理论力学实验.md      实验总纲（正式文档，docx 由它生成）
 ├── AGENTS.md                 编码代理（Codex/Claude 等）的仓库约定
 ├── pyproject.toml            fr5lab 包的安装描述（依赖文件会以可编辑方式安装它）
 ├── src/                      代码
@@ -38,7 +38,7 @@
 │   └── launcher/             启动器 fr5_launcher.py（check / start / stop / status / logs）
 ├── scripts/                  启停与安装脚本：start_web.sh / stop_web.sh、systemd 用户服务模板、install_robot_sdk.sh、build_chrono8_runtime.sh
 ├── tests/                    仓库级测试：fr5lab 单元测试、模型/轨迹黄金值、theory-only 输出、8094 接口契约
-├── docs/                     分类文档：experiments、hardware、sim_render、frontend、planning、tools
+├── docs/                     分类文档：experiments、hardware、sim_render、frontend、planning、tools，配图与生成脚本在 figures/
 └── work/                     结果：verified/、remote_materials/、samples/ 入库；其余运行产物不入库
 ```
 
@@ -112,7 +112,7 @@ python3 -m fr5lab.experiments.kinematics.run --help
 python3 src/launcher/fr5_launcher.py check
 ```
 
-`tests/` 共 110 项：fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，摆线轨迹，ServoJ 逐步速度检查，局部多项式拟合与实测加速度检查，文件读写，数据记录表的手算对照，理论与平台的滞后和误差，`--chrono` 的对比、失败处理和参数冲突，20004 分帧与读取、按控制器时间的实测运动学、ServoJ 定时与停顿、跨会话的 ServoJ 计数，用本地虚拟控制器跑通的 full 模式流程，SDK 补丁的有限重试与超时，网页任务命令与实机开关，均不需要机械臂），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，含理论与仿真的显式关联、实机开关和重启后恢复，约 15 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 18 项单元测试，其中 Chrono 求解 7 项（与基点法理论对照、快速运动、大位姿、不收敛报错、命令行输出）；未能导入 PyChrono 时 8 项 Chrono 测试跳过（`tests/` 中 1 项）。
+`tests/` 共 112 项：文档一致性（入库 Markdown 的相对链接；正式 docx 与总纲 md 一致，未装 python-docx 时跳过），fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，摆线轨迹，ServoJ 逐步速度检查，局部多项式拟合与实测加速度检查，文件读写，数据记录表的手算对照，理论与平台的滞后和误差，`--chrono` 的对比、失败处理和参数冲突，20004 分帧与读取、按控制器时间的实测运动学、ServoJ 定时与停顿、跨会话的 ServoJ 计数，用本地虚拟控制器跑通的 full 模式流程，SDK 补丁的有限重试与超时，网页任务命令与实机开关，均不需要机械臂），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，含理论与仿真的显式关联、实机开关和重启后恢复，约 15 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 18 项单元测试，其中 Chrono 求解 7 项（与基点法理论对照、快速运动、大位姿、不收敛报错、命令行输出）；未能导入 PyChrono 时 8 项 Chrono 测试跳过（`tests/` 中 1 项）。
 `src/robot/` 里的脚本是实机工具（只读探针、冒烟测试、MoveJ），不属于单元测试，不要在未连接并清空工作空间的机械臂时运行。
 
 ## 依赖

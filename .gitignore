@@ -33,3 +33,7 @@ __pycache__/
 /src/robot/vendor/*/build/
 /src/robot/vendor/*/*.egg-info/
 /src/*.egg-info/
+
+# Original lab photos stay local; docs/figures/make_formal_figures.py crops the arm-only
+# version into docs/figures/src/ and only that crop is versioned.
+/pics/

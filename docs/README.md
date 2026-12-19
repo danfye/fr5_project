@@ -1,30 +1,45 @@
 # 文档索引
 
-仓库文档按用途分类。重构前的旧路径见文末。
+仓库文档分正式文档和内部文档两类。重构前的旧路径见文末。
 
-## 分类
+## 正式文档（发给学生）
+
+只有下面三份。写整体框架、方法、怎样用软件做、结果怎样，参考原有写法，不写工程细节。
+
+| 文档 | 说明 |
+| --- | --- |
+| [机械臂理论力学实验.md](../机械臂理论力学实验.md)（仓库根目录） | 实验总纲：实验平台与三个实验的内容、目的、装置、工况、软件步骤、理论方法、判据 |
+| [experiments/机械臂理论力学实验.docx](experiments/机械臂理论力学实验.docx) | 由总纲 md 生成：`python3 docs/figures/build_formal_docx.py`，不手改 |
+| [实验指导书 v14（docx）](experiments/实验指导书_汇总版_公式推导与实验结合增强版_v14_加速度截图完整修订版.docx) / [pdf](experiments/实验指导书_汇总版_公式推导与实验结合增强版_v14_加速度截图完整修订版.pdf) | 实验二细化指导书，保留不改；界面改版后另存 v15 |
+
+## 内部文档（开发者）
+
+其余文档都是内部文档：写清具体做法、实验与理论的差别和依据，配图由 [figures/](figures/README.md) 下的脚本生成。当前计划是 [实验设计与软件规划](planning/实验设计与软件规划.md)。
 
 | 目录 | 内容 | 入口 |
 | --- | --- | --- |
-| `experiments/` | 实验指导书 v14（PDF/DOCX）、机械臂理论力学实验（DOCX）、8094 页面操作录屏、理论/仿真/实测可得物理量参考 | 实验设计正文见仓库根目录 [机械臂理论力学实验.md](../机械臂理论力学实验.md) · [理论仿真实测物理量参考](experiments/理论仿真实测物理量参考.md) |
-| `hardware/` | 实机接入依赖与安全检查、实机物理量手册（含原“机械臂相关参数”中仍有效的内容）、实机联调报告、法奥 SDK 与课程要点、SDK 各章示例（`akai_fr_sdk_cases/`）、课程本地镜像（不入库）、关节中心标定（草稿说明/确认版 JSON/审核图）、教学工业机器人设备参数表 | [实机控制依赖与配置说明](hardware/实机控制依赖与配置说明.md) · [FR5实机物理量手册](hardware/FR5实机物理量手册.md) · [FR5实机联调报告](hardware/FR5实机联调报告_20261217.md) · [SDK与课程要点](hardware/法奥FR机械臂SDK与课程要点.md) |
+| `experiments/` | 正式文档之外：理论/仿真/实测可得物理量参考（含实机加速度、滞后与采样时刻偏差的分析图）、实验三推板推沙的理论与 SPH 方案、8094 页面操作录屏 | [理论仿真实测物理量参考](experiments/理论仿真实测物理量参考.md) · [推板推沙SPH方案](experiments/推板推沙SPH方案.md) |
+| `hardware/` | 实机接入依赖与安全检查、实机物理量手册（含原“机械臂相关参数”中仍有效的内容）、六维力传感器标定规程（两层标定）、实机联调报告、法奥 SDK 与课程要点、SDK 各章示例（`akai_fr_sdk_cases/`）、课程本地镜像（不入库）、关节中心标定（草稿说明/确认版 JSON/审核图）、教学工业机器人设备参数表 | [实机控制依赖与配置说明](hardware/实机控制依赖与配置说明.md) · [FR5实机物理量手册](hardware/FR5实机物理量手册.md) · [六维力传感器标定规程](hardware/六维力传感器标定规程.md) · [FR5实机联调报告](hardware/FR5实机联调报告_20261217.md) · [SDK与课程要点](hardware/法奥FR机械臂SDK与课程要点.md) |
 | `sim_render/` | 仿真与渲染方向：现状与问题列表、本机运行与复现手册、仿真模块说明、页面截图；工作日志和项目审查报告为历史记录 | [README](sim_render/README.md) · [运行手册](sim_render/本机运行与复现手册.md) |
-| `frontend/` | 8094 页面说明：服务端 `fr5web` 模块、页面接口、实机开关、输出位置 | [8094 说明](frontend/kinematics_web_8094_README.md) |
-| `planning/` | 正式研究准备与重构计划（当前执行依据）、脚本功能说明（按目录列出代码入口、模块和脚本） | [重构计划](planning/正式研究准备_重构计划.md) · [脚本功能说明](planning/脚本功能说明.md) |
+| `frontend/` | 桌面实验软件界面规格（待开发，取代 8094）；8094 页面说明：服务端 `fr5web` 模块、页面接口、实机开关、输出位置 | [桌面实验软件界面规格](frontend/桌面实验软件界面规格.md) · [8094 说明](frontend/kinematics_web_8094_README.md) |
+| `planning/` | 实验设计与软件规划（当前计划：三个实验、标定、桌面软件、文档分工、分阶段路线）；正式研究准备与重构计划（已完成）；脚本功能说明（按目录列出代码入口、模块和脚本） | [实验设计与软件规划](planning/实验设计与软件规划.md) · [重构计划](planning/正式研究准备_重构计划.md) · [脚本功能说明](planning/脚本功能说明.md) |
+| `figures/` | 正式与内部文档的配图，以及生成它们的脚本（正式图、内部分析图、正式 docx） | [配图说明](figures/README.md) |
 | `tools/` | 启动器 | [fr5_launcher](tools/fr5_launcher.md) |
 
 ## 阅读顺序建议
 
 1. 仓库根目录 [README](../README.md)：项目概况、目录结构、启动与测试。
-2. [sim_render/README.md](sim_render/README.md)：当前状态、已知问题 P-1 至 P-9、后续路线。
-3. [sim_render/本机运行与复现手册.md](sim_render/本机运行与复现手册.md)：启动、逐步复现与基准值。
-4. 改网页或代码前读 [frontend/kinematics_web_8094_README.md](frontend/kinematics_web_8094_README.md)（8094 服务端与接口）和 [planning/脚本功能说明.md](planning/脚本功能说明.md)（各目录的入口和模块）。
-5. 需要接实机时再读 [hardware/实机控制依赖与配置说明.md](hardware/实机控制依赖与配置说明.md)，实测结果见 [hardware/FR5实机联调报告_20261217.md](hardware/FR5实机联调报告_20261217.md)。
-6. 做实验数据分析前读 [hardware/FR5实机物理量手册.md](hardware/FR5实机物理量手册.md)：每个量的含义、部位、单位和准确性。
-7. 设计实验或写新的分析代码前读 [experiments/理论仿真实测物理量参考.md](experiments/理论仿真实测物理量参考.md)：理论、仿真、实机各能给出哪些运动量和力、力矩，加速度怎样估计。
+2. [planning/实验设计与软件规划.md](planning/实验设计与软件规划.md)：三个实验、标定、桌面软件的全部决定和路线。
+3. [sim_render/README.md](sim_render/README.md)：当前状态、已知问题 P-1 至 P-9、后续路线。
+4. [sim_render/本机运行与复现手册.md](sim_render/本机运行与复现手册.md)：启动、逐步复现与基准值。
+5. 改网页或代码前读 [frontend/kinematics_web_8094_README.md](frontend/kinematics_web_8094_README.md)（8094 服务端与接口）和 [planning/脚本功能说明.md](planning/脚本功能说明.md)（各目录的入口和模块）。
+6. 需要接实机时再读 [hardware/实机控制依赖与配置说明.md](hardware/实机控制依赖与配置说明.md)，实测结果见 [hardware/FR5实机联调报告_20261217.md](hardware/FR5实机联调报告_20261217.md)。
+7. 做实验数据分析前读 [hardware/FR5实机物理量手册.md](hardware/FR5实机物理量手册.md)：每个量的含义、部位、单位和准确性。
+8. 设计实验或写新的分析代码前读 [experiments/理论仿真实测物理量参考.md](experiments/理论仿真实测物理量参考.md)：理论、仿真、实机各能给出哪些运动量和力、力矩，加速度怎样估计。
 
 ## 维护约定
 
+- 改了总纲 md 就重新生成正式 docx（`python3 docs/figures/build_formal_docx.py`）；改了图就重跑 `docs/figures/` 下对应的脚本。
 - 新的仿真/渲染工作记录追加到 [sim_render/工作日志.md](sim_render/工作日志.md)；现状与问题列表以 `sim_render/README.md` 为准。
 - 工作日志和审查报告属于历史记录，其中的路径保留当时的写法，不再回改。过时的文档直接删除，需要时从 git 历史查看。
 - 运行结果不放在 `docs/`，统一放在 `work/`（见 [work/README.md](../work/README.md)）。
