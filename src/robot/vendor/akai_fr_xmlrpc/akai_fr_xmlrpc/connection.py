@@ -10,6 +10,7 @@
 4. 支持上下文管理器
 """
 
+import re
 import socket
 import threading
 import time
@@ -28,6 +29,58 @@ from .rpc_methods import (
     ToolMethods, WObjMethods, LuaMethods, FocusMethods,
     LoggerMethods, FileMethods, SSHMethods, AxleMethods
 )
+
+
+# FR5 vendor patch: XML-RPC 调用的重试次数与超时。rpc_methods 中的每个方法都写成
+# `while flag: try: self.robot.X(...) except socket.error: flag = True`, 遇到 socket.error
+# 不等待地无限重试; 原实现的 XML-RPC 连接又没有超时 (_verify_connection 把默认超时设回 None),
+# 控制器断线时调用方会卡死。这里不逐个修改这些循环, 而由 _BoundedTransport 自己有限次重试,
+# 放弃时抛出 RobotError (不是 socket.error), 它会穿过这些循环交给调用方。
+# 这些值在每次调用时读取, 调用方可在建立连接前后修改。
+XMLRPC_ATTEMPTS = 3            # 连接类错误 (拒绝、复位、不可达) 最多尝试的次数
+XMLRPC_RETRY_PAUSE_S = 0.5     # 两次尝试之间的间隔
+XMLRPC_TIMEOUT_S = 5.0         # 一般调用的连接与应答超时; 控制器正常应答在毫秒级
+# 控制器把以下前缀的调用一直挂到运动到位或等待结束 (MoveJ/MoveL 的 blendT/blendR=-1、
+# Wait* 的 maxtime), 所以给长超时: 600 s 足够在 1% 有效速度 (约 1.8 °/s) 下走完一个关节的
+# 全行程 (约 350°, 195 s) 并留 3 倍余量。设为 None 则不限时。
+XMLRPC_BLOCKING_TIMEOUT_S = 600.0
+XMLRPC_BLOCKING_PREFIXES = ("Move", "Circle", "Wait", "ExtAxisMove", "ExtAxisSyncMove", "ConveyorTrackMove")
+
+_METHOD_NAME = re.compile(rb"<methodName>([^<]*)</methodName>")
+
+
+class _BoundedTransport(xmlrpc.client.Transport):
+    """FR5 vendor patch: 每次调用有超时、连接错误有限次重试的 XML-RPC 传输层。
+
+    超时不重试: 请求可能已被控制器执行 (重发运动指令不安全), 再等一轮也只会再超时一次。
+    Ctrl+C 打断请求后的 http.client.CannotSendRequest 不是 OSError, 与原实现一样直接抛出。
+    """
+
+    _timeout = XMLRPC_TIMEOUT_S
+
+    def make_connection(self, host):
+        connection = super().make_connection(host)
+        connection.timeout = self._timeout          # 新建或重连时使用
+        if connection.sock is not None:             # 复用的 keep-alive 连接
+            connection.sock.settimeout(self._timeout)
+        return connection
+
+    def request(self, host, handler, request_body, verbose=False):
+        match = _METHOD_NAME.search(request_body)
+        method = match.group(1).decode("ascii", "replace") if match else "?"
+        blocking = method.startswith(XMLRPC_BLOCKING_PREFIXES)
+        self._timeout = XMLRPC_BLOCKING_TIMEOUT_S if blocking else XMLRPC_TIMEOUT_S
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return super().request(host, handler, request_body, verbose)
+            except socket.timeout as exc:
+                raise RobotError(f"XML-RPC {method} 在 {self._timeout} s 内没有应答: {exc}") from exc
+            except OSError as exc:
+                if attempt >= XMLRPC_ATTEMPTS:
+                    raise RobotError(f"XML-RPC {method} 连续 {attempt} 次通信失败: {exc}") from exc
+                time.sleep(XMLRPC_RETRY_PAUSE_S)
 
 
 def xmlrpc_timeout(func):
@@ -166,7 +219,8 @@ class AkaiFrXmlRPC(MotionMethods, LoadMethods, IoMethods, SystemMethods,
         """建立连接"""
         # 创建 XML-RPC 连接
         link = f'http://{self.ip_address}:{self.ROBOT_XMLRPC_PORT}'
-        self.robot = xmlrpc.client.ServerProxy(link)
+        # FR5 vendor patch: 用有超时、有限次重试的传输层 (见 _BoundedTransport)。
+        self.robot = xmlrpc.client.ServerProxy(link, transport=_BoundedTransport())
 
         # 启动状态接收线程（仅当启用 UDP 缓存时）
         if self.enable_robot_state_socket:
@@ -216,8 +270,9 @@ class AkaiFrXmlRPC(MotionMethods, LoadMethods, IoMethods, SystemMethods,
 
     def _verify_connection(self):
         """验证连接"""
+        # FR5 vendor patch: 原实现临时改进程级 socket.setdefaulttimeout(2), 结束时再设回 None,
+        # 会影响同一进程其他线程新建的 socket; 超时现在由 _BoundedTransport 按连接设置。
         try:
-            socket.setdefaulttimeout(2)
             self.robot.GetControllerIP()
         except socket.timeout:
             self.is_connect = False
@@ -225,8 +280,6 @@ class AkaiFrXmlRPC(MotionMethods, LoadMethods, IoMethods, SystemMethods,
             self.is_connect = False
         except Exception:
             self.is_connect = False
-        finally:
-            socket.setdefaulttimeout(None)
 
     # ========== 连接管理方法 ==========
 
