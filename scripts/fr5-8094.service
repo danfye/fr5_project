@@ -1,11 +1,11 @@
 [Unit]
-Description=FR5 local virtual simulation recovery
+Description=FR5 8094 web page
 After=network.target
 
 [Service]
 Type=simple
 EnvironmentFile=%h/.config/fr5/fr5-8094.env
-ExecStart=/bin/bash -c 'exec "$$FR5_KINEMATICS_PYTHON" "$$FR5_RECOVERY_ROOT/web_server.py"'
+ExecStart=/bin/bash -c 'exec "$$FR5_KINEMATICS_PYTHON" -u "$$FR5_REPO_ROOT/src/web/app.py"'
 Restart=on-failure
 RestartSec=3
 

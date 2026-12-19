@@ -1,11 +1,8 @@
-import base64
-import hashlib
 import json
 import math
 import os
-import select
+import re
 import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -16,9 +13,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
-from fr5lab.experiments.kinematics.theory import write_theory_outputs
 from fr5lab.model import forward_kinematics
-from fr5lab.trajectory import from_angles, load_angles
+from fr5lab.robot import config as robot_config
 
 
 ROOT = Path(__file__).resolve().parent
@@ -32,38 +28,48 @@ REPO_ROOT = ROOT.parents[1]
 KINEMATICS_OUTPUT_ROOT = WORK_ROOT / "kinematics_results"
 WEB_INPUT_KINEMATICS_MODULE = "fr5lab.experiments.kinematics.web_input"
 KINEMATICS_PYTHON = os.environ.get("FR5_KINEMATICS_PYTHON", sys.executable)
-CHRONO_PROJECT_ROOT = Path(
-    os.environ.get("FR5_CHRONO_PROJECT_ROOT", ROOT.parents[1])
-).resolve()
-NOVNC_ROOT = Path("/usr/share/novnc")
-DOCKER_IMAGE = os.environ.get("FR5_CHRONO_DOCKER_IMAGE", "chrono_gpu_ready:latest")
-CHRONO_DISPLAY = os.environ.get("FR5_CHRONO_DISPLAY", ":104")
-VNC_HOST = os.environ.get("FR5_VNC_HOST", "127.0.0.1")
-VNC_PORT = int(os.environ.get("FR5_VNC_PORT", "5901"))
-WEB_HOST = os.environ.get("FR5_WEB_HOST", "0.0.0.0")
+WEB_HOST = os.environ.get("FR5_WEB_HOST", "127.0.0.1")
 WEB_PORT = int(os.environ.get("FR5_WEB_PORT", "8094"))
+SIM_ROOT = REPO_ROOT / "src" / "sim"
+# Run the page's "完整实机实验" only where the arm is meant to be driven from it.
+REAL_ROBOT_ENABLED = os.environ.get("FR5_ENABLE_REAL_ROBOT", "0").strip() == "1"
+REAL_ROBOT_DISABLED_MESSAGE = "本服务未开启实机控制；在连接机械臂的主机上设置 FR5_ENABLE_REAL_ROBOT=1 后重启网页服务。"
+SIMULATION_LINK_FILE = "theory_link.json"
+SIMULATION_JOB_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
 MAX_ABS_JOINT_SPEED = float(os.environ.get("FR5_MAX_ABS_JOINT_SPEED", "1.0"))
-FALLBACK_EXECUTABLE = (
-    CHRONO_PROJECT_ROOT
-    / "build"
-    / "base_and_arm_7bodies_revolute_sensor_right"
-    / "base_and_arm_7bodies_revolute_sensor_right"
-)
-EXECUTABLE = (
-    CHRONO_PROJECT_ROOT
-    / "build_web"
-    / "base_and_arm_7bodies_revolute_sensor_right"
-    / "base_and_arm_7bodies_revolute_sensor_right"
-)
 
+
+def resolve_sim_engine(requested):
+    """``auto`` picks Chrono when the bundled PyChrono imports here, otherwise the analytic preview."""
+    requested = (requested or "auto").strip().lower()
+    if requested not in {"auto", "preview", "chrono"}:
+        raise SystemExit(f"FR5_SIM_ENGINE 只能是 auto、preview 或 chrono，现在是 {requested!r}")
+    if requested == "preview":
+        return "preview"
+    sys.path.insert(0, str(SIM_ROOT))
+    from chrono_env import pychrono_available
+
+    available = pychrono_available()
+    if requested == "chrono" and not available:
+        raise SystemExit("FR5_SIM_ENGINE=chrono 需要能导入随仓库的 PyChrono（src/sim/vendor/chrono8）；"
+                         "改用 FR5_SIM_ENGINE=preview，或按 docs/sim_render/仿真模块说明.md 处理。")
+    return "chrono" if available else "preview"
+
+
+SIM_ENGINE = resolve_sim_engine(os.environ.get("FR5_SIM_ENGINE"))
+SIM_ENGINE_LABELS = {
+    "chrono": "Chrono 8 运动学求解",
+    "preview": "基点法解析预览（未检测到 PyChrono）",
+}
 CURRENT_JOB = None
 CURRENT_KINEMATICS_JOB = None
 CURRENT_SYNC_JOB = None
 NUM_JOINTS = 6
 JOINT_NAMES = [f"J{index}" for index in range(1, NUM_JOINTS + 1)]
 DEFAULT_SMOOTH_WINDOW = 15
-SIMULATION_COMPARISON_VERSION = "2026-07-21_direct_chrono_joint_fields_v9"
-STUDENT_OBSERVATION_VERSION = f"{SIMULATION_COMPARISON_VERSION}_student_observation_v10_actual_acceleration_axis_xz"
+# Changing a version makes the page redraw the cached comparison and observation figures.
+SIMULATION_COMPARISON_VERSION = "20261219_linked_simulation_run"
+STUDENT_OBSERVATION_VERSION = f"{SIMULATION_COMPARISON_VERSION}_student_observation"
 THEORY_STYLE = {"color": "#1f77b4", "linewidth": 1.5, "linestyle": "-"}
 SIMULATION_STYLE = {"color": "#2ca02c", "linewidth": 1.35, "linestyle": "--"}
 ACTUAL_RAW_STYLE = {"color": "#F2A6A6", "linewidth": 0.8, "alpha": 0.45, "linestyle": "-"}
@@ -103,12 +109,6 @@ THEORY_CATEGORY_META = {
     },
 }
 KINEMATICS_MODEL_METADATA_MARKER = "已确认关节中心模型"
-LEGACY_KINEMATICS_MODEL_MARKERS = (
-    "cad_face_probe",
-    "Chrono cad-face",
-    "chrono cad-face",
-    "草稿运动学模型",
-)
 SIMULATION_COORDINATE_NOTE = (
     "Chrono angular/vector fields and direct joint-center point/velocity/acceleration fields are converted with the documented DH-to-Chrono frame transform; missing direct fields fall back to the calibrated angle-based model."
 )
@@ -152,6 +152,10 @@ def validate_chrono_payload(payload):
     if any(abs(value) > MAX_ABS_JOINT_SPEED for value in speeds):
         raise ValueError(f"joint speeds must be within +/-{MAX_ABS_JOINT_SPEED:g} rad/s for stable web simulation.")
 
+    for name in ("stepDt", "frameInterval", "renderFps", "speedRamp", "jointLimitDeg",
+                 "collisionCheckInterval", "collisionClearance"):
+        if name in payload and not math.isfinite(float(payload[name])):
+            raise ValueError(f"{name} 必须是有限数值")
     duration = duration_from_motion_ends(ends)
     step_dt = float(payload.get("stepDt", 0.002))
     frame_interval = float(payload.get("frameInterval", 1.0 / 20.0))
@@ -181,10 +185,6 @@ def validate_chrono_payload(payload):
     if collision_clearance < 0 or collision_clearance > 0.05:
         raise ValueError("collisionClearance must be in [0, 0.05].")
 
-    exe = active_executable()
-    if not exe.exists():
-        raise FileNotFoundError("Chrono executable not found. Build it first under build_web or build.")
-
     return {
         "initial_angles": initial_angles,
         "speeds": speeds,
@@ -198,143 +198,7 @@ def validate_chrono_payload(payload):
         "joint_limit_deg": joint_limit_deg,
         "collision_check_interval": collision_check_interval,
         "collision_clearance": collision_clearance,
-        "exe": exe,
     }
-
-
-def generate_velocity_plot(frame_dir):
-    kinematics_csv_path = frame_dir / "kinematics.csv"
-    legacy_csv_path = frame_dir / "joint_velocity.csv"
-    csv_path = kinematics_csv_path if kinematics_csv_path.exists() else legacy_csv_path
-    plot_path = frame_dir / "joint_velocity.png"
-    if not csv_path.exists():
-        return plot_path.exists()
-    required_mtime_ns = max(csv_path.stat().st_mtime_ns, Path(__file__).stat().st_mtime_ns)
-    if plot_path.exists() and plot_path.stat().st_mtime_ns >= required_mtime_ns:
-        return True
-
-    try:
-        import csv
-
-        import matplotlib
-
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-
-        if csv_path == kinematics_csv_path:
-            data = read_simulation_kinematics_csv(csv_path)
-            times = data["time_s"]
-            speeds = [
-                data[f"J{index}_speed_mm_s"]
-                for index in range(1, NUM_JOINTS + 1)
-            ]
-        else:
-            times = []
-            speeds = [[] for _ in range(6)]
-            with csv_path.open("r", encoding="utf-8", newline="") as csv_file:
-                reader = csv.DictReader(csv_file)
-                for row in reader:
-                    times.append(float(row["time_s"]))
-                    for index in range(6):
-                        mm_s_key = f"J{index + 1}_mm_s"
-                        m_s_key = f"J{index + 1}_m_s"
-                        legacy_key = f"J{index + 1}"
-                        if mm_s_key in row:
-                            value = float(row[mm_s_key])
-                        elif m_s_key in row:
-                            value = float(row[m_s_key]) * 1000.0
-                        else:
-                            value = float(row.get(legacy_key, 0.0)) * 1000.0
-                        speeds[index].append(value)
-
-        if not times:
-            return False
-
-        fig, ax = plt.subplots(figsize=(10.5, 5.6), dpi=140)
-        colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"]
-        for index, values in enumerate(speeds):
-            ax.plot(times, values, label=f"J{index + 1}", linewidth=1.8, color=colors[index])
-        ax.axhline(0.0, color="#444", linewidth=0.8, alpha=0.45)
-        ax.set_title("FR5 joint-endpoint linear speed history", fontsize=13)
-        ax.set_xlabel("Time (s)")
-        ax.set_ylabel("Joint-endpoint speed (mm/s)")
-        ax.grid(True, alpha=0.25)
-        ax.legend(ncol=6, loc="upper center", bbox_to_anchor=(0.5, 1.12), frameon=False)
-        fig.tight_layout()
-
-        tmp_path = frame_dir / "joint_velocity.tmp.png"
-        fig.savefig(tmp_path)
-        plt.close(fig)
-        tmp_path.replace(plot_path)
-        return True
-    except Exception as exc:
-        print(f"velocity plot generation failed: {exc}")
-        return False
-
-
-def generate_acceleration_plot(frame_dir):
-    kinematics_csv_path = frame_dir / "kinematics.csv"
-    legacy_csv_path = frame_dir / "joint_acceleration.csv"
-    csv_path = kinematics_csv_path if kinematics_csv_path.exists() else legacy_csv_path
-    plot_path = frame_dir / "joint_acceleration.png"
-    if not csv_path.exists():
-        return plot_path.exists()
-    required_mtime_ns = max(csv_path.stat().st_mtime_ns, Path(__file__).stat().st_mtime_ns)
-    if plot_path.exists() and plot_path.stat().st_mtime_ns >= required_mtime_ns:
-        return True
-
-    try:
-        import csv
-
-        import matplotlib
-
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-
-        if csv_path == kinematics_csv_path:
-            times, accelerations = simulation_acceleration_series(frame_dir)
-        else:
-            times = []
-            accelerations = [[] for _ in range(6)]
-            with csv_path.open("r", encoding="utf-8", newline="") as csv_file:
-                reader = csv.DictReader(csv_file)
-                for row in reader:
-                    times.append(float(row["time_s"]))
-                    for index in range(6):
-                        mm_s2_key = f"J{index + 1}_mm_s2"
-                        m_s2_key = f"J{index + 1}_m_s2"
-                        legacy_key = f"J{index + 1}"
-                        if mm_s2_key in row:
-                            value = float(row[mm_s2_key])
-                        elif m_s2_key in row:
-                            value = float(row[m_s2_key]) * 1000.0
-                        else:
-                            value = float(row.get(legacy_key, 0.0)) * 1000.0
-                        accelerations[index].append(value)
-
-        if not times:
-            return False
-
-        fig, ax = plt.subplots(figsize=(10.5, 5.6), dpi=140)
-        colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"]
-        for index, values in enumerate(accelerations):
-            ax.plot(times, values, label=f"J{index + 1}", linewidth=1.8, color=colors[index])
-        ax.axhline(0.0, color="#444", linewidth=0.8, alpha=0.45)
-        ax.set_title("FR5 joint-center linear acceleration history", fontsize=13)
-        ax.set_xlabel("Time (s)")
-        ax.set_ylabel("Joint-center acceleration (mm/s^2)")
-        ax.grid(True, alpha=0.25)
-        ax.legend(ncol=6, loc="upper center", bbox_to_anchor=(0.5, 1.12), frameon=False)
-        fig.tight_layout()
-
-        tmp_path = frame_dir / "joint_acceleration.tmp.png"
-        fig.savefig(tmp_path)
-        plt.close(fig)
-        tmp_path.replace(plot_path)
-        return True
-    except Exception as exc:
-        print(f"acceleration plot generation failed: {exc}")
-        return False
 
 
 def finite_difference_values(times, values):
@@ -584,15 +448,6 @@ def generate_acceleration_comparison_plot(output_dir, frame_dir):
         return False
 
 
-def nearest_time_index(times, target_time_s, fallback_index=0):
-    if not times:
-        return 0
-    if isinstance(fallback_index, int) and 0 <= fallback_index < len(times):
-        return fallback_index
-    target = float(target_time_s)
-    return min(range(len(times)), key=lambda index: abs(float(times[index]) - target))
-
-
 def theory_check_target_rel_path(category, passed):
     category = normalize_theory_category(category)
     if passed:
@@ -675,9 +530,10 @@ def theory_challenge_condition_label(challenge):
 
 
 def load_theory_check_plot_sources(job, output_dir, include_theory):
-    if not CURRENT_JOB:
+    simulation_run = linked_simulation(job)
+    if not simulation_run:
         raise RuntimeError("缺少虚拟仿真结果目录，无法重绘结果图。")
-    frame_dir = CURRENT_JOB["frame_dir"]
+    frame_dir = simulation_run["frame_dir"]
     simulation_csv = frame_dir / "kinematics.csv"
     if not simulation_csv.is_file():
         raise RuntimeError("缺少虚拟仿真 kinematics.csv，无法重绘结果图。")
@@ -928,6 +784,7 @@ def plot_marked_acceleration_axis_graph(
 
 
 def generate_theory_check_marked_artifact(job, category, challenge, result):
+    simulation_run = linked_simulation(job)
     category = normalize_theory_category(category)
     if isinstance(challenge.get("expectedComponents"), dict) or isinstance(result.get("studentComponents"), dict):
         student_components = result.get("studentComponents")
@@ -1025,12 +882,12 @@ def generate_theory_check_marked_artifact(job, category, challenge, result):
     if passed:
         if category in {"position", "velocity"}:
             generate_simulation_comparison_artifacts(job)
-        elif CURRENT_JOB:
-            generate_acceleration_comparison_plot(output_dir, CURRENT_JOB["frame_dir"])
+        elif simulation_run:
+            generate_acceleration_comparison_plot(output_dir, simulation_run["frame_dir"])
             plot_j4_center_acceleration_compare(
                 output_dir / "J4_theoretical_virtual_joint_acceleration_compare.png",
                 output_dir,
-                CURRENT_JOB["frame_dir"],
+                simulation_run["frame_dir"],
             )
     else:
         generate_student_observation_artifacts(job)
@@ -1183,6 +1040,32 @@ def file_response(handler, path, content_type, cache_control="no-store"):
     handler.wfile.write(data)
 
 
+def text_response(handler, text, content_type):
+    body = text.encode("utf-8")
+    handler.send_response(HTTPStatus.OK)
+    handler.send_header("Content-Type", content_type)
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def render_index():
+    """The page with this server's simulation engine and whether it may drive the real arm."""
+    html = INDEX_PATH.read_text(encoding="utf-8")
+    real_robot_option = '                            <option value="full">完整实机实验</option>\n'
+    replacements = {
+        "{{SIM_ENGINE_LABEL}}": SIM_ENGINE_LABELS[SIM_ENGINE],
+        "{{CHRONO_DISABLED}}": "" if SIM_ENGINE == "chrono" else " disabled",
+        "{{REAL_ROBOT_OPTION}}": real_robot_option if REAL_ROBOT_ENABLED else "",
+        "{{REAL_ROBOT_DISABLED}}": "" if REAL_ROBOT_ENABLED else " disabled",
+        "{{REAL_ROBOT_NOTE}}": "" if REAL_ROBOT_ENABLED else "（本服务未开启实机控制）",
+    }
+    for marker, value in replacements.items():
+        html = html.replace(marker, value)
+    return html
+
+
 def mjpeg_stream(handler, job_id):
     if not CURRENT_JOB or CURRENT_JOB["id"] != job_id:
         handler.send_error(HTTPStatus.NOT_FOUND)
@@ -1251,140 +1134,6 @@ def content_type_for(path):
     }.get(suffix, "application/octet-stream")
 
 
-def novnc_response(handler, request_path):
-    if not NOVNC_ROOT.exists():
-        handler.send_error(HTTPStatus.NOT_FOUND, "noVNC is not installed")
-        return
-
-    rel_path = request_path[len("/novnc") :].lstrip("/")
-    if not rel_path:
-        rel_path = "vnc_lite.html"
-
-    target = (NOVNC_ROOT / rel_path).resolve()
-    root = NOVNC_ROOT.resolve()
-    if not str(target).startswith(str(root) + os.sep) and target != root:
-        handler.send_error(HTTPStatus.FORBIDDEN)
-        return
-    if target.is_dir():
-        target = target / "vnc_lite.html"
-
-    file_response(handler, target, content_type_for(target), "no-cache, max-age=0")
-
-
-def recvall(conn, size):
-    chunks = []
-    remaining = size
-    while remaining:
-        chunk = conn.recv(remaining)
-        if not chunk:
-            return None
-        chunks.append(chunk)
-        remaining -= len(chunk)
-    return b"".join(chunks)
-
-
-def read_ws_frame(conn):
-    header = recvall(conn, 2)
-    if not header:
-        return None, None
-
-    first, second = header
-    opcode = first & 0x0F
-    masked = bool(second & 0x80)
-    length = second & 0x7F
-    if length == 126:
-        ext = recvall(conn, 2)
-        if not ext:
-            return None, None
-        length = int.from_bytes(ext, "big")
-    elif length == 127:
-        ext = recvall(conn, 8)
-        if not ext:
-            return None, None
-        length = int.from_bytes(ext, "big")
-
-    mask = recvall(conn, 4) if masked else b""
-    if masked and not mask:
-        return None, None
-
-    payload = recvall(conn, length) if length else b""
-    if payload is None:
-        return None, None
-    if masked:
-        payload = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
-    return opcode, payload
-
-
-def write_ws_frame(conn, payload, opcode=2):
-    first = 0x80 | opcode
-    length = len(payload)
-    if length < 126:
-        header = bytes([first, length])
-    elif length <= 0xFFFF:
-        header = bytes([first, 126]) + length.to_bytes(2, "big")
-    else:
-        header = bytes([first, 127]) + length.to_bytes(8, "big")
-    conn.sendall(header + payload)
-
-
-def websocket_vnc_proxy(handler):
-    key = handler.headers.get("Sec-WebSocket-Key")
-    if not key:
-        handler.send_error(HTTPStatus.BAD_REQUEST, "Missing Sec-WebSocket-Key")
-        return
-
-    accept = base64.b64encode(
-        hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
-    ).decode("ascii")
-
-    try:
-        vnc = socket.create_connection((VNC_HOST, VNC_PORT), timeout=5)
-    except OSError as exc:
-        handler.send_error(HTTPStatus.BAD_GATEWAY, f"Cannot connect to VNC: {exc}")
-        return
-
-    handler.send_response(HTTPStatus.SWITCHING_PROTOCOLS)
-    handler.send_header("Upgrade", "websocket")
-    handler.send_header("Connection", "Upgrade")
-    handler.send_header("Sec-WebSocket-Accept", accept)
-    requested_protocols = handler.headers.get("Sec-WebSocket-Protocol", "")
-    if "binary" in [item.strip() for item in requested_protocols.split(",")]:
-        handler.send_header("Sec-WebSocket-Protocol", "binary")
-    handler.end_headers()
-
-    client = handler.connection
-    client.setblocking(False)
-    vnc.setblocking(False)
-
-    try:
-        while True:
-            readable, _, _ = select.select([client, vnc], [], [], 30)
-            if not readable:
-                continue
-
-            if client in readable:
-                client.setblocking(True)
-                opcode, payload = read_ws_frame(client)
-                client.setblocking(False)
-                if opcode in (None, 8):
-                    break
-                if opcode == 9:
-                    write_ws_frame(client, payload, opcode=10)
-                elif opcode in (1, 2, 0):
-                    if payload:
-                        vnc.sendall(payload)
-
-            if vnc in readable:
-                data = vnc.recv(65536)
-                if not data:
-                    break
-                write_ws_frame(client, data, opcode=2)
-    except OSError:
-        pass
-    finally:
-        vnc.close()
-
-
 def read_json_body(handler):
     length = int(handler.headers.get("Content-Length", "0"))
     raw = handler.rfile.read(length)
@@ -1403,89 +1152,26 @@ def parse_six_numbers(payload, key):
     return parsed
 
 
-def active_executable():
-    if EXECUTABLE.exists():
-        return EXECUTABLE
-    return FALLBACK_EXECUTABLE
-
-
-def container_path(path):
-    return str(Path(path))
-
-
-def build_chrono_command(
-    exe,
-    frame_dir,
-    initial_angles,
-    speeds,
-    starts,
-    ends,
-    duration,
-    step_dt,
-    frame_interval,
-    render_fps,
-    speed_ramp,
-    joint_limit_deg,
-    collision_check_interval,
-    collision_clearance,
-):
-    chrono_args = [
-        container_path(exe),
-        "--web-control",
-        "--initial-angles-deg",
-        ",".join(f"{value:.9g}" for value in initial_angles),
-        "--joint-speeds",
-        ",".join(f"{value:.9g}" for value in speeds),
-        "--start-times",
-        ",".join(f"{value:.9g}" for value in starts),
-        "--end-times",
-        ",".join(f"{value:.9g}" for value in ends),
-        "--duration",
-        f"{duration:.9g}",
-        "--step-dt",
-        f"{step_dt:.9g}",
-        "--frame-interval",
-        f"{frame_interval:.9g}",
-        "--render-fps",
-        f"{render_fps:.9g}",
-        "--speed-ramp",
-        f"{speed_ramp:.9g}",
-        "--joint-limit-deg",
-        f"{joint_limit_deg:.9g}",
-        "--collision-check-interval",
-        f"{collision_check_interval:.9g}",
-        "--collision-clearance",
-        f"{collision_clearance:.9g}",
-        "--frame-dir",
-        container_path(frame_dir),
-    ]
+def build_chrono_command(frame_dir, validated):
+    """Command line of src/sim/simulate.py for one virtual simulation."""
+    def values(items):
+        return ",".join(f"{value:.9g}" for value in items)
 
     return [
-        "docker",
-        "run",
-        "--rm",
-        "--user",
-        f"{os.getuid()}:{os.getgid()}",
-        "-v",
-        f"{ROOT}:{ROOT}",
-        "-v",
-        f"{JOB_ROOT}:{JOB_ROOT}",
-        "-v",
-        f"{CHRONO_PROJECT_ROOT}:{CHRONO_PROJECT_ROOT}:ro",
-        "-v",
-        "/tmp/.X11-unix:/tmp/.X11-unix",
-        "-w",
-        str(CHRONO_PROJECT_ROOT),
-        "-e",
-        f"DISPLAY={CHRONO_DISPLAY}",
-        "-e",
-        f"LD_LIBRARY_PATH={CHRONO_PROJECT_ROOT / 'install' / 'occt_jammy' / 'lib'}:{CHRONO_PROJECT_ROOT / 'install' / 'chrono_jammy' / 'lib'}",
-        "-e",
-        "LIBGL_ALWAYS_SOFTWARE=1",
-        "-e",
-        "MESA_LOADER_DRIVER_OVERRIDE=llvmpipe",
-        DOCKER_IMAGE,
-        *chrono_args,
+        sys.executable, str(SIM_ROOT / "simulate.py"), "--engine", SIM_ENGINE,
+        "--initial-angles-deg=" + values(validated["initial_angles"]),
+        "--joint-speeds=" + values(validated["speeds"]),
+        "--start-times=" + values(validated["starts"]),
+        "--end-times=" + values(validated["ends"]),
+        "--duration", f"{validated['duration']:.9g}",
+        "--step-dt", f"{validated['step_dt']:.9g}",
+        "--frame-interval", f"{validated['frame_interval']:.9g}",
+        "--render-fps", f"{validated['render_fps']:.9g}",
+        "--speed-ramp", f"{validated['speed_ramp']:.9g}",
+        "--joint-limit-deg", f"{validated['joint_limit_deg']:.9g}",
+        "--collision-check-interval", f"{validated['collision_check_interval']:.9g}",
+        "--collision-clearance", f"{validated['collision_clearance']:.9g}",
+        "--frame-dir", str(frame_dir),
     ]
 
 
@@ -1519,46 +1205,12 @@ def stop_job():
     CURRENT_JOB = None
 
 
-def cleanup_orphan_chrono_processes():
-    """Remove stale Chrono runs left behind after server restarts."""
-    targets = []
-    marker = "base_and_arm_7bodies_revolute_sensor_right"
-    root_text = str(ROOT)
-    self_pid = os.getpid()
-
-    for proc_dir in Path("/proc").iterdir():
-        if not proc_dir.name.isdigit():
-            continue
-        pid = int(proc_dir.name)
-        if pid == self_pid:
-            continue
-        try:
-            raw = (proc_dir / "cmdline").read_bytes()
-        except (FileNotFoundError, PermissionError, ProcessLookupError):
-            continue
-        cmdline = raw.replace(b"\0", b" ").decode("utf-8", errors="replace")
-        if marker in cmdline and (root_text in cmdline or str(JOB_ROOT) in cmdline):
-            targets.append(pid)
-
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        for pid in targets:
-            try:
-                os.kill(pid, sig)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                continue
-        if sig == signal.SIGTERM and targets:
-            time.sleep(1.0)
-
-
 def start_job(payload):
     global CURRENT_JOB
 
     validated = validate_chrono_payload(payload)
 
     stop_job()
-    cleanup_orphan_chrono_processes()
     JOB_ROOT.mkdir(parents=True, exist_ok=True)
     job_id = uuid.uuid4().hex
     frame_dir = JOB_ROOT / job_id
@@ -1566,26 +1218,11 @@ def start_job(payload):
 
     log_path = frame_dir / "chrono.log"
     log_file = log_path.open("w", encoding="utf-8")
-    command = build_chrono_command(
-        validated["exe"],
-        frame_dir,
-        validated["initial_angles"],
-        validated["speeds"],
-        validated["starts"],
-        validated["ends"],
-        validated["duration"],
-        validated["step_dt"],
-        validated["frame_interval"],
-        validated["render_fps"],
-        validated["speed_ramp"],
-        validated["joint_limit_deg"],
-        validated["collision_check_interval"],
-        validated["collision_clearance"],
-    )
+    command = build_chrono_command(frame_dir, validated)
 
     process = subprocess.Popen(
         command,
-        cwd=str(ROOT),
+        cwd=str(SIM_ROOT),
         stdout=log_file,
         stderr=subprocess.STDOUT,
         start_new_session=True,
@@ -1634,16 +1271,9 @@ def job_status():
             state = {}
 
     latest_path = frame_dir / "latest.jpg"
-    velocity_csv_path = frame_dir / "joint_velocity.csv"
-    acceleration_csv_path = frame_dir / "joint_acceleration.csv"
-    kinematics_csv_path = frame_dir / "kinematics.csv"
-    velocity_plot_path = frame_dir / "joint_velocity.png"
-    acceleration_plot_path = frame_dir / "joint_acceleration.png"
     return_code = process.poll()
-    if return_code is not None and velocity_csv_path.exists() and not velocity_plot_path.exists():
-        generate_velocity_plot(frame_dir)
-    if return_code is not None and acceleration_csv_path.exists() and not acceleration_plot_path.exists():
-        generate_acceleration_plot(frame_dir)
+    if return_code not in (None, 0):
+        state.setdefault("error", f"仿真进程异常退出（退出码 {return_code}），请查看运行日志")
 
     return {
         "running": return_code is None,
@@ -1653,26 +1283,6 @@ def job_status():
         "latestFrame": latest_path.exists(),
         "latestFrameUrl": f"/api/frame/{CURRENT_JOB['id']}?t={time.time():.6f}"
         if latest_path.exists()
-        else None,
-        "velocityPlot": velocity_plot_path.exists(),
-        "velocityPlotUrl": f"/api/velocity_plot/{CURRENT_JOB['id']}?t={time.time():.6f}"
-        if velocity_plot_path.exists()
-        else None,
-        "velocityCsv": velocity_csv_path.exists(),
-        "velocityCsvUrl": f"/api/velocity_csv/{CURRENT_JOB['id']}"
-        if velocity_csv_path.exists()
-        else None,
-        "accelerationPlot": acceleration_plot_path.exists(),
-        "accelerationPlotUrl": f"/api/acceleration_plot/{CURRENT_JOB['id']}?t={time.time():.6f}"
-        if acceleration_plot_path.exists()
-        else None,
-        "accelerationCsv": acceleration_csv_path.exists(),
-        "accelerationCsvUrl": f"/api/acceleration_csv/{CURRENT_JOB['id']}"
-        if acceleration_csv_path.exists()
-        else None,
-        "kinematicsCsv": kinematics_csv_path.exists(),
-        "kinematicsCsvUrl": f"/api/kinematics_csv/{CURRENT_JOB['id']}"
-        if kinematics_csv_path.exists()
         else None,
         "speedSummary": live_speed_summary(state.get("time_s")),
         "state": state,
@@ -1718,366 +1328,91 @@ def run_time_from_output_dir(output_dir):
     return output_dir.name
 
 
-def metadata_value(metadata_text, label, default=None):
-    prefix = f"{label}:"
-    for line in metadata_text.splitlines():
-        if line.startswith(prefix):
-            return line[len(prefix):].strip()
-    return default
-
-
-def metadata_float(metadata_text, label, default):
-    value = metadata_value(metadata_text, label)
-    if value in (None, "", "(无)"):
-        return default
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def output_dir_needs_joint_center_migration(output_dir):
-    metadata_path = output_dir / "metadata.txt"
-    for csv_path in (
-        output_dir / "theoretical_joint_centers.csv",
-        output_dir / "actual_joint_centers_and_velocities.csv",
-    ):
-        if kinematics_csv_uses_legacy_joint_centers(csv_path):
-            return True
-    if not metadata_path.is_file():
-        return False
-    metadata_text = metadata_path.read_text(encoding="utf-8", errors="replace")
-    if KINEMATICS_MODEL_METADATA_MARKER in metadata_text:
-        return False
-    return any(marker in metadata_text for marker in LEGACY_KINEMATICS_MODEL_MARKERS)
-
-
-def kinematics_csv_uses_legacy_joint_centers(path):
-    import csv
-
-    if not path.is_file():
-        return False
-    try:
-        with path.open("r", encoding="utf-8", newline="") as handle:
-            reader = csv.DictReader(handle)
-            row = next(reader, None)
-        if not row:
-            return False
-        joint_angles = [float(row[f"q{index}_deg"]) for index in range(1, NUM_JOINTS + 1)]
-        expected = joint_centers_by_name(joint_angles)
-        for joint_name in JOINT_NAMES:
-            for component, value_index in (("x", 0), ("y", 1), ("z", 2)):
-                fieldname = f"{joint_name}_{component}_mm"
-                if fieldname not in row:
-                    return False
-                if abs(float(row[fieldname]) - expected[joint_name][value_index]) > 1e-3:
-                    return True
-        return False
-    except Exception:
-        return False
-
-
-def load_actual_joint_angle_samples(path):
-    import csv
-
-    with path.open("r", encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    samples = []
-    for row in rows:
-        samples.append(
-            (
-                float(row["time_s"]),
-                [float(row[f"j{index}_deg"]) for index in range(1, NUM_JOINTS + 1)],
-            )
-        )
-    return samples
-
-
-def calculate_joint_angle_velocity_samples(samples):
-    velocity_samples = []
-    previous_time = None
-    previous_angles = None
-    for current_time, joint_angles in samples:
-        if previous_time is None or previous_angles is None:
-            velocities = [0.0] * NUM_JOINTS
-        else:
-            dt = float(current_time) - float(previous_time)
-            if dt <= 0:
-                velocities = [0.0] * NUM_JOINTS
-            else:
-                velocities = [
-                    (float(joint_angles[index]) - float(previous_angles[index])) / dt
-                    for index in range(NUM_JOINTS)
-                ]
-        velocity_samples.append((current_time, velocities))
-        previous_time = current_time
-        previous_angles = joint_angles
-    return velocity_samples
-
-
-def calculate_center_velocity_rows_from_samples(samples, center_rows):
-    velocity_rows = []
-    previous_time = None
-    previous_centers = None
-    for row_index, (current_time, _joint_angles) in enumerate(samples):
-        current_centers = center_rows[row_index]
-        row = {}
-        if previous_time is None or previous_centers is None:
-            row = {joint_name: (0.0, 0.0, 0.0) for joint_name in JOINT_NAMES}
-        else:
-            dt = float(current_time) - float(previous_time)
-            for joint_name in JOINT_NAMES:
-                if dt <= 0:
-                    row[joint_name] = (0.0, 0.0, 0.0)
-                else:
-                    current_center = current_centers[joint_name]
-                    previous_center = previous_centers[joint_name]
-                    row[joint_name] = (
-                        (current_center[0] - previous_center[0]) / dt,
-                        (current_center[1] - previous_center[1]) / dt,
-                        (current_center[2] - previous_center[2]) / dt,
-                    )
-        velocity_rows.append(row)
-        previous_time = current_time
-        previous_centers = current_centers
-    return velocity_rows
-
-
-def calculate_speed_rows_from_velocity_rows(velocity_rows):
-    return [
-        {
-            joint_name: vector_norm(velocity_row[joint_name])
-            for joint_name in JOINT_NAMES
-        }
-        for velocity_row in velocity_rows
-    ]
-
-
-def calculate_absolute_omega_rows_from_samples(samples, angle_velocity_samples):
-    rows = []
-    for row_index, (_current_time, joint_angles) in enumerate(samples):
-        axes = calculate_fallback_joint_axes(joint_angles)
-        omega = [0.0, 0.0, 0.0]
-        row = {}
-        for joint_name, joint_velocity_deg_s in zip(JOINT_NAMES, angle_velocity_samples[row_index][1]):
-            joint_velocity_rad_s = float(joint_velocity_deg_s) * math.pi / 180.0
-            axis = axes[joint_name]
-            omega[0] += axis[0] * joint_velocity_rad_s
-            omega[1] += axis[1] * joint_velocity_rad_s
-            omega[2] += axis[2] * joint_velocity_rad_s
-            row[joint_name] = (
-                omega[0],
-                omega[1],
-                omega[2],
-                vector_norm(omega),
-            )
-        rows.append(row)
-    return rows
-
-
-def write_actual_joint_angle_velocity_csv(path, angle_velocity_samples):
-    import csv
-
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["time_s", *[f"j{index}_deg_s" for index in range(1, NUM_JOINTS + 1)]])
-        for current_time, velocities in angle_velocity_samples:
-            writer.writerow([f"{current_time:.6f}", *[f"{value:.6f}" for value in velocities]])
-
-
-def write_actual_kinematics_csv(
-    path,
-    samples,
-    angle_velocity_samples,
-    center_rows,
-    center_velocity_rows,
-    center_speed_rows,
-):
-    import csv
-
-    omega_rows = calculate_absolute_omega_rows_from_samples(samples, angle_velocity_samples)
-    fieldnames = ["time_s"]
-    fieldnames.extend(f"q{index}_deg" for index in range(1, NUM_JOINTS + 1))
-    fieldnames.extend(f"q{index}_deg_s" for index in range(1, NUM_JOINTS + 1))
-    for joint_name in JOINT_NAMES:
-        fieldnames.extend([f"{joint_name}_x_mm", f"{joint_name}_y_mm", f"{joint_name}_z_mm"])
-    for joint_name in JOINT_NAMES:
-        fieldnames.extend([f"{joint_name}_vx_mm_s", f"{joint_name}_vy_mm_s", f"{joint_name}_vz_mm_s"])
-    for joint_name in JOINT_NAMES:
-        fieldnames.append(f"{joint_name}_speed_mm_s")
-    for joint_name in JOINT_NAMES:
-        fieldnames.extend(
-            [
-                f"{joint_name}_absolute_omega_x_rad_s",
-                f"{joint_name}_absolute_omega_y_rad_s",
-                f"{joint_name}_absolute_omega_z_rad_s",
-                f"{joint_name}_absolute_omega_norm_rad_s",
-            ]
-        )
-
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row_index, (current_time, joint_angles) in enumerate(samples):
-            row = {"time_s": f"{current_time:.6f}"}
-            for joint_index, value in enumerate(joint_angles, start=1):
-                row[f"q{joint_index}_deg"] = f"{value:.6f}"
-            for joint_index, value in enumerate(angle_velocity_samples[row_index][1], start=1):
-                row[f"q{joint_index}_deg_s"] = f"{value:.6f}"
-            for joint_name in JOINT_NAMES:
-                x_value, y_value, z_value = center_rows[row_index][joint_name]
-                row[f"{joint_name}_x_mm"] = f"{x_value:.6f}"
-                row[f"{joint_name}_y_mm"] = f"{y_value:.6f}"
-                row[f"{joint_name}_z_mm"] = f"{z_value:.6f}"
-            for joint_name in JOINT_NAMES:
-                vx_value, vy_value, vz_value = center_velocity_rows[row_index][joint_name]
-                row[f"{joint_name}_vx_mm_s"] = f"{vx_value:.6f}"
-                row[f"{joint_name}_vy_mm_s"] = f"{vy_value:.6f}"
-                row[f"{joint_name}_vz_mm_s"] = f"{vz_value:.6f}"
-            for joint_name in JOINT_NAMES:
-                row[f"{joint_name}_speed_mm_s"] = f"{center_speed_rows[row_index][joint_name]:.6f}"
-            for joint_name in JOINT_NAMES:
-                omega_x, omega_y, omega_z, omega_norm = omega_rows[row_index][joint_name]
-                row[f"{joint_name}_absolute_omega_x_rad_s"] = f"{omega_x:.9f}"
-                row[f"{joint_name}_absolute_omega_y_rad_s"] = f"{omega_y:.9f}"
-                row[f"{joint_name}_absolute_omega_z_rad_s"] = f"{omega_z:.9f}"
-                row[f"{joint_name}_absolute_omega_norm_rad_s"] = f"{omega_norm:.9f}"
-            writer.writerow(row)
-
-
-def write_actual_live_speed_summary(output_dir, samples, center_speed_rows):
-    if not samples or not center_speed_rows:
-        return
-    last_time, _ = samples[-1]
-    values = [center_speed_rows[-1][joint_name] for joint_name in JOINT_NAMES]
-    payload = {
-        "timeS": float(last_time),
-        "actualMmS": values,
-        "model": KINEMATICS_MODEL_METADATA_MARKER,
-    }
-    (output_dir / "actual_live_speed.json").write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-
-
-def rewrite_metadata_for_joint_center_migration(metadata_path, original_text, actual_rebuilt):
-    lines = []
-    replaced_model_line = False
-    source_lines = original_text.splitlines()
-    if "模型迁移" in source_lines:
-        source_lines = source_lines[:source_lines.index("模型迁移")]
-        while source_lines and source_lines[-1] == "":
-            source_lines.pop()
-    for line in source_lines:
-        if line.startswith("运动学模型:"):
-            lines.append(
-                "运动学模型: fr5lab.model 已确认关节中心模型；关节中心为关节轴线与连杆中心线的交点。"
-            )
-            replaced_model_line = True
-        else:
-            lines.append(line)
-    if not replaced_model_line:
-        lines.extend(
-            [
-                "",
-                "运动学模型: fr5lab.model 已确认关节中心模型；关节中心为关节轴线与连杆中心线的交点。",
-            ]
-        )
-    lines.extend(
-        [
-            "",
-            "模型迁移",
-            f"迁移时间: {time.strftime('%Y-%m-%d %H:%M:%S')}",
-            "迁移说明: 已从旧 cad_face_probe 关节中心切换为已确认关节中心模型。",
-            "迁移输出: theoretical_joint_centers.csv 已按同目录 trajectory.txt 重算。",
-            "迁移输出: actual_joint_centers_and_velocities.csv 已按同目录 actual_joint_angles.csv 重算。"
-            if actual_rebuilt
-            else "迁移输出: 未发现有效 actual_joint_angles.csv，未重算实际关节中心 CSV。",
-        ]
-    )
-    metadata_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def reset_theory_state_after_model_migration(job):
-    job["theory_unlocked"] = False
-    job["theory_check"] = None
-    job["theory_challenge"] = None
-    job["theory_unlocks"] = {category: False for category in THEORY_CATEGORIES}
-    job["theory_checks"] = {category: None for category in THEORY_CATEGORIES}
-    job["theory_challenges"] = {category: None for category in THEORY_CATEGORIES}
-
-
-def migrate_kinematics_output_to_current_joint_centers(job, output_dir):
-    if not output_dir_needs_joint_center_migration(output_dir):
-        return False
-    metadata_path = output_dir / "metadata.txt"
-    original_metadata = metadata_path.read_text(encoding="utf-8", errors="replace")
-    trajectory_path = output_dir / "trajectory.txt"
-    if not trajectory_path.is_file():
-        return False
-
-    write_theory_outputs(output_dir, from_angles(load_angles(trajectory_path)))
-
-    actual_rebuilt = False
-    actual_joint_csv = output_dir / "actual_joint_angles.csv"
-    if actual_joint_csv.is_file():
-        samples = load_actual_joint_angle_samples(actual_joint_csv)
-        if samples:
-            angle_velocity_samples = calculate_joint_angle_velocity_samples(samples)
-            actual_center_rows = [
-                joint_centers_by_name(joint_angles)
-                for _current_time, joint_angles in samples
-            ]
-            actual_velocity_rows = calculate_center_velocity_rows_from_samples(samples, actual_center_rows)
-            actual_speed_rows = calculate_speed_rows_from_velocity_rows(actual_velocity_rows)
-            write_actual_joint_angle_velocity_csv(
-                output_dir / "actual_joint_angle_velocities.csv",
-                angle_velocity_samples,
-            )
-            write_actual_kinematics_csv(
-                output_dir / "actual_joint_centers_and_velocities.csv",
-                samples,
-                angle_velocity_samples,
-                actual_center_rows,
-                actual_velocity_rows,
-                actual_speed_rows,
-            )
-            write_actual_live_speed_summary(output_dir, samples, actual_speed_rows)
-            actual_rebuilt = True
-
-    rewrite_metadata_for_joint_center_migration(metadata_path, original_metadata, actual_rebuilt)
-    reset_theory_state_after_model_migration(job)
-    return True
-
-
 def latest_kinematics_output_dir():
+    """Newest theory output written with the confirmed joint-centre model (older drafts are ignored)."""
     if not KINEMATICS_OUTPUT_ROOT.exists():
         return None
-    candidates = [
-        path
-        for path in KINEMATICS_OUTPUT_ROOT.iterdir()
-        if path.is_dir() and (path / "theoretical_joint_centers.csv").is_file()
-    ]
+    candidates = []
+    for path in KINEMATICS_OUTPUT_ROOT.iterdir():
+        metadata = path / "metadata.txt"
+        if not (path / "theoretical_joint_centers.csv").is_file() or not metadata.is_file():
+            continue
+        if KINEMATICS_MODEL_METADATA_MARKER in metadata.read_text(encoding="utf-8", errors="replace"):
+            candidates.append(path)
     if not candidates:
         return None
     return max(candidates, key=lambda path: (path / "theoretical_joint_centers.csv").stat().st_mtime_ns)
 
 
-def latest_completed_frame_dir():
+def simulation_state(frame_dir):
+    try:
+        return json.loads((frame_dir / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def usable_simulation_dir(frame_dir):
+    """A finished, valid simulation run whose kinematics.csv exists."""
+    state = simulation_state(frame_dir)
+    return bool(state.get("finished") and not state.get("invalid") and (frame_dir / "kinematics.csv").is_file())
+
+
+def link_simulation(job, simulation_job_id):
+    """Record which simulation run a kinematics job is compared with, in the job and in the run directory."""
+    frame_dir = JOB_ROOT / simulation_job_id
+    job["simulation_job_id"] = simulation_job_id
+    link = {"kinematicsJobId": job["id"], "experimentPrefix": job["experiment_prefix"]}
+    temporary = frame_dir / (SIMULATION_LINK_FILE + ".tmp")
+    temporary.write_text(json.dumps(link, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(frame_dir / SIMULATION_LINK_FILE)
+
+
+def linked_frame_dir_for_prefix(experiment_prefix):
+    """Newest usable simulation run linked to the kinematics job with this experiment prefix."""
     if not JOB_ROOT.exists():
         return None
-    candidates = [
-        path
-        for path in JOB_ROOT.iterdir()
-        if path.is_dir() and (path / "kinematics.csv").is_file()
-    ]
-    if not candidates:
+    matches = []
+    for frame_dir in JOB_ROOT.iterdir():
+        try:
+            link = json.loads((frame_dir / SIMULATION_LINK_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if link.get("experimentPrefix") == experiment_prefix and usable_simulation_dir(frame_dir):
+            matches.append(frame_dir)
+    return max(matches, key=lambda path: (path / "kinematics.csv").stat().st_mtime_ns) if matches else None
+
+
+def linked_simulation(job):
+    """The simulation run linked to a kinematics job, as a job record, or None.
+
+    The live record while that run is the current one (so a running simulation reads as
+    running); otherwise a completed record of its directory, if the run is usable.
+    """
+    simulation_job_id = job.get("simulation_job_id") if job else None
+    if not simulation_job_id:
         return None
-    return max(candidates, key=lambda path: (path / "kinematics.csv").stat().st_mtime_ns)
+    if CURRENT_JOB and CURRENT_JOB["id"] == simulation_job_id:
+        return CURRENT_JOB
+    frame_dir = JOB_ROOT / simulation_job_id
+    if not usable_simulation_dir(frame_dir):
+        return None
+    return completed_simulation_record(frame_dir)
+
+
+def completed_simulation_record(frame_dir):
+    return {
+        "id": frame_dir.name,
+        "process": CompletedProcessProxy(0),
+        "frame_dir": frame_dir,
+        "log_path": frame_dir / "chrono.log",
+        "started_at": (frame_dir / "kinematics.csv").stat().st_mtime,
+        "command": [],
+        "log_file": None,
+    }
 
 
 def restore_latest_completed_context():
+    """After a restart, show the newest theory output and the simulation run linked to it."""
     global CURRENT_JOB, CURRENT_KINEMATICS_JOB
     if CURRENT_KINEMATICS_JOB:
         return True
@@ -2086,56 +1421,28 @@ def restore_latest_completed_context():
     if not output_dir:
         return False
 
-    frame_dir = latest_completed_frame_dir()
-    output_mtime = (output_dir / "theoretical_joint_centers.csv").stat().st_mtime
     experiment_prefix = output_dir.name.rsplit("_", 2)[0]
-    restored_id = f"restored_{output_dir.name}"
     metadata_path = output_dir / "metadata.txt"
-    restored_return_code = 0
-    if metadata_path.exists():
-        metadata_text = metadata_path.read_text(encoding="utf-8", errors="replace")[-12000:]
-        failure_markers = (
-            "运动/采集错误: Traceback",
-            "实机运动或采集过程中出现错误",
-            "伺服位置控制开始失败",
-            "实机预检失败",
-        )
-        if any(marker in metadata_text for marker in failure_markers):
-            restored_return_code = 1
+    metadata_text = metadata_path.read_text(encoding="utf-8", errors="replace")[-12000:]
+    failure_markers = (
+        "运动/采集错误: Traceback",
+        "实机运动或采集过程中出现错误",
+        "伺服位置控制开始失败",
+        "实机预检失败",
+    )
+    restored_return_code = 1 if any(marker in metadata_text for marker in failure_markers) else 0
 
-    if frame_dir and not CURRENT_JOB:
-        CURRENT_JOB = {
-            "id": frame_dir.name,
-            "process": CompletedProcessProxy(0),
-            "frame_dir": frame_dir,
-            "log_path": frame_dir / "chrono.log",
-            "started_at": (frame_dir / "kinematics.csv").stat().st_mtime,
-            "command": [],
-            "log_file": None,
-        }
-
-    CURRENT_KINEMATICS_JOB = {
-        "id": restored_id,
-        "process": CompletedProcessProxy(restored_return_code),
-        "started_at": output_mtime,
-        "command": [],
-        "experiment_prefix": experiment_prefix,
-        "log_path": metadata_path,
-        "log_file": None,
-        "output_dir": output_dir,
-        "smooth_window": DEFAULT_SMOOTH_WINDOW,
-        "theory_unlocked": False,
-        "theory_check": None,
-        "theory_challenge": None,
-        "theory_unlocks": {category: False for category in THEORY_CATEGORIES},
-        "theory_checks": {category: None for category in THEORY_CATEGORIES},
-        "theory_challenges": {category: None for category in THEORY_CATEGORIES},
-    }
-    try:
-        migrate_kinematics_output_to_current_joint_centers(CURRENT_KINEMATICS_JOB, output_dir)
-    except Exception as exc:
-        CURRENT_KINEMATICS_JOB["joint_center_migration_error"] = str(exc)
-        print(f"joint-center migration failed: {exc}")
+    CURRENT_KINEMATICS_JOB = new_kinematics_job(
+        f"restored_{output_dir.name}", CompletedProcessProxy(restored_return_code), experiment_prefix,
+        metadata_path, None, DEFAULT_SMOOTH_WINDOW,
+    )
+    CURRENT_KINEMATICS_JOB["started_at"] = (output_dir / "theoretical_joint_centers.csv").stat().st_mtime
+    CURRENT_KINEMATICS_JOB["output_dir"] = output_dir
+    frame_dir = linked_frame_dir_for_prefix(experiment_prefix)
+    if frame_dir:
+        CURRENT_KINEMATICS_JOB["simulation_job_id"] = frame_dir.name
+        if not CURRENT_JOB:
+            CURRENT_JOB = completed_simulation_record(frame_dir)
     return True
 
 
@@ -2248,10 +1555,6 @@ def distance_between_points(first, second):
     ))
 
 
-def dot_product(first, second):
-    return sum(float(first[index]) * float(second[index]) for index in range(3))
-
-
 def cross_product(first, second):
     return (
         float(first[1]) * float(second[2]) - float(first[2]) * float(second[1]),
@@ -2299,16 +1602,6 @@ def ensure_theory_state(job):
     job["theory_check"] = checks.get("velocity")
     job["theory_challenge"] = challenges.get("velocity")
     return unlocks, checks, challenges
-
-
-def all_theory_unlocked(job):
-    unlocks, _, _ = ensure_theory_state(job)
-    return all(unlocks.values())
-
-
-def theory_category_unlocked(job, category):
-    unlocks, _, _ = ensure_theory_state(job)
-    return bool(unlocks.get(normalize_theory_category(category)))
 
 
 def theory_tolerance(category, expected_value):
@@ -2818,44 +2111,6 @@ def ensure_joint_angle_velocity_fields(data):
         data[velocity_field] = velocities
 
 
-def matrix_multiply(left, right):
-    return tuple(
-        tuple(sum(left[row][k] * right[k][col] for k in range(3)) for col in range(3))
-        for row in range(3)
-    )
-
-
-def matrix_vector_multiply(matrix, vector):
-    return tuple(sum(matrix[row][col] * vector[col] for col in range(3)) for row in range(3))
-
-
-def rotation_x(angle_deg):
-    from math import cos, radians, sin
-
-    angle = radians(angle_deg)
-    c = cos(angle)
-    s = sin(angle)
-    return ((1.0, 0.0, 0.0), (0.0, c, -s), (0.0, s, c))
-
-
-def rotation_y(angle_deg):
-    from math import cos, radians, sin
-
-    angle = radians(angle_deg)
-    c = cos(angle)
-    s = sin(angle)
-    return ((c, 0.0, s), (0.0, 1.0, 0.0), (-s, 0.0, c))
-
-
-def rotation_z(angle_deg):
-    from math import cos, radians, sin
-
-    angle = radians(angle_deg)
-    c = cos(angle)
-    s = sin(angle)
-    return ((c, -s, 0.0), (s, c, 0.0), (0.0, 0.0, 1.0))
-
-
 def vector_norm(vector):
     return (vector[0] ** 2 + vector[1] ** 2 + vector[2] ** 2) ** 0.5
 
@@ -2989,8 +2244,6 @@ def apply_direct_simulation_joint_center_fields(data, grouped):
     velocity_fields = ("joint_velocity_x_mm_s", "joint_velocity_y_mm_s", "joint_velocity_z_mm_s")
     required_fields = point_fields + velocity_fields
     if not all(has_direct_fields(grouped[joint_name], required_fields) for joint_name in JOINT_NAMES):
-        data["_simulation_joint_center_source"] = "angle_recalculation"
-        data["_simulation_velocity_source"] = "position_finite_difference"
         return False
 
     parsed_fields = {}
@@ -3039,8 +2292,6 @@ def apply_direct_simulation_joint_center_fields(data, grouped):
         parsed_fields[f"{joint_name}_speed_mm_s"] = speed_values
 
     data.update(parsed_fields)
-    data["_simulation_joint_center_source"] = "chrono_direct_joint_point"
-    data["_simulation_velocity_source"] = "chrono_direct_joint_velocity"
     data["_simulation_direct_velocity_norm_max_error_mm_s"] = max_speed_norm_error
     if max_speed_norm_error > SIMULATION_DIRECT_NORM_TOLERANCE:
         data.setdefault("_simulation_direct_warnings", []).append(
@@ -3056,7 +2307,6 @@ def apply_direct_simulation_acceleration_fields(data, grouped):
         "joint_acceleration_z_mm_s2",
     )
     if not all(has_direct_fields(grouped[joint_name], acceleration_fields) for joint_name in JOINT_NAMES):
-        data["_simulation_acceleration_source"] = "velocity_finite_difference"
         return False
 
     parsed_fields = {}
@@ -3091,7 +2341,6 @@ def apply_direct_simulation_acceleration_fields(data, grouped):
         parsed_fields[f"{joint_name}_acceleration_mm_s2"] = acceleration_values
 
     data.update(parsed_fields)
-    data["_simulation_acceleration_source"] = "chrono_direct_joint_acceleration"
     data["_simulation_direct_acceleration_norm_max_error_mm_s2"] = max_acceleration_norm_error
     if max_acceleration_norm_error > SIMULATION_DIRECT_NORM_TOLERANCE:
         data.setdefault("_simulation_direct_warnings", []).append(
@@ -3176,7 +2425,6 @@ def read_simulation_kinematics_csv(path):
     try:
         apply_direct_simulation_acceleration_fields(data, grouped)
     except Exception as exc:
-        data["_simulation_acceleration_source"] = "velocity_finite_difference"
         data.setdefault("_simulation_direct_warnings", []).append(
             f"direct joint acceleration parse failed: {exc}"
         )
@@ -3947,6 +3195,11 @@ def plot_j4_acceleration_axis_compare(output_path, output_dir, frame_dir, fieldn
     plt.close(fig)
 
 
+def simulation_source_line(simulation_csv):
+    state = simulation_state(Path(simulation_csv).parent)
+    return f"虚拟仿真来源: {state.get('kinematics_source', '未知')}（引擎 {state.get('engine', '未知')}）"
+
+
 def write_student_observation_metadata(output_dir, actual_csv, simulation_csv, smooth_window):
     has_actual = bool(actual_csv and actual_csv.is_file())
     lines = [
@@ -3958,7 +3211,8 @@ def write_student_observation_metadata(output_dir, actual_csv, simulation_csv, s
         "说明：本目录图像不包含理论曲线，用于学生完成理论计算前观察实验现象。",
         "说明：理论曲线和理论/仿真/实际完整对比图需要通过理论计算验证后在页面解锁。",
         "说明：观察图包含关节中心位置、速度、加速度分量；实际实验完成后，未解锁理论前的观察图也会显示实际曲线。",
-        "说明：虚拟仿真关节角来自 web-control 输出的 kinematics.csv；关节中心位置/速度/加速度优先使用 Chrono 直接输出字段，缺失时回退到已确认中心点模型重算或差分。",
+        simulation_source_line(simulation_csv),
+        "说明：虚拟仿真关节角和关节中心位置/速度/加速度读取仿真输出的 kinematics.csv，缺少直接字段时回退到已确认中心点模型重算或差分。",
         f"说明：{SIMULATION_COORDINATE_NOTE}",
     ]
     if has_actual:
@@ -3967,15 +3221,16 @@ def write_student_observation_metadata(output_dir, actual_csv, simulation_csv, s
 
 
 def generate_student_observation_artifacts(job):
+    simulation_run = linked_simulation(job)
     output_dir = discover_kinematics_output_dir(job)
-    if not output_dir or not CURRENT_JOB:
+    if not output_dir or not simulation_run:
         return None
 
-    if CURRENT_JOB["process"].poll() is None:
+    if simulation_run["process"].poll() is None:
         return None
 
-    simulation_csv = CURRENT_JOB["frame_dir"] / "kinematics.csv"
-    simulation_acceleration_csv = CURRENT_JOB["frame_dir"] / "joint_acceleration.csv"
+    simulation_csv = simulation_run["frame_dir"] / "kinematics.csv"
+    simulation_acceleration_csv = simulation_run["frame_dir"] / "joint_acceleration.csv"
     actual_csv = output_dir / "actual_joint_centers_and_velocities.csv"
     has_actual = actual_csv.is_file()
     has_acceleration = simulation_csv.is_file()
@@ -4123,19 +3378,19 @@ def generate_student_observation_artifacts(job):
             plot_observation_acceleration_grid(
                 observation_dir / "joint_center_acceleration_observation.png",
                 actual,
-                CURRENT_JOB["frame_dir"],
+                simulation_run["frame_dir"],
                 smooth_window,
             )
             plot_observation_j4_center_acceleration(
                 observation_dir / "J4_joint_center_acceleration_observation.png",
                 actual,
-                CURRENT_JOB["frame_dir"],
+                simulation_run["frame_dir"],
                 smooth_window,
             )
             plot_observation_acceleration_single_axis(
                 observation_dir / "joint_center_acceleration_axis_observation" / "J4_ax_acceleration_observation.png",
                 actual,
-                CURRENT_JOB["frame_dir"],
+                simulation_run["frame_dir"],
                 "J4_ax_mm_s2",
                 "J4 Observation: X Acceleration Component",
                 "J4 ax (mm/s^2)",
@@ -4144,7 +3399,7 @@ def generate_student_observation_artifacts(job):
             plot_observation_acceleration_single_axis(
                 observation_dir / "joint_center_acceleration_axis_observation" / "J4_az_acceleration_observation.png",
                 actual,
-                CURRENT_JOB["frame_dir"],
+                simulation_run["frame_dir"],
                 "J4_az_mm_s2",
                 "J4 Observation: Z Acceleration Component",
                 "J4 az (mm/s^2)",
@@ -4175,7 +3430,8 @@ def write_simulation_comparison_metadata(
         f"虚拟仿真 CSV: {simulation_csv}",
         f"实际 CSV: {actual_csv}" if has_actual else "实际 CSV: 未生成，当前为 theory-only 两曲线对比。",
         "说明：实际数据时间轴已平移，使第一帧为 0 秒。" if has_actual else "说明：当前没有实际数据曲线。",
-        "说明：虚拟仿真关节角来自 web-control 输出的 kinematics.csv；关节中心位置/速度/加速度优先使用 Chrono 直接输出字段，缺失时回退到已确认中心点模型重算或差分。",
+        simulation_source_line(simulation_csv),
+        "说明：虚拟仿真关节角和关节中心位置/速度/加速度读取仿真输出的 kinematics.csv，缺少直接字段时回退到已确认中心点模型重算或差分。",
         f"说明：{SIMULATION_COORDINATE_NOTE}",
         "说明：Chrono J3 关节角/角速度符号与理论侧相反，后处理已对 J3 取反后再绘图。",
     ]
@@ -4217,14 +3473,15 @@ def write_simulation_comparison_metadata(
 
 
 def generate_simulation_comparison_artifacts(job):
+    simulation_run = linked_simulation(job)
     output_dir = discover_kinematics_output_dir(job)
-    if not output_dir or not CURRENT_JOB:
+    if not output_dir or not simulation_run:
         return None
 
-    if CURRENT_JOB["process"].poll() is None:
+    if simulation_run["process"].poll() is None:
         return None
 
-    simulation_csv = CURRENT_JOB["frame_dir"] / "kinematics.csv"
+    simulation_csv = simulation_run["frame_dir"] / "kinematics.csv"
     theoretical_csv = output_dir / "theoretical_joint_centers.csv"
     actual_csv = output_dir / "actual_joint_centers_and_velocities.csv"
     has_actual = actual_csv.is_file()
@@ -4390,7 +3647,7 @@ def generate_simulation_comparison_artifacts(job):
         plot_j4_acceleration_axis_compare(
             comparison_dir / "joint_center_acceleration_axis_compare" / "J4_ax_acceleration_compare.png",
             output_dir,
-            CURRENT_JOB["frame_dir"],
+            simulation_run["frame_dir"],
             "J4_ax_mm_s2",
             "J4 Theory vs Virtual Simulation X Acceleration Component",
             "J4 ax (mm/s^2)",
@@ -4398,7 +3655,7 @@ def generate_simulation_comparison_artifacts(job):
         plot_j4_acceleration_axis_compare(
             comparison_dir / "joint_center_acceleration_axis_compare" / "J4_az_acceleration_compare.png",
             output_dir,
-            CURRENT_JOB["frame_dir"],
+            simulation_run["frame_dir"],
             "J4_az_mm_s2",
             "J4 Theory vs Virtual Simulation Z Acceleration Component",
             "J4 az (mm/s^2)",
@@ -4420,13 +3677,7 @@ def generate_simulation_comparison_artifacts(job):
 
 def discover_kinematics_output_dir(job):
     if job.get("output_dir") and job["output_dir"].exists():
-        output_dir = job["output_dir"]
-        try:
-            migrate_kinematics_output_to_current_joint_centers(job, output_dir)
-        except Exception as exc:
-            job["joint_center_migration_error"] = str(exc)
-            print(f"joint-center migration failed: {exc}")
-        return output_dir
+        return job["output_dir"]
 
     prefix = job["experiment_prefix"]
     if not KINEMATICS_OUTPUT_ROOT.exists():
@@ -4442,11 +3693,6 @@ def discover_kinematics_output_dir(job):
 
     output_dir = max(candidates, key=lambda path: path.stat().st_mtime_ns)
     job["output_dir"] = output_dir
-    try:
-        migrate_kinematics_output_to_current_joint_centers(job, output_dir)
-    except Exception as exc:
-        job["joint_center_migration_error"] = str(exc)
-        print(f"joint-center migration failed: {exc}")
     return output_dir
 
 
@@ -4462,6 +3708,7 @@ def artifact_category_for_path(rel_name):
 
 
 def list_kinematics_artifacts(job, force_theory_unlocked=None):
+    simulation_run = linked_simulation(job)
     output_dir = discover_kinematics_output_dir(job)
     if not output_dir:
         return []
@@ -4609,23 +3856,23 @@ def list_kinematics_artifacts(job, force_theory_unlocked=None):
         artifacts.sort(key=lambda item: item["order"])
         return artifacts
 
-    simulation_comparison_dir = generate_simulation_comparison_artifacts(job)
+    generate_simulation_comparison_artifacts(job)
     acceleration_comparison_path = "theoretical_virtual_joint_acceleration_compare.png"
     j4_acceleration_comparison_path = "J4_theoretical_virtual_joint_acceleration_compare.png"
     acceleration_comparison_available = (
-        bool(CURRENT_JOB)
-        and CURRENT_JOB["process"].poll() is not None
+        bool(simulation_run)
+        and simulation_run["process"].poll() is not None
         and generate_acceleration_comparison_plot(
             output_dir,
-            CURRENT_JOB["frame_dir"],
+            simulation_run["frame_dir"],
         )
     )
     j4_acceleration_comparison_available = False
     if acceleration_comparison_available:
         j4_acceleration_output = output_dir / j4_acceleration_comparison_path
-        acceleration_simulation_source = CURRENT_JOB["frame_dir"] / "kinematics.csv"
+        acceleration_simulation_source = simulation_run["frame_dir"] / "kinematics.csv"
         if not acceleration_simulation_source.is_file():
-            acceleration_simulation_source = CURRENT_JOB["frame_dir"] / "joint_acceleration.csv"
+            acceleration_simulation_source = simulation_run["frame_dir"] / "joint_acceleration.csv"
         try:
             if (
                 not j4_acceleration_output.is_file()
@@ -4638,7 +3885,7 @@ def list_kinematics_artifacts(job, force_theory_unlocked=None):
                 plot_j4_center_acceleration_compare(
                     j4_acceleration_output,
                     output_dir,
-                    CURRENT_JOB["frame_dir"],
+                    simulation_run["frame_dir"],
                 )
             j4_acceleration_comparison_available = j4_acceleration_output.is_file()
         except Exception as exc:
@@ -4804,21 +4051,6 @@ def list_kinematics_artifacts(job, force_theory_unlocked=None):
             )
     artifacts.sort(key=lambda item: item["order"])
     return artifacts
-
-
-def parse_joint_index(value):
-    if isinstance(value, str):
-        text = value.strip().upper()
-        if text.startswith("J"):
-            text = text[1:]
-        value = text
-    try:
-        joint_index = int(value)
-    except Exception as exc:
-        raise ValueError("target joint must be J1-J6.") from exc
-    if joint_index < 1 or joint_index > NUM_JOINTS:
-        raise ValueError("target joint must be J1-J6.")
-    return joint_index
 
 
 def duration_from_motion_ends(ends):
@@ -5096,7 +4328,7 @@ def build_move_to_start_command(payload):
         "--target",
         ",".join(f"{value:.9g}" for value in initial_values),
         "--robot-ip",
-        os.environ.get("FR5_ROBOT_IP", "192.168.58.2"),
+        robot_config.robot_ip(),
         "--speed",
         f"{speed:.9g}",
         "--skip-tool-config",
@@ -5152,6 +4384,7 @@ def sync_worker(job, payload):
         append_sync_log(job, "启动虚拟仿真。")
         chrono_job = start_job(payload["simulation"])
         job["chrono_job_id"] = chrono_job["id"]
+        link_simulation(kinematics_job, chrono_job["id"])
 
         job["phase"] = "wait_chrono_ready"
         append_sync_log(job, "等待虚拟仿真首帧 ready。")
@@ -5178,6 +4411,8 @@ def sync_worker(job, payload):
 
 def start_synchronized_job(payload):
     global CURRENT_SYNC_JOB
+    if not REAL_ROBOT_ENABLED:
+        raise ValueError(REAL_ROBOT_DISABLED_MESSAGE)
     if CURRENT_SYNC_JOB and CURRENT_SYNC_JOB.get("running"):
         raise RuntimeError("A synchronized job is already running.")
     if CURRENT_JOB and CURRENT_JOB["process"].poll() is None:
@@ -5266,8 +4501,12 @@ def build_kinematics_command(payload, job_id):
     mode = payload.get("mode", "theory-only")
     if mode not in {"theory-only", "full"}:
         raise ValueError("mode must be theory-only or full.")
+    if mode == "full" and not REAL_ROBOT_ENABLED:
+        raise ValueError(REAL_ROBOT_DISABLED_MESSAGE)
     if mode == "full" and not payload.get("confirmRealRobot"):
         raise ValueError("Real robot execution requires confirmRealRobot=true.")
+    if payload.get("chrono") and mode != "theory-only":
+        raise ValueError("“同时用 Chrono 求解”只用于理论计算（Chrono 求解在运动之前，会错开实机与仿真的同步）。")
 
     experiment_prefix = safe_experiment_name(payload.get("experimentName"))
     experiment_prefix = safe_experiment_name(f"{experiment_prefix}_{job_id[:8]}")
@@ -5330,10 +4569,45 @@ def build_kinematics_command(payload, job_id):
         command.extend(["--wait-timeout", f"{float(payload.get('waitTimeout', 30.0)):.9g}"])
     if payload.get("smoothWindow") is not None:
         command.extend(["--smooth-window", str(int(payload["smoothWindow"]))])
+    if payload.get("chrono"):
+        command.append("--chrono")
     if mode == "full":
         command.append("--yes-run")
 
     return command, experiment_prefix
+
+
+def new_kinematics_job(job_id, process, experiment_prefix, log_path, log_file, smooth_window, command=()):
+    return {
+        "id": job_id,
+        "process": process,
+        "started_at": time.time(),
+        "command": list(command),
+        "experiment_prefix": experiment_prefix,
+        "log_path": log_path,
+        "log_file": log_file,
+        "output_dir": None,
+        "simulation_job_id": None,
+        "smooth_window": smooth_window,
+        "theory_unlocked": False,
+        "theory_check": None,
+        "theory_challenge": None,
+        "theory_unlocks": {category: False for category in THEORY_CATEGORIES},
+        "theory_checks": {category: None for category in THEORY_CATEGORIES},
+        "theory_challenges": {category: None for category in THEORY_CATEGORIES},
+    }
+
+
+def simulation_job_id_from_payload(payload):
+    """The simulation run a kinematics job should be compared with, if the page names one."""
+    simulation_job_id = payload.get("simulationJobId")
+    if simulation_job_id in (None, ""):
+        return None
+    if not isinstance(simulation_job_id, str) or not SIMULATION_JOB_ID_PATTERN.fullmatch(simulation_job_id):
+        raise ValueError("simulationJobId 格式不对。")
+    if not (JOB_ROOT / simulation_job_id).is_dir():
+        raise ValueError(f"找不到虚拟仿真任务 {simulation_job_id}。")
+    return simulation_job_id
 
 
 def start_kinematics_job(payload):
@@ -5347,6 +4621,7 @@ def start_kinematics_job(payload):
 
     job_id = uuid.uuid4().hex
     command, experiment_prefix = build_kinematics_command(payload, job_id)
+    simulation_job_id = simulation_job_id_from_payload(payload)
     log_path = job_log_root / f"{job_id}.log"
     log_file = log_path.open("w", encoding="utf-8")
     process = subprocess.Popen(
@@ -5357,24 +4632,12 @@ def start_kinematics_job(payload):
         start_new_session=True,
     )
 
-    CURRENT_KINEMATICS_JOB = {
-        "id": job_id,
-        "process": process,
-        "started_at": time.time(),
-        "command": command,
-        "experiment_prefix": experiment_prefix,
-        "log_path": log_path,
-        "log_file": log_file,
-        "output_dir": None,
-        "smooth_window": int(payload.get("smoothWindow", DEFAULT_SMOOTH_WINDOW)),
-        "theory_unlocked": False,
-        "theory_check": None,
-        "theory_challenge": None,
-        "theory_unlocks": {category: False for category in THEORY_CATEGORIES},
-        "theory_checks": {category: None for category in THEORY_CATEGORIES},
-        "theory_challenges": {category: None for category in THEORY_CATEGORIES},
-    }
-    return CURRENT_KINEMATICS_JOB
+    job = new_kinematics_job(job_id, process, experiment_prefix, log_path, log_file,
+                             int(payload.get("smoothWindow", DEFAULT_SMOOTH_WINDOW)), command)
+    if simulation_job_id:
+        link_simulation(job, simulation_job_id)
+    CURRENT_KINEMATICS_JOB = job
+    return job
 
 
 def summarize_kinematics_log(log_text, return_code):
@@ -5486,7 +4749,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == "/":
-            file_response(self, INDEX_PATH, "text/html; charset=utf-8")
+            text_response(self, render_index(), "text/html; charset=utf-8")
             return
 
         if parsed.path.startswith("/static/"):
@@ -5501,14 +4764,6 @@ class Handler(BaseHTTPRequestHandler):
 
         if parsed.path == "/assets/sjtu_logo.png":
             file_response(self, ASSETS_ROOT / "sjtu_logo.png", "image/png", "public, max-age=86400")
-            return
-
-        if parsed.path == "/websockify":
-            websocket_vnc_proxy(self)
-            return
-
-        if parsed.path == "/novnc" or parsed.path.startswith("/novnc/"):
-            novnc_response(self, parsed.path)
             return
 
         if parsed.path == "/api/status":
@@ -5535,67 +4790,6 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path.startswith("/api/stream/"):
             job_id = parsed.path.rsplit("/", 1)[-1]
             mjpeg_stream(self, job_id)
-            return
-
-        if parsed.path.startswith("/api/velocity_plot/"):
-            job_id = parsed.path.rsplit("/", 1)[-1]
-            if not CURRENT_JOB or CURRENT_JOB["id"] != job_id:
-                self.send_error(HTTPStatus.NOT_FOUND)
-                return
-            plot_path = CURRENT_JOB["frame_dir"] / "joint_velocity.png"
-            if not plot_path.exists():
-                generate_velocity_plot(CURRENT_JOB["frame_dir"])
-            file_response(self, plot_path, "image/png", "no-cache, max-age=0")
-            return
-
-        if parsed.path.startswith("/api/velocity_csv/"):
-            job_id = parsed.path.rsplit("/", 1)[-1]
-            if not CURRENT_JOB or CURRENT_JOB["id"] != job_id:
-                self.send_error(HTTPStatus.NOT_FOUND)
-                return
-            file_response(
-                self,
-                CURRENT_JOB["frame_dir"] / "joint_velocity.csv",
-                "text/csv; charset=utf-8",
-                "no-cache, max-age=0",
-            )
-            return
-
-        if parsed.path.startswith("/api/acceleration_plot/"):
-            job_id = parsed.path.rsplit("/", 1)[-1]
-            if not CURRENT_JOB or CURRENT_JOB["id"] != job_id:
-                self.send_error(HTTPStatus.NOT_FOUND)
-                return
-            plot_path = CURRENT_JOB["frame_dir"] / "joint_acceleration.png"
-            if not plot_path.exists():
-                generate_acceleration_plot(CURRENT_JOB["frame_dir"])
-            file_response(self, plot_path, "image/png", "no-cache, max-age=0")
-            return
-
-        if parsed.path.startswith("/api/acceleration_csv/"):
-            job_id = parsed.path.rsplit("/", 1)[-1]
-            if not CURRENT_JOB or CURRENT_JOB["id"] != job_id:
-                self.send_error(HTTPStatus.NOT_FOUND)
-                return
-            file_response(
-                self,
-                CURRENT_JOB["frame_dir"] / "joint_acceleration.csv",
-                "text/csv; charset=utf-8",
-                "no-cache, max-age=0",
-            )
-            return
-
-        if parsed.path.startswith("/api/kinematics_csv/"):
-            job_id = parsed.path.rsplit("/", 1)[-1]
-            if not CURRENT_JOB or CURRENT_JOB["id"] != job_id:
-                self.send_error(HTTPStatus.NOT_FOUND)
-                return
-            file_response(
-                self,
-                CURRENT_JOB["frame_dir"] / "kinematics.csv",
-                "text/csv; charset=utf-8",
-                "no-cache, max-age=0",
-            )
             return
 
         if parsed.path == "/api/log":
@@ -5683,7 +4877,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     server = ThreadingHTTPServer((WEB_HOST, WEB_PORT), Handler)
-    print(f"FR5 web controller listening on http://{WEB_HOST}:{WEB_PORT}")
+    real_robot = "开启" if REAL_ROBOT_ENABLED else "关闭"
+    print(f"FR5 web controller listening on http://{WEB_HOST}:{WEB_PORT}（仿真引擎 {SIM_ENGINE}，实机控制{real_robot}）")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

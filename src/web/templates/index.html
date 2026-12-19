@@ -25,7 +25,7 @@
             <div id="collisionAlert" class="collision-alert"></div>
 
             <div class="experiment-status-strip">
-                <h3>实际实验</h3>
+                <h3>运动学实验</h3>
                 <div class="experiment-status-values">
                     <span>状态 <strong id="kinematicsStatusText" class="idle-text">空闲</strong></span>
                     <span class="secondary-status">任务 <strong id="kinematicsJobId">-</strong></span>
@@ -33,10 +33,10 @@
                 </div>
                 <details class="experiment-log-details">
                     <summary>日志</summary>
-                    <pre id="kinematicsLog" class="log-box compact-log">等待实际实验。</pre>
+                    <pre id="kinematicsLog" class="log-box compact-log">等待实验。</pre>
                     <details class="detail-log-wrap">
                         <summary>详细日志</summary>
-                        <pre id="kinematicsDetailLog" class="log-box detail-log">等待实际实验。</pre>
+                        <pre id="kinematicsDetailLog" class="log-box detail-log">等待实验。</pre>
                     </details>
                 </details>
             </div>
@@ -106,7 +106,7 @@
 
         <div id="kinematicsPanel" class="mode-panel active">
             <section class="input-section">
-                <h3>实际实验参数</h3>
+                <h3>实验参数</h3>
                 <div class="option-grid">
                     <div class="option-row">
                         <label for="experimentName">实验名称：</label>
@@ -116,19 +116,22 @@
                         <label for="kinematicsMode">执行模式：</label>
                         <select id="kinematicsMode">
                             <option value="theory-only">只生成理论结果</option>
-                            <option value="full">完整实际实验</option>
-                        </select>
+{{REAL_ROBOT_OPTION}}                        </select>
                     </div>
                     <input id="kinematicsSpeedRamp" type="hidden" value="0.15" data-round="6">
                 </div>
 
                 <label class="check-row">
-                    <input id="skipStartMove" type="checkbox">
+                    <input id="theoryChrono" type="checkbox"{{CHRONO_DISABLED}}>
+                    理论计算时同时用 Chrono 求解（误差表写入 comparison/）
+                </label>
+                <label class="check-row">
+                    <input id="skipStartMove" type="checkbox"{{REAL_ROBOT_DISABLED}}>
                     跳过 MoveJ 到轨迹起点
                 </label>
                 <label class="check-row">
-                    <input id="confirmRealRobot" type="checkbox">
-                    我确认执行真实机械臂运动
+                    <input id="confirmRealRobot" type="checkbox"{{REAL_ROBOT_DISABLED}}>
+                    我确认执行真实机械臂运动{{REAL_ROBOT_NOTE}}
                 </label>
 
                 <div id="kinematicsValidation" class="form-alert" role="alert"></div>
@@ -142,7 +145,7 @@
     <div class="right">
         <div class="preview-section simulation-section">
             <div class="simulation-view">
-                <h3>虚拟仿真画面</h3>
+                <h3>虚拟仿真画面 · {{SIM_ENGINE_LABEL}}</h3>
                 <div class="vnc-frame-wrap">
                     <img id="framePreview" class="frame-preview" alt="FR5 虚拟仿真帧预览">
                     <img class="preview-logo" src="/assets/sjtu_logo.png" alt="上海交通大学标识">

@@ -1,9 +1,9 @@
 """HTTP contract of the 8094 page, which static/app.js depends on.
 
-Starts src/sim/web_server.py on a free local port, runs one 2 s virtual simulation and one
-theory-only kinematics job (scheme 1, J2 for 1 s), and checks the routes, the status
-fields and the theory grading. Every artefact the run writes under work/ is removed in
-tearDownClass.
+Starts src/web/app.py on a free local port, runs one 2 s virtual simulation and one
+theory-only kinematics job linked to it (scheme 1, J2 for 1 s), and checks the routes, the
+status fields, the theory grading, the real-arm switch and the restore after a restart.
+Every artefact the run writes under work/ is removed in tearDownClass.
 """
 
 import json
@@ -22,11 +22,7 @@ from pathlib import Path
 
 from _support import REPO_ROOT, SCHEME1_INITIAL, SCHEME1_SPEEDS_RAD_S, WORK_ROOT, remove_web_input_trajectories
 
-STATUS_KEYS = {
-    "accelerationCsv", "accelerationCsvUrl", "accelerationPlot", "accelerationPlotUrl", "jobId", "kinematicsCsv",
-    "kinematicsCsvUrl", "latestFrame", "latestFrameUrl", "returnCode", "running", "speedSummary", "startedAt",
-    "state", "velocityCsv", "velocityCsvUrl", "velocityPlot", "velocityPlotUrl",
-}
+STATUS_KEYS = {"jobId", "latestFrame", "latestFrameUrl", "returnCode", "running", "speedSummary", "startedAt", "state"}
 SIM_STATE_KEYS = {
     "collision_method", "engine", "finished", "frame_index", "invalid", "joint_endpoint_accelerations_mm_s2",
     "joint_endpoint_speeds_mm_s", "joint_speeds_rad_s", "kinematics_source", "time_s",
@@ -51,6 +47,35 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+def start_server(port, log, **extra_env):
+    env = dict(os.environ, FR5_WEB_HOST="127.0.0.1", FR5_WEB_PORT=str(port), FR5_KINEMATICS_PYTHON=sys.executable,
+               **extra_env)
+    env.pop("FR5_ENABLE_REAL_ROBOT", None)
+    return subprocess.Popen([sys.executable, "-u", str(REPO_ROOT / "src/web/app.py")], cwd=str(REPO_ROOT), env=env,
+                            stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def stop_server(server):
+    if server.poll() is None:
+        os.killpg(server.pid, signal.SIGTERM)
+        try:
+            server.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(server.pid, signal.SIGKILL)
+
+
+def wait_until_serving(base, server, log_name):
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            with urllib.request.urlopen(base + "/api/status", timeout=5) as response:
+                return json.load(response)
+        except (urllib.error.URLError, ConnectionError):
+            if time.monotonic() > deadline or server.poll() is not None:
+                raise RuntimeError(f"web server did not start; see {log_name}")
+            time.sleep(0.3)
+
+
 def cross(a, b):
     return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 
@@ -60,25 +85,16 @@ class WebContractTest(unittest.TestCase):
     def setUpClass(cls):
         cls.port = free_port()
         cls.base = f"http://127.0.0.1:{cls.port}"
-        env = dict(os.environ, FR5_WEB_HOST="127.0.0.1", FR5_WEB_PORT=str(cls.port),
-                   FR5_KINEMATICS_PYTHON=sys.executable)
         cls.log = open(Path(os.environ.get("TMPDIR", "/tmp")) / f"fr5_web_contract_{cls.port}.log", "w")
-        cls.server = subprocess.Popen([sys.executable, "-u", str(REPO_ROOT / "src/sim/web_server.py")],
-                                      cwd=str(REPO_ROOT), env=env, stdout=cls.log, stderr=subprocess.STDOUT,
-                                      start_new_session=True)
+        cls.server = start_server(cls.port, cls.log)
         cls.sim_job = cls.kin_job = cls.output_dir = None
         cls.experiment = "test_contract_" + uuid.uuid4().hex[:8]
-        deadline = time.monotonic() + 30
-        while True:
-            try:
-                cls.idle_status = cls.get("/api/status")
-                cls.idle_kinematics = cls.get("/api/kinematics/status")
-                break
-            except (urllib.error.URLError, ConnectionError):
-                if time.monotonic() > deadline or cls.server.poll() is not None:
-                    cls.tearDownClass()
-                    raise RuntimeError(f"web server did not start; see {cls.log.name}")
-                time.sleep(0.3)
+        try:
+            cls.idle_status = wait_until_serving(cls.base, cls.server, cls.log.name)
+        except RuntimeError:
+            cls.tearDownClass()
+            raise
+        cls.idle_kinematics = cls.get("/api/kinematics/status")
 
         sim = {"initialAngles": SCHEME1_INITIAL, "speeds": SCHEME1_SPEEDS_RAD_S, "starts": [0] * 6,
                "ends": [0, 1, 0, 0, 0, 0], "stepDt": 0.002, "frameInterval": 0.2, "renderFps": 10,
@@ -88,7 +104,9 @@ class WebContractTest(unittest.TestCase):
         cls.sim_status = cls.wait("/api/status")
 
         theory = {"initial": SCHEME1_INITIAL, "speeds": SCHEME1_SPEEDS_RAD_S, "starts": [0] * 6,
-                  "ends": [0, 1, 0, 0, 0, 0], "mode": "theory-only", "experimentName": cls.experiment}
+                  "ends": [0, 1, 0, 0, 0, 0], "mode": "theory-only", "experimentName": cls.experiment,
+                  "simulationJobId": cls.sim_job}
+        cls.theory_payload = theory
         cls.kin_start = cls.post("/api/kinematics/start", theory)
         cls.kin_job = cls.kin_start.get("jobId")
         cls.kin_status = cls.wait("/api/kinematics/status")
@@ -96,12 +114,7 @@ class WebContractTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        if cls.server.poll() is None:
-            os.killpg(cls.server.pid, signal.SIGTERM)
-            try:
-                cls.server.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                os.killpg(cls.server.pid, signal.SIGKILL)
+        stop_server(cls.server)
         cls.log.close()
         if cls.sim_job:
             shutil.rmtree(WORK_ROOT / "web_runs" / cls.sim_job, ignore_errors=True)
@@ -110,6 +123,17 @@ class WebContractTest(unittest.TestCase):
         if cls.output_dir and Path(cls.output_dir).resolve().parent == (WORK_ROOT / "kinematics_results").resolve():
             shutil.rmtree(cls.output_dir, ignore_errors=True)
         remove_web_input_trajectories(cls.experiment)
+
+    @classmethod
+    def post_error(cls, path, payload):
+        """POST that must fail with 400; returns the server's error message."""
+        try:
+            cls.post(path, payload)
+        except urllib.error.HTTPError as error:
+            if error.code != 400:
+                raise
+            return json.load(error)["error"]
+        raise AssertionError(f"{path} accepted {payload}")
 
     @classmethod
     def request(cls, path, payload=None):
@@ -154,6 +178,50 @@ class WebContractTest(unittest.TestCase):
         with self.request("/api/log") as response:
             self.assertEqual(response.status, 200)
 
+    def test_page_shows_the_engine_and_hides_the_real_arm(self):
+        with self.request("/") as response:
+            page = response.read().decode("utf-8")
+        self.assertNotIn("{{", page)
+        self.assertRegex(page, "虚拟仿真画面 · (Chrono 8 运动学求解|基点法解析预览)")
+        self.assertNotIn('<option value="full">', page)
+        self.assertIn('id="confirmRealRobot" type="checkbox" disabled', page)
+        self.assertIn('id="theoryChrono"', page)
+
+    def test_real_arm_runs_are_refused_unless_enabled(self):
+        full = dict(self.theory_payload, mode="full", confirmRealRobot=True, simulationJobId=None)
+        self.assertIn("FR5_ENABLE_REAL_ROBOT", self.post_error("/api/kinematics/start", full))
+        self.assertIn("FR5_ENABLE_REAL_ROBOT", self.post_error("/api/sync/start", {"kinematics": full}))
+
+    def test_unknown_simulation_job_is_refused(self):
+        for bad in ("../web_runs", "0" * 32):
+            self.assertIn("simulationJobId" if bad.startswith(".") else "找不到虚拟仿真任务",
+                          self.post_error("/api/kinematics/start", dict(self.theory_payload, simulationJobId=bad)))
+
+    def test_removed_routes_are_gone(self):
+        for route in ("velocity_plot", "velocity_csv", "acceleration_plot", "acceleration_csv", "kinematics_csv"):
+            with self.subTest(route=route), self.assertRaises(urllib.error.HTTPError) as raised:
+                self.request(f"/api/{route}/{self.sim_job}")
+            self.assertEqual(raised.exception.code, 404)
+        with self.assertRaises(urllib.error.HTTPError) as raised:
+            self.request("/novnc/vnc.html")
+        self.assertEqual(raised.exception.code, 404)
+
+    def test_theory_is_linked_to_its_simulation_and_restored_after_a_restart(self):
+        link = json.loads((WORK_ROOT / "web_runs" / self.sim_job / "theory_link.json").read_text(encoding="utf-8"))
+        self.assertEqual(link, {"kinematicsJobId": self.kin_job, "experimentPrefix": self.kin_status["experimentPrefix"]})
+        port = free_port()
+        with open(Path(self.log.name).with_suffix(".restart.log"), "w") as log:
+            server = start_server(port, log)
+            try:
+                status = wait_until_serving(f"http://127.0.0.1:{port}", server, log.name)
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/kinematics/status", timeout=60) as response:
+                    kinematics = json.load(response)
+            finally:
+                stop_server(server)
+        Path(log.name).unlink(missing_ok=True)
+        self.assertEqual(kinematics["jobId"], "restored_" + Path(self.output_dir).name)
+        self.assertEqual(status["jobId"], self.sim_job)
+
     def test_simulation_job(self):
         self.assertTrue(self.sim_start.get("ok"), self.sim_start)
         status = self.sim_status
@@ -162,7 +230,8 @@ class WebContractTest(unittest.TestCase):
         self.assertTrue(SIM_STATE_KEYS.issubset(status["state"]), status["state"])
         self.assertTrue(status["state"]["finished"])
         self.assertFalse(status["state"]["invalid"])
-        self.assertTrue(status["latestFrame"] and status["velocityPlot"] and status["accelerationPlot"])
+        self.assertTrue(status["latestFrame"])
+        self.assertIn(status["state"]["engine"], {"chrono", "preview"})
         with self.request(status["latestFrameUrl"]) as response:
             self.assertEqual(response.status, 200)
             self.assertEqual(response.headers.get_content_type(), "image/jpeg")

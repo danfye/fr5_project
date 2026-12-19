@@ -31,13 +31,12 @@
 │   │   └── experiments/kinematics/  实验二：理论、实测、数据记录表 4.2-1～4.2-7、理论与平台对比，运行入口 run / web_input
 │   ├── robot/                实机工具：只读探针、小幅运动检查、MoveJ 到指定角度
 │   │   └── vendor/akai_fr_xmlrpc/  厂商 SDK（MIT，案例包 V20260424，与控制器 v3.9.4 匹配，含本地补丁）
-│   ├── sim/                  恢复版虚拟仿真：网页适配器、simulate.py、Chrono 模型与运动学求解（chrono_solve.py）、渲染、碰撞、单元测试
-│   │   ├── akai_fr_xmlrpc/   SDK 替身（只用于理论流程，尝试连接实机时报错）
+│   ├── sim/                  虚拟仿真：simulate.py、Chrono 模型与运动学求解（chrono_solve.py）、渲染、碰撞、单元测试
 │   │   ├── assets/           STL 网格、geometry.json；step/ 为原始 STEP 模型
 │   │   └── vendor/chrono8/   随仓库分发的 Project Chrono 8.0 最小运行库（BSD-3-Clause）
-│   ├── web/                  8094 实验页面（app.py、templates/、static/、assets/）
-│   └── launcher/             启动器与迁移包工具（fr5_launcher.py、config.json）
-├── scripts/                  启停与安装脚本：run_local.sh、start_kinematics_web.sh、fr5ctl.sh、install_robot_sdk.sh、systemd 模板等
+│   ├── web/                  8094 实验页面（app.py 为服务入口，templates/、static/、assets/）
+│   └── launcher/             启动器 fr5_launcher.py（check / start / stop / status / logs）
+├── scripts/                  启停与安装脚本：start_web.sh / stop_web.sh、systemd 用户服务模板、install_robot_sdk.sh、build_chrono8_runtime.sh
 ├── tests/                    仓库级测试：fr5lab 单元测试、模型/轨迹黄金值、theory-only 输出、8094 接口契约
 ├── docs/                     分类文档：experiments、hardware、sim_render、frontend、planning、tools
 └── work/                     结果：verified/、remote_materials/、samples/ 入库；其余运行产物不入库
@@ -75,22 +74,15 @@ python3 -m pip install -r src/sim/requirements-lock.txt
 ### 3. 启动
 
 ```bash
-FR5_BACKGROUND=1 scripts/run_local.sh                 # 默认监听 127.0.0.1:8094
+scripts/start_web.sh                   # 后台启动，默认监听 127.0.0.1:8094；--foreground 在前台运行
+scripts/stop_web.sh                    # 停止
+python3 src/launcher/fr5_launcher.py check    # 检查环境；还有 start / stop / status / logs
 ```
 
-脚本使用当前环境的 `python3`；不激活环境时，用 `FR5_PYTHON=/path/to/python` 指定解释器。
-用浏览器打开 <http://127.0.0.1:8094/>。页面提供理论计算和虚拟仿真，不会连接真实机械臂。停止服务：
-
-```bash
-scripts/stop_local.sh
-```
-
-另外两种启动方式（同一时间只用一种）：
-
-```bash
-scripts/start_kinematics_web.sh        # 停止：scripts/stop_kinematics_web.sh
-scripts/fr5ctl.sh start                # 启动器；还支持 status / stop / logs / check / export
-```
+脚本使用当前环境的 `python3`；不激活环境时，用 `FR5_PYTHON=/path/to/python` 指定解释器。日志在 `work/logs/web_8094.log`。
+用浏览器打开 <http://127.0.0.1:8094/>。页面默认只提供理论计算和虚拟仿真，不会连接真实机械臂；
+在连接机械臂的主机上设置 `FR5_ENABLE_REAL_ROBOT=1` 后，页面才出现"完整实机实验"（仍需勾选确认）。
+长期运行可用 systemd 用户服务：`scripts/install_user_service.sh`（模板 `scripts/fr5-8094.service`）。
 
 不经过网页，也可以直接在命令行跑理论计算（theory-only 不需要 SDK）：
 
@@ -105,11 +97,10 @@ python3 -m fr5lab.experiments.kinematics.web_input \
 
 ## 引擎与配置
 
-- `FR5_SIM_ENGINE=auto`（默认）：能加载随仓库提供的 Chrono 8 时用 `chrono`，否则用 `preview`（PyBullet）。
-  `run_local.sh` 找到 `pychrono` 包但加载原生库失败时会直接退出，此时请显式指定 `FR5_SIM_ENGINE=preview`。
-- `scripts/run_local.sh` 使用 `FR5_WEB_PORT`、`FR5_WEB_HOST`、`FR5_PYTHON`；
-  `scripts/start_kinematics_web.sh` 使用 `WEB_PORT`、`FR5_WEB_PYTHON`。两者默认都监听 `127.0.0.1:8094`。
-- 启动器配置在 `src/launcher/config.json`，相对路径按仓库根目录解析，移动整个仓库后无需修改。
+- `FR5_SIM_ENGINE=auto`（默认）：能加载随仓库提供的 Chrono 8 时用 `chrono`（运动学求解），否则用 `preview`（基点法解析值，PyBullet 渲染）。
+  指定 `chrono` 而加载失败时服务直接退出并说明原因。页面标题显示实际使用的引擎。
+- `FR5_WEB_HOST`、`FR5_WEB_PORT`（默认 `127.0.0.1:8094`）、`FR5_PYTHON`、`FR5_KINEMATICS_PYTHON`（理论与实验子进程的解释器，默认同服务）。
+- `FR5_ENABLE_REAL_ROBOT=1`：允许页面发起实机运动（默认关闭）。控制器地址仍由 `FR5_ROBOT_IP` 或 `fr5lab.robot.config` 决定。
 
 ## 测试与校验
 
@@ -121,7 +112,7 @@ python3 -m fr5lab.experiments.kinematics.run --help
 python3 src/launcher/fr5_launcher.py check
 ```
 
-`tests/` 共 92 项：fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，摆线轨迹，ServoJ 逐步速度检查，局部多项式拟合与实测加速度检查，文件读写，数据记录表的手算对照，理论与平台的滞后和误差，`--chrono` 的对比、失败处理和参数冲突，20004 分帧与读取、按控制器时间的实测运动学、ServoJ 定时与停顿，以及用本地虚拟控制器跑通的 full 模式流程，均不需要机械臂），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，约 13 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 19 项单元测试，其中 Chrono 求解 7 项（与基点法理论对照、快速运动、大位姿、不收敛报错、命令行输出）；未能导入 PyChrono 时 8 项 Chrono 测试跳过（`tests/` 中 1 项）。
+`tests/` 共 105 项：fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，摆线轨迹，ServoJ 逐步速度检查，局部多项式拟合与实测加速度检查，文件读写，数据记录表的手算对照，理论与平台的滞后和误差，`--chrono` 的对比、失败处理和参数冲突，20004 分帧与读取、按控制器时间的实测运动学、ServoJ 定时与停顿，用本地虚拟控制器跑通的 full 模式流程，SDK 补丁的有限重试与超时，均不需要机械臂），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，含理论与仿真的显式关联、实机开关和重启后恢复，约 15 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 18 项单元测试，其中 Chrono 求解 7 项（与基点法理论对照、快速运动、大位姿、不收敛报错、命令行输出）；未能导入 PyChrono 时 8 项 Chrono 测试跳过（`tests/` 中 1 项）。
 `src/robot/` 里的脚本是实机工具（只读探针、冒烟测试、MoveJ），不属于单元测试，不要在未连接并清空工作空间的机械臂时运行。
 
 ## 依赖

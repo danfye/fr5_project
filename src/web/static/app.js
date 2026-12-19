@@ -514,6 +514,7 @@
             moveToStartSpeed: kinematicsDefaults.moveToStartSpeed,
             smoothWindow: kinematicsDefaults.smoothWindow,
             skipStartMove: document.getElementById("skipStartMove").checked,
+            chrono: mode === "theory-only" && document.getElementById("theoryChrono").checked,
             confirmRealRobot
         };
 
@@ -1149,7 +1150,7 @@
         kinematicsStatusReady = true;
         syncRunning = isActiveSyncPhase(data.syncPhase);
         experimentRunning = running;
-        kinematicsStatusText.textContent = running ? "实际实验运行中" : "空闲 / 已结束";
+        kinematicsStatusText.textContent = running ? "运动学任务运行中" : "空闲 / 已结束";
         kinematicsStatusText.className = running ? "running-text" : "idle-text";
         updateExperimentButtonState();
         kinematicsJobId.textContent = data.jobId ? (running ? "运行中" : data.jobId.slice(0, 8)) : "-";
@@ -1182,7 +1183,7 @@
         renderKinematicsArtifacts(data.artifacts);
 
         if (!running && data.jobId && data.returnCode === 0) {
-            kinematicsStatusText.textContent = "实际实验完成";
+            kinematicsStatusText.textContent = "运动学任务完成";
             kinematicsStatusText.className = "idle-text";
         } else if (!running && data.jobId && data.returnCode !== null && data.returnCode !== undefined && data.returnCode !== 0) {
             kinematicsStatusText.textContent = "实际实验失败";
@@ -1282,6 +1283,13 @@
             ? "运行中"
             : (state.invalid ? "参数不可实现" : (state.finished ? "已完成" : "-"));
 
+        if (state.error) {
+            statusText.textContent = '仿真失败';
+            statusText.className = 'invalid-text';
+            log.textContent = state.error;
+            setViewerOverlay('仿真失败', state.error);
+            return;
+        }
         if (state.invalid) {
             const reasonText = state.reason === "solid_intersection"
                 ? "实体相交"
@@ -1314,7 +1322,7 @@
             const elapsed = runStartedAt ? Math.max(0, Math.round((Date.now() - runStartedAt) / 1000)) : 0;
             setViewerOverlay(
                 "虚拟仿真正在初始化",
-                `正在启动容器并构建 FR5/Cascade 可视模型，通常需要约 6-8 秒。已等待 ${elapsed} 秒。`
+                `正在载入 FR5 模型，通常需要约 6-8 秒。已等待 ${elapsed} 秒。`
             );
         }
 
@@ -1322,7 +1330,7 @@
             statusText.textContent = "虚拟仿真完成";
             statusText.className = "idle-text";
             setViewerOverlay("", "", false);
-            log.textContent = "虚拟仿真已完成，未检测到碰撞干涉。";
+            log.textContent = "虚拟仿真已完成，保守包围盒检查未发现新增重叠。";
         }
     }
 
@@ -1435,7 +1443,7 @@
         setKinematicsLogText(message);
         setViewerOverlay(
             "虚拟仿真正在初始化",
-            "正在启动容器并构建 FR5/Cascade 可视模型，通常需要约 6-8 秒。"
+            "正在载入 FR5 模型，通常需要约 6-8 秒。"
         );
     }
 
@@ -1453,13 +1461,15 @@
     async function startTheoryOnlyExperiment(simulationPayload, kinematicsPayload) {
         resetExperimentDisplays("理论结果生成中。");
         setKinematicsLogText("正在生成理论结果。");
+        // The theory does not depend on the simulation: if the simulation cannot start, the
+        // theory still runs, only without the simulation curves.
+        let simulationJobId = null;
         try {
-            await startVirtualSimulation(simulationPayload);
+            const simulation = await startVirtualSimulation(simulationPayload);
+            simulationJobId = simulation.jobId || null;
         } catch (error) {
             log.textContent = `虚拟仿真启动失败: ${error.message}`;
-            setKinematicsLogText("虚拟仿真启动失败，已取消理论结果生成。");
             setViewerOverlay("虚拟仿真启动失败", error.message);
-            return;
         }
 
         try {
@@ -1467,7 +1477,8 @@
                 method: "POST",
                 body: JSON.stringify({
                     ...kinematicsPayload,
-                    mode: "theory-only"
+                    mode: "theory-only",
+                    simulationJobId
                 })
             });
             await pollKinematicsStatus();

@@ -9,7 +9,7 @@ UNIT_DIR="${HOME}/.config/systemd/user"
 
 mkdir -p "${ENV_DIR}" "${UNIT_DIR}"
 cat > "${ENV_DIR}/fr5-8094.env" <<EOF
-FR5_RECOVERY_ROOT=${REPO_ROOT}/src/sim
+FR5_REPO_ROOT=${REPO_ROOT}
 FR5_SIM_ENGINE=${FR5_SIM_ENGINE:-auto}
 FR5_WEB_HOST=${FR5_WEB_HOST:-127.0.0.1}
 FR5_WEB_PORT=${FR5_WEB_PORT:-8094}
