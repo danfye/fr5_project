@@ -52,7 +52,7 @@ fi
 echo "Installing akai_fr_xmlrpc from ${pkg_dir} into $("${PYTHON_BIN}" -c 'import sys; print(sys.executable)')"
 "${PYTHON_BIN}" -m pip install --disable-pip-version-check -q "${pkg_dir}"
 
-# Import from outside the repository so the src/sim stub cannot shadow the real package.
+# Import from outside the repository so the installed package, not a source checkout, is checked.
 (cd / && "${PYTHON_BIN}" -c '
 import akai_fr_xmlrpc
 from akai_fr_xmlrpc import AkaiFrXmlRPC, AkaiFrStatus

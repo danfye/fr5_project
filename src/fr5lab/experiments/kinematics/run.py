@@ -60,7 +60,7 @@ if TYPE_CHECKING:
 
 # The real-arm modules (fr5lab.robot.state/arm, fr5lab.experiments.kinematics.measured) need the
 # vendor SDK. They are imported where the real-arm path uses them, so theory-only runs work
-# without it (the 8094 server puts the src/sim SDK stand-in first on PYTHONPATH).
+# without it.
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 WORK_ROOT = PROJECT_ROOT / "work"

@@ -21,12 +21,12 @@
 | `web_runs/<jobId>/` | 8094 页面虚拟仿真（`src/sim/simulate.py`） |
 | `kinematics_results/<实验名>_<jobId>_<时间戳>/` | 8094 页面理论计算 |
 | `kinematics_job_logs/`、`sync_job_logs/` | 8094 后端任务日志 |
-| `logs/` | 网页服务日志和 PID（`scripts/run_local.sh`、`start_kinematics_web.sh`、启动器） |
+| `logs/` | 网页服务日志和 PID（`scripts/start_web.sh`、启动器） |
 | `fr5_web_input_trajectories/` | 前端风格输入生成的轨迹 `.txt` 与元数据 |
 | `运动学实验结果/`、`运动学计算结果/`、`运动学实际结果/`、`运动学对比结果/`、`理想运动状况/`、`实际运动状况/`、`力矩数据与图像/` `fr5lab.experiments.kinematics`（原 `src/kinematics/`）与 `src/robot/` 的命令行脚本 |
 | `robot_probe/`、`robot_motion/` | `src/robot/probe_robot_readonly.py`、`motion_smoke_test.py` |
 | `sjtu01_runs/` | 从 sjtu01 拷回的实机运行输出 |
-| `migration_packages/` | 启动器导出的迁移包 |
+| `migration_packages/` | 旧版启动器导出的迁移包（现在的启动器不再生成） |
 | `archive/` | 原始补充包 zip 等归档 |
 
 需要长期保存的结果，请整理后放入 `verified/` 再提交，并在 [docs/sim_render/工作日志.md](../docs/sim_render/工作日志.md) 记录来源与验证情况。

@@ -12,10 +12,10 @@
 | 实验 | 内容 | 仓库现状 |
 | --- | --- | --- |
 | 实验一（静力学） | 末端力系的简化与平衡验证（六维力传感器） | 尚未开发 |
-| 实验二（运动学） | 机械臂上给定点 J4 的位置、速度、加速度 | 8094 页面支持理论计算、虚拟仿真和答题判定；实机实验已在 sjtu01 上用命令行跑通（`full` 模式），网页暂不能控制实机 |
+| 实验二（运动学） | 机械臂上给定点 J4 的位置、速度、加速度 | 8094 页面支持理论计算（可同时用 Chrono 求解）、虚拟仿真和答题判定；实机实验已在 sjtu01 上用命令行跑通（`full` 模式）。网页实机流程需以 `FR5_ENABLE_REAL_ROBOT=1` 启动服务，尚未在实机上验证 |
 | 实验三（动力学） | 挖沙装置在不同工况下的挖掘力和力矩 | 尚未开发；实机已能读出关节力矩（单位待标定）和六维力传感器的力与力矩 |
 
-**教学提示**：加速度题可能选中停转瞬间的差分峰值（问题 P-1）。讲解方案 1 的匀速圆周运动时，请取 1–9 s 区间，详见[项目审查报告](docs/sim_render/项目审查报告_20261215.md)。
+**教学提示**：理论加速度是解析值，方案 1 的加速度题取匀速段 t = 5.072 s 的法向加速度（问题 P-1 已修复，见[仿真 README](docs/sim_render/README.md) 的已知问题表）。实测加速度不能直接读出，由关节角拟合得到，见[物理量参考](docs/experiments/理论仿真实测物理量参考.md)第 4 节。
 
 ## 目录结构
 
@@ -122,7 +122,6 @@ python3 src/launcher/fr5_launcher.py check
 | numpy / matplotlib / Pillow / PyBullet | 必需 | 安装方式见[快速开始](#快速开始)，依赖文件分工见下表 |
 | Project Chrono 8.0（PyChrono） | 随仓库提供 | `src/sim/vendor/chrono8/`，Linux x86_64 + CPython 3.12；不兼容时用 `preview` 引擎，重建方法见[仿真模块说明](docs/sim_render/仿真模块说明.md) |
 | FreeCAD / OpenCASCADE | 可选 | 只有用 `src/sim/extract_step.py` 从 STEP 重新导出网格时才需要 |
-| Docker / Xvfb / x11vnc / noVNC | 不需要 | 仅历史 C++ Chrono 链路（`FR5_USE_RECOVERY=0`）使用 |
 | `fr5lab`（本仓库 `src/fr5lab`） | 随仓库提供 | 由三个依赖文件以可编辑方式安装（`pyproject.toml`）；网页、仿真和运行脚本都从它导入模型与运动学 |
 | 厂商 SDK `akai_fr_xmlrpc` | 随仓库提供 | `src/robot/vendor/akai_fr_xmlrpc/`（MIT，与控制器 v3.9.4 匹配），随上面的依赖一起安装；单独重装用 `scripts/install_robot_sdk.sh`。见[实机控制依赖与配置说明](docs/hardware/实机控制依赖与配置说明.md) |
 
@@ -141,7 +140,7 @@ Python 依赖文件都在 `src/sim/`，覆盖整个仓库（fr5lab、sim、web�
 ## 实机安全
 
 `src/robot/` 中的部分脚本和 `python3 -m fr5lab.experiments.kinematics.run --mode full` 会驱动真实 FR5 机械臂（默认 IP `192.168.58.2`）。
-恢复版网页服务明确拒绝实机控制。运行实机脚本前，必须安装厂商 SDK，确认机械臂周围无人、无障碍、
+8094 网页默认拒绝实机运动，只有以 `FR5_ENABLE_REAL_ROBOT=1` 启动服务时才放行，且仍要在页面上勾选确认。运行实机脚本前，必须安装厂商 SDK，确认机械臂周围无人、无障碍、
 急停可用，并核对关节限位、速度参数和工具坐标；建议先做理论计算和虚拟仿真，再上实机。
 先用只读探针 `src/robot/probe_robot_readonly.py` 检查状态，运行前检查清单见
 [实机控制依赖与配置说明](docs/hardware/实机控制依赖与配置说明.md)。

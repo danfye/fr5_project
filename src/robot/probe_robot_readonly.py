@@ -31,9 +31,6 @@ from fr5lab.robot import arm as robot_arm
 from fr5lab.robot import config
 from fr5lab.robot.state import FRAME_BYTES, StateReader
 
-if "src/sim" in str(Path(akai_fr_xmlrpc.__file__)):
-    sys.exit("Imported the src/sim stub instead of the vendor SDK; run outside src/sim.")
-
 # (label, method name, positional args) -- query methods only.
 QUERIES = [
     ("controller_ip", "GetControllerIP", ()),

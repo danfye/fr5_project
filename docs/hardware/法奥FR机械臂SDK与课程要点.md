@@ -279,7 +279,7 @@ arm.CloseRPC()                             # 打印 "AkaiFrXmlRPC connection clo
 | 力控、柔顺、插入、螺旋搜孔、碰撞守护、传感器辅助拖动 | `FT_*` 系列 | **需要** |
 
 **课程没有给出用 XMLRPC 读取关节力矩的方法**（例如 `GetJointTorques`）。本仓库
-[机械臂相关参数](机械臂相关参数.md) 记录过 `GetJointTorques()` 和 8083 力矩之间约 1000 倍的缩放差异，见 7.3 节。
+[FR5实机物理量手册](FR5实机物理量手册.md) 3.1 节记录了 `GetJointTorques()` 和 8083 力矩之间正好 1000 倍的缩放（2026-12-17 实测），见 7.3 节。
 
 ### 5.2 传感器配置、零点与负载辨识（[06/01](<akai_fr_course/course/06.外设-六维力传感器/01.六维力传感器-零点校准与负载辨识-WebApp.md>)、[06/03](<akai_fr_course/course/06.外设-六维力传感器/03.六维力传感器配置与数据读取.md>)、[06/04](<akai_fr_course/course/06.外设-六维力传感器/04.六维力传感器零点校准与负载辨识.md>)）
 
@@ -405,7 +405,7 @@ cnde.Start()   # 返回 0 表示成功；之后用 GetRobotState() 或 SetCallba
 
 ### 7.3 单位与数值口径尚未解决的问题
 
-- 关节角：8083 的协议表写 deg，课程正文却标成 rad（打印值是度），本项目的 [机械臂相关参数](机械臂相关参数.md) 也写 rad。本项目已删除的脚本 `rebuild_actual_kinematics_from_bad_degrees.py`（git 历史可查）的注释明确说「旧脚本把已经是度的值又做了 `np.degrees()`」。**现有证据都指向 deg**。实测：8083、20004 和 `GetActualJointPosDegree()` 三者读数一致，单位是度。
+- 关节角：8083 的协议表写 deg，课程正文却标成 rad（打印值是度），本项目旧的 `机械臂相关参数.md` 也曾写 rad（2026-12-17 已更正，2026-12-19 并入 [FR5实机物理量手册](FR5实机物理量手册.md)）。本项目已删除的脚本 `rebuild_actual_kinematics_from_bad_degrees.py`（git 历史可查）的注释明确说「旧脚本把已经是度的值又做了 `np.degrees()`」。**现有证据都指向 deg**。实测：8083、20004 和 `GetActualJointPosDegree()` 三者读数一致，单位是度。
 - 关节力矩：课程 8083 示例的力矩是几十到上百（例如 J3 约 −173），CNDE 示例只有 0.01–0.12 量级，本项目文档还记录了 `GetJointTorques()` 与 8083 之间约 1000 倍的差异。两个示例的姿态和时间不同，不能直接拿来比。实机接入后，要在已知静止姿态下用重力矩估算来确定真实单位。实测：20004 `jt_cur_tor` 与 `GetJointTorques()` 相同，8083 `jt_cur_tor` 是它们的 1000 倍；静止时 J2 约为 −0.244，粗估乘以 100 大致对应 N·m，仍需标定。
 
 ## 8. 与本项目的对应关系
@@ -414,11 +414,11 @@ cnde.Start()   # 返回 0 表示成功；之后用 GetRobotState() 或 SetCallba
 
 | 实验量 | 推荐来源 | 说明 |
 | --- | --- | --- |
-| J4 实测角度 | 8083 `jt_cur_pos[3]`（当前做法）；或 CNDE `JointCurPos`；单点核对用 `GetActualJointPosDegree()` | 用 CNDE 可以同时拿到控制器时间戳 `RobotTime`，比 PC 端 `perf_counter()` 打的时间戳更适合做差分 |
-| J4 实测角速度 / 角加速度 | CNDE `ActualJointVel` / `ActualJointAcc`（课程未写单位）；或对角度数值差分 | CNDE 示例里，机械臂静止时 `actual_qdd` 仍有 2–6 左右的读数（单位未给出），需要滤波；理论对照可以用 `TargetJointVel/Acc` |
+| J4 实测角度 | 20004 `jt_cur_pos[3]`（当前做法：`fr5lab.robot.state.StateReader` 逐帧读取）；单点核对用 `GetActualJointPosDegree()` | 20004 每帧带控制器时间，比 PC 端打的时间戳更适合做差分；CNDE `JointCurPos` 也带 `RobotTime`，项目没有用 |
+| J4 实测角速度 / 角加速度 | 角速度：20004 `actual_qd`（°/s，当前做法）；角加速度：对关节角做局部二次拟合（默认 ±48 ms） | `actual_qd`、`actual_qdd` 是关节角的 10 ms 后向差分链，不是独立测量，`actual_qdd` 不用于定量，见[物理量参考](../experiments/理论仿真实测物理量参考.md)第 4 节 |
 | TCP 位姿 / 速度 | `GetActualTCPPose()`、8083 `tcp_position`；速度只能从 CNDE `ActualTCPSpeed` 取 | 要先确认工具号和 TCP 与 Web APP 一致 |
 | 正解校核 | `GetForwardKin(joints)`，和项目的理论正解、关节中心模型对比 | 只读调用，不会让机械臂运动 |
-| 关节力矩（动力学实验） | 8083 `jt_cur_tor`（项目现有 CSV 用的是这个口径）；CNDE `ActualJointTorque` / `JointDriverTorque` / `ActualJointCurrent` | 单位见 7.3 节，需要先标定 |
+| 关节力矩（动力学实验） | 20004 `jt_cur_tor`（与 `GetJointTorques()` 相同，现在的 `actual_state_20004.csv` 用这个口径）；8083 `jt_cur_tor` 是它的 1000 倍（旧 CSV 的口径）；CNDE `ActualJointTorque` / `JointDriverTorque` / `ActualJointCurrent` | 单位见 7.3 节，需要先标定 |
 | 外力 | 六维力传感器：`FT_GetForceTorqueRCS()`、20004 `ft_sensor_data`（N、N·m） | 实测：实验室 FR5 末端**装有**传感器并已激活（`FT_GetConfig` 返回 `[0, 23, 0, 0]`）；CNDE `ActualTCPForce` 的来源未知 |
 | 离线轨迹记录 | TPD 录制（2 ms 或 8 ms，包含关节角和位姿） | 拖动示教的数据也可以作为实测轨迹 |
 
@@ -434,7 +434,7 @@ cnde.Start()   # 返回 0 表示成功；之后用 GetRobotState() 或 SetCallba
 
 ### 8.3 项目写法与课程不一致之处（需要处理或在实机上核实）
 
-1. **8083 角度单位**：`run_joint_trajectory_with_torque_log.py` 对 `jt_cur_pos` 做了 `np.degrees()`，`raw_8083_probe.py` 把打印标签写成 `joint_pos_rad`，`机械臂相关参数.md` 也写成 rad；但厂商协议表、课程示例的数值，以及 `run_joint_trajectory_with_actual_kinematics.py` 都按度处理。torque_log 脚本得到的角度会被放大 57.3 倍。（这两个脚本已删除，现有代码都按度处理。）
+1. **8083 角度单位**：`run_joint_trajectory_with_torque_log.py` 对 `jt_cur_pos` 做了 `np.degrees()`，`raw_8083_probe.py` 把打印标签写成 `joint_pos_rad`，旧的 `机械臂相关参数.md` 也写成 rad；但厂商协议表、课程示例的数值，以及 `run_joint_trajectory_with_actual_kinematics.py` 都按度处理。torque_log 脚本得到的角度会被放大 57.3 倍。（这两个脚本已删除，现有代码都按度处理。）
 2. **8083 校验和长度**：厂商协议表写的是 uint16，项目里的 4 个解析器都只读 1 个字节，再和 `& 0xFF` 比较。如果实际是小端 uint16，低字节恰好能对上，多出的高字节会在下一次找帧头时被跳过，所以可能是碰巧能用。需要用原始字节核实；同时确认 LEN 字段确实是小端。实测：校验和是 2 字节小端，LEN 是小端，相邻帧头相距 657 字节；1 字节解析之所以能用，正是上面说的原因。`probe_robot_readonly.py` 已按 2 字节读取。
 3. **`AkaiFrStatus` 的用法**：`getinva.py` 用的是 `joint_posi_list`、`joint_force_list`、`ctlbox_do_15_8`、`tcf_pose`、`print_status()` 这类扁平属性，课程是 `robot_status.status.<字段>`，前者可能对应更早的 SDK 版本。`ip_address=` 这个关键字在课程里也没有出现。（`getinva.py` 已删除。）
 4. **状态周期要和控制器一致**：课程要求 `period_ms` 等于维护模式里设置的 8083 周期，项目脚本里 100 ms 和 8 ms 都有。实机上只有一个设置值，需要统一。
@@ -442,9 +442,9 @@ cnde.Start()   # 返回 0 表示成功；之后用 GetRobotState() 或 SetCallba
 6. **满速风险**：`test01.py`、`test_includeangularv*.py`、`duqujiaoduq.py` 等脚本先 `SetSpeed(100)`，再调用 `MoveJ(vel=0)`，也就是 100% 速度。第一次在教学机上测试前，要把速度改低。（这些脚本已删除。）
 7. **伺服周期与全局速度**：项目和课程一样，在每次 `ServoJ` 调用之后 `sleep(0.008)`，实际周期是 8 ms 加上调用耗时，执行时间会比轨迹规划的长，这会直接影响 J4 实测速度、加速度与理论值的对比。2026-12-17 的 J2 15° 实验中，实测 5%–95% 行程用时比指令长 2.7%，J4 匀速段实测 39.66 mm/s、理论 40.87 mm/s，与此一致。阶段 3 起 `fr5lab.robot.arm.send_servo_trajectory` 按固定截止时刻发送，调用耗时不再累积（待实机复核）。另外，课程**没有说明** `ServoJ` 是否受 `SetSpeed` 缩放，需要在实机上用 `ServoJCmdNum` 或时间戳核对。
 8. **依赖未公开的接口**：`_state_received`、`_last_state_update_time`、`robot_state_pkg` 是 SDK 内部属性，课程没有记载，换 SDK 版本可能失效。阶段 3 起项目代码不再使用它们，20004 由 `fr5lab.robot.state` 自己读取。错误码 14 的含义课程没有记载。第 8 次 Codex 工作日志（2026-07-26，已删除，可从 git 历史查看）引用厂商 SDK 错误码表：14 = Interface execution failed（接口执行失败，即控制器拒绝执行），建议先检查机器人状态反馈。当时 20004 状态包的主/子故障码是 `(1,149)`：主码 1 = Command Point Error，子码 149 = Joint status word feedback abnormal（关节状态字反馈异常，可复位，需排查通信线路干扰），控制器同时处于手动模式。在这种状态下 `SetToolCoord`、`MoveJ`、`ServoMoveStart` 都返回 14。处理方法：在 WebApp 查看报警、复位故障、切到自动模式并使能后再试。
-9. **软限位**：[机械臂相关参数](机械臂相关参数.md) 记录的 J2 −265~85、J3 ±160、J4 −265~85，和课程示例中的控制器读数（J2 −160~0、J3 1~150、J4 −210~80）以及推荐值（J4 −220~85）相差很大。实机上要用 `GetJointSoftLimitDeg()` 读出实际值，再写入项目文档。实测：控制器读数与 [机械臂相关参数](机械臂相关参数.md) 一致。
+9. **软限位**：旧的 `机械臂相关参数.md` 记录的 J2 −265~85、J3 ±160、J4 −265~85，和课程示例中的控制器读数（J2 −160~0、J3 1~150、J4 −210~80）以及推荐值（J4 −220~85）相差很大。实机上要用 `GetJointSoftLimitDeg()` 读出实际值，再写入项目文档。实测：控制器读数与它一致，现记录在 [FR5实机物理量手册](FR5实机物理量手册.md) 1.1 节。
 10. **版本**：项目日志引用的案例包是 V20260421（SDK 2.2.4 / Web 3.9.4），课程当前版本是 2.2.5 / 3.9.5。实机的 Web 版本决定用哪一版。实测：控制器是 Web v3.9.4，案例包 V20260606 按 v3.9.5 编写，20004 偏移 582 之后的字段因此读错；已改用并入库 V20260424，见联调报告 6.1 节。
-11. **替身模块**：`src/sim/akai_fr_xmlrpc/` 里只有 `AkaiFrXmlRPC` 和 `AkaiFrStatus`。改用 CNDE（`AkaiFrCNDEClient`、`RobotStateEnum`）时，替身也要补上；真实 SDK 必须优先于替身导入（见 [实机控制依赖与配置说明](实机控制依赖与配置说明.md)）。现状：`src/sim/web_server.py` 把 `src/sim` 放在子进程 `PYTHONPATH` 最前，网页任务里导入的是替身（没有 `state` 模块），所以网页暂时不能跑实机；网页现在也去掉了 full 选项。阶段 6 恢复网页 full 前先把替身移出默认路径。
+11. **替身模块**（已处理）：原来的 SDK 替身 `src/sim/akai_fr_xmlrpc/` 只有 `AkaiFrXmlRPC` 和 `AkaiFrStatus`，旧网页 `src/sim/web_server.py` 把它放在子进程 `PYTHONPATH` 最前，网页任务因此导入替身，不能跑实机。2026-12-19 替身和旧网页都已删除：理论和仿真路径不导入 SDK，网页改由 `src/web/app.py` 提供，只有用 `FR5_ENABLE_REAL_ROBOT=1` 启动时才提供并接受完整实机实验和同步实验（仍需勾选确认），见 [实机控制依赖与配置说明](实机控制依赖与配置说明.md) 第 1 节。以后改用 CNDE 也不再需要补替身。网页实机流程尚未在实机上验证。
 12. **重试与超时**（2026-12-18 代码审查发现，2026-12-19 已在仓库内 SDK 打补丁处理）：原 SDK 中 `rpc_methods/` 下的所有方法（包括 `ServoMoveEnd`、`ServoJ`、`MoveJ`）遇到 `socket.error` 都会无限重试且不等待，XMLRPC 调用也没有超时（`_verify_connection` 临时改进程级默认超时，结束时又设回 `None`）。控制器断线时，运行脚本的收尾会卡在这些调用里，而不是逐步报错。补丁（`connection.py` 的 `_BoundedTransport`，见 SDK 的 `VENDOR.md`）给 XMLRPC 连接加了按连接设置的超时：一般调用 5 s；`Move*`、`Circle`、`Wait*` 等可能阻塞到运动到位或等待结束的调用 600 s（够 1% 有效速度走完一个关节全行程，并留 3 倍余量）。连接类错误（拒绝、复位、不可达）最多尝试 3 次，间隔 0.5 s；超时不重试，因为请求可能已被执行。放弃时抛 `RobotError`，它不是 `socket.error`，会穿过 SDK 的重试循环，被 `run.py` 收尾的逐步 `try` 记下后继续下一步。这些值是 `akai_fr_xmlrpc.connection` 的模块常量，调用方可以修改。`_verify_connection` 也不再改进程级默认超时，20004 读取器等其他 socket 不受影响。`ServoJ` 按 `cmdType=1` 走 UDP，发送失败只返回 -1，不会卡住。另一方面，Ctrl+C 打断一次 XMLRPC 调用后，下一次调用抛 `http.client.CannotSendRequest`（不是 `socket.error`，SDK 和补丁都不重试），再下一次才恢复；`run.py` 的收尾因此在 `ServoMoveEnd` 失败时再试一次，这一点保持不变。
 
 ### 8.4 资料本身含糊或矛盾之处
