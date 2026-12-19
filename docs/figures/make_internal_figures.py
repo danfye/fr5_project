@@ -5,43 +5,40 @@ Run from the repository root:
     python3 docs/figures/make_internal_figures.py
 
 Reads only work/verified/real_arm_20261219/ (tracked) and fr5lab; Chrono is optional
-(the three-way figure leaves it out, with a note, when src/sim/chrono_solve.py cannot run).
-Prints the numbers quoted in the docs so they can be checked against the figures.
+(the three-way figures leave it out, with a note, when src/sim/chrono_solve.py cannot run).
+All figures use the SPH-ANCF manuscript style of fr5lab.plotting.style; the three-way figures
+(kinematics_j4_*_three_way.png) come from fr5lab.plotting.kinematics, the same code the run
+pipeline and the desktop software use. Prints the numbers quoted in the docs so they can be
+checked against the figures.
 """
 
 from __future__ import annotations
 
 import csv
-import logging
 import subprocess
 import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-from scipy.optimize import minimize  # noqa: E402
-from scipy.signal import lfilter  # noqa: E402
+import numpy as np
+from scipy.optimize import minimize
+from scipy.signal import lfilter
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from fr5lab.data import (  # noqa: E402
-    FILTER_HALF_WINDOW_S,
     KinematicsTable,
-    estimate_lag,
-    interpolate,
+    filtered_kinematics,
     local_polynomial_fit,
     read_kinematics_csv,
 )
-from fr5lab.experiments.kinematics.acceleration_check import point_acceleration  # noqa: E402
 from fr5lab.experiments.kinematics.theory import joint_center_table  # noqa: E402
 from fr5lab.model import forward_kinematics  # noqa: E402
+from fr5lab.plotting import style  # noqa: E402
+from fr5lab.plotting.kinematics import write_figures  # noqa: E402
 from fr5lab.trajectory import cycloidal_trajectory, save_angles, save_rates  # noqa: E402
 
 EVIDENCE = ROOT / "work" / "verified" / "real_arm_20261219"
@@ -49,16 +46,6 @@ RUNS = [EVIDENCE / f"accel_j1_cycloid_r{index}" for index in range(1, 7)]
 START = (6.545, -59.43, 35.74, -67.68, -85.87, -136.24)
 DELTA = (15.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 DURATION_S = 2.0
-J4 = 3
-
-logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
-plt.rcParams.update({
-    "font.family": ["Noto Sans CJK SC", "Noto Sans CJK JP", "WenQuanYi Micro Hei", "Droid Sans Fallback", "DejaVu Sans"],
-    "axes.unicode_minus": False,
-    "savefig.dpi": 160,
-    "axes.grid": True,
-    "grid.alpha": 0.3,
-})
 
 
 def load_state(run: Path):
@@ -89,72 +76,48 @@ def chrono_table(trajectory) -> KinematicsTable | None:
         return read_kinematics_csv(tmp / "c.csv")
 
 
-def figure_three_way(theory: KinematicsTable, chrono: KinematicsTable | None, path: Path) -> None:
-    exact = theory.accelerations_mm_s2[:, J4]
-    fig, (top, bottom) = plt.subplots(2, 1, figsize=(10, 7.2), sharex=True, gridspec_kw={"height_ratios": [2, 1]})
-    for axis, colour in ((0, "#1f5aa6"), (1, "#c0392b")):
-        top.plot(theory.time_s, exact[:, axis], color=colour, lw=1.8, zorder=4, label=f"理论 $a_{'xy'[axis]}$（基点法）")
-    if chrono is not None:
-        at = interpolate(chrono.time_s, chrono.accelerations_mm_s2[:, J4], theory.time_s)
-        for axis in (0, 1):
-            top.plot(theory.time_s, at[:, axis], "k--", lw=1.0, zorder=5, label="Chrono" if axis == 0 else None)
-        print(f"Chrono 与理论 J4 加速度 RMS 差 {np.sqrt(np.nanmean(np.sum((at - exact) ** 2, axis=1))):.2e} mm/s²")
-    rms_all = []
-    raw_shown = False
-    for index, run in enumerate(RUNS, start=1):
-        time_s, q_deg = load_state(run)
-        table = measured_table(time_s, q_deg)
-        lag = estimate_lag(theory.time_s, theory.q_deg, time_s, q_deg)
-        fitted = interpolate(time_s, point_acceleration(table, J4, FILTER_HALF_WINDOW_S), theory.time_s + lag)
-        error = np.linalg.norm(fitted - exact, axis=1)
-        rms = float(np.sqrt(np.nanmean(error**2)))
-        rms_all.append(rms)
-        for axis, colour in ((0, "#6fa8dc"), (1, "#e6908a")):
-            top.plot(theory.time_s, fitted[:, axis], color=colour, lw=0.8, alpha=0.8,
-                     label="实测 r1–r6（关节角 ±144 ms 局部二次拟合，按滞后对齐）" if index == 1 and axis == 0 else None)
-        bottom.plot(theory.time_s, error, lw=0.9, label=f"r{index}  RMS {rms:.1f}")
-        if not raw_shown:
-            raw = interpolate(time_s, point_acceleration(table, J4, 0.0), theory.time_s + lag)
-            top.plot(theory.time_s, raw[:, 0], color="#999999", lw=0.5, alpha=0.6, zorder=0,
-                     label="实测直接两次差分（r1，仅 $a_x$）")
-            raw_shown = True
-    peak = float(np.linalg.norm(exact, axis=1).max())
-    top.set_ylim(-1.6 * peak, 1.6 * peak)
-    top.set_ylabel("J4 加速度分量 (mm/s²)")
-    top.legend(fontsize=8.5, loc="upper right", ncol=2)
-    top.set_title(f"J1 摆线 +15°/2 s：J4 加速度三方对照（峰值 {peak:.0f} mm/s²）")
-    bottom.set_ylabel("|实测 − 理论| (mm/s²)")
-    bottom.set_xlabel("理论时间 t (s)")
-    bottom.legend(fontsize=8, ncol=3)
-    fig.tight_layout()
-    fig.savefig(path)
-    plt.close(fig)
-    print(f"J4 加速度（±144 ms）对理论 RMS：{', '.join(f'{v:.1f}' for v in rms_all)} mm/s²，峰值 {peak:.0f}")
+def figure_three_way(theory: KinematicsTable, chrono: KinematicsTable | None) -> None:
+    """Position, velocity and acceleration of J4: theory, Chrono and the six runs, with errors."""
+    measured = [filtered_kinematics(measured_table(*load_state(run))) for run in RUNS]
+    for summary in write_figures(HERE, theory, "J4", chrono, measured, prefix="kinematics_j4"):
+        rms = summary["measured_rms"]
+        sim = summary["simulation_rms"]
+        print(f"J4 {summary['quantity']}：理论峰值 {summary['theory_peak']:.1f} {summary['unit']}，"
+              f"仿真误差 RMS {'无' if sim is None else f'{sim:.1e}'}，"
+              f"实测误差 RMS {min(rms):.3g}–{max(rms):.3g}（{len(rms)} 次），"
+              f"滞后 {min(summary['lags_s']) * 1e3:.0f}–{max(summary['lags_s']) * 1e3:.0f} ms")
 
 
 def figure_windows(path: Path) -> None:
     with (EVIDENCE / "accel_j1_cycloid_check_r1-6" / "acceleration_check.csv").open(encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     runs = sorted({row["run"] for row in rows})
-    fig, ax = plt.subplots(figsize=(8.6, 5))
-    best = []
-    for index, run in enumerate(runs, start=1):
+    fig, ax = style.new_figure()
+    best, values = [], []
+    for index, run in enumerate(runs):
         data = sorted((int(r["half_window_ms"]), float(r["rms_vs_theory"]), float(r["rms_vs_same_filter"]))
                       for r in rows if r["run"] == run)
         windows, vs_theory, vs_same = map(np.array, zip(*data))
-        ax.plot(windows, vs_theory, "o-", lw=1.2, label=f"r{index} 对理论")
-        ax.plot(windows, vs_same, ":", lw=0.9, color=ax.lines[-1].get_color())
+        colour, marker = style.COLORS[index], style.MARKERS[index]
+        ax.plot(windows, vs_theory, color=colour, marker=marker, linestyle="-", markersize=9, label="_run")
+        ax.plot(windows, vs_same, color=colour, marker=marker, linestyle=":", linewidth=1.8, markersize=7,
+                markerfacecolor="white", label="_run")
         best.append(int(windows[np.argmin(vs_theory)]))
-    ax.axvline(144, color="black", lw=1, ls="--")
-    ax.text(147, 300, "默认 ±144 ms", fontsize=10)
+        values += [vs_theory, vs_same]
+    ax.axvline(144, color="black", linestyle="--", linewidth=2.0, label="_ref_window")
+    ax.plot([], [], color="0.2", linestyle="-", marker="o", markersize=9, label="对理论（偏差 + 噪声）")
+    ax.plot([], [], color="0.2", linestyle=":", linewidth=1.8, marker="o", markersize=7, markerfacecolor="white",
+            label="对同一估计的理论（噪声）")
     ax.set_yscale("log")
-    ax.set_xlabel("局部二次拟合半窗 (ms)；0 = 直接两次中心差分")
-    ax.set_ylabel("J4 加速度误差 RMS (mm/s²)")
-    ax.set_title("拟合窗口扫描：实线对理论，点线对「同样滤波的理论」（只含噪声）")
-    ax.legend(fontsize=8, ncol=2)
-    fig.tight_layout()
-    fig.savefig(path)
-    plt.close(fig)
+    all_values = np.concatenate(values)
+    ax.set_ylim(10 ** np.floor(np.log10(all_values.min())), 10 ** (np.log10(all_values.max()) + 1.2))
+    ax.set_xlim(-12, 252)
+    ax.set_xticks(windows)
+    style.label_axes(ax, "局部二次拟合半窗 (ms)", "J4 加速度误差 RMS (mm/s²)")
+    ax.text(150, 10 ** (np.log10(all_values.max()) - 0.2), "±144 ms", fontsize=style.TICK_LABEL_SIZE,
+            fontweight="bold")
+    style.legend_clear_of_data(fig, ax, style.inside_legend(ax, loc="upper right"))
+    style.save(fig, path)
     print(f"各次运行误差最小的半窗：{best} ms")
 
 
@@ -176,23 +139,23 @@ def figure_jitter(path: Path) -> None:
     centre = (edges[:-1] + edges[1:]) / 2
     spread = np.array([residuals[(rates >= a) & (rates < b)].std() for a, b in zip(edges[:-1], edges[1:])])
     slope = float(np.polyfit(centre, spread, 1)[0])
-    fig, (left, right) = plt.subplots(1, 2, figsize=(11, 4.4))
-    left.plot(rates, residuals * 1e3, ".", ms=2, alpha=0.4, color="#1f5aa6")
-    left.plot(centre, spread * 1e3, "o-", color="#c0392b", label=f"分段标准差，斜率 {slope * 1e3:.2f} mdeg/(°/s)")
-    left.plot(centre, -spread * 1e3, "o-", color="#c0392b")
-    left.axhspan(-rest.std() * 1e3, rest.std() * 1e3, color="grey", alpha=0.25, label=f"静止时 ±{rest.std() * 1e3:.2f} mdeg")
-    left.set_xlabel(r"J1 角速度 $|\dot q_1|$ (°/s)")
-    left.set_ylabel("关节角残差（对 ±48 ms 局部二次拟合）(mdeg)")
-    left.set_title("残差随角速度线性增大：读数时刻有偏差")
-    left.legend(fontsize=9)
     implied_ms = residuals[rates > 3] / rates[rates > 3] * 1e3
-    right.hist(implied_ms, bins=60, color="#1f5aa6", alpha=0.8)
-    right.set_xlabel(r"折算的采样时刻偏差 $\Delta t$ = 残差 / $\dot q_1$ (ms)")
-    right.set_ylabel("样本数")
-    right.set_title(f"RMS {implied_ms.std():.2f} ms（r1–r6，" + r"$|\dot q_1|$" + " > 3 °/s）")
-    fig.tight_layout()
-    fig.savefig(path)
-    plt.close(fig)
+    fig, (left, right) = style.new_row(2)
+    left.scatter(rates, residuals * 1e3, s=4, color=style.COLORS[0], alpha=0.35, linewidths=0, label="_samples")
+    left.axhspan(-rest.std() * 1e3, rest.std() * 1e3, color="0.5", alpha=0.3,
+                 label=f"静止时 ±{rest.std() * 1e3:.2f} mdeg")
+    left.plot(centre, spread * 1e3, color=style.COLORS[1], marker="s", markerfacecolor="white",
+              label=f"分段标准差，斜率 {slope * 1e3:.2f} mdeg/(°/s)")
+    left.plot(centre, -spread * 1e3, color=style.COLORS[1], marker="s", markerfacecolor="white", label="_lower")
+    style.label_axes(left, "J1 角速度绝对值 (°/s)", "J1 关节角残差 (mdeg)")
+    limit = float(np.abs(residuals).max() * 1e3)
+    left.set_ylim(-limit * 1.05, limit * 2.0)
+    style.legend_clear_of_data(fig, left, style.inside_legend(left, loc="upper left"))
+    right.hist(implied_ms, bins=60, color=style.COLORS[0], alpha=0.85, label=f"RMS {implied_ms.std():.2f} ms")
+    style.label_axes(right, "折算的采样时刻偏差 Δt (ms)", "样本数")
+    right.set_ylim(0, right.get_ylim()[1] * 1.3)
+    style.legend_clear_of_data(fig, right, style.inside_legend(right, loc="upper right"))
+    style.save(fig, path)
     print(f"采样时刻偏差：斜率 {slope * 1e3:.2f} mdeg/(°/s)，折算 RMS {implied_ms.std():.2f} ms，静止残差 {rest.std() * 1e3:.2f} mdeg")
 
 
@@ -225,34 +188,36 @@ def lag_fit(run: Path):
 
 
 def figure_lag(path: Path) -> None:
-    fig, (left, right) = plt.subplots(1, 2, figsize=(11.5, 4.4), gridspec_kw={"width_ratios": [1.5, 1]})
+    fig, (left, right) = style.new_row(2)
     summary = []
     for index, run in enumerate(RUNS, start=1):
         time_s, fits = lag_fit(run)
         pure, filtered = fits[False], fits[True]
         summary.append((index, pure[0][0], pure[1], filtered[0][0], abs(filtered[0][1]), filtered[1]))
         if index == 4:
-            left.plot(time_s, pure[2] * 1e3, color="#c0392b", lw=1,
-                      label=f"纯延时 {pure[0][0] * 1e3:.0f} ms：RMS {pure[1] * 1e3:.1f} mdeg")
-            left.plot(time_s, filtered[2] * 1e3, color="#1f5aa6", lw=1,
-                      label=f"延时 {filtered[0][0] * 1e3:.0f} ms + 一阶低通 τ={abs(filtered[0][1]) * 1e3:.0f} ms："
-                            f"RMS {filtered[1] * 1e3:.1f} mdeg")
-    left.set_xlabel("控制器时间 t (s)，0 = 发出第一个 ServoJ 时收到的最新一帧")
-    left.set_ylabel("实测 q₁ − 模型 (mdeg)")
-    left.set_title("r4：两种滞后模型的残差")
-    left.legend(fontsize=9)
+            every = style.markevery(len(time_s), 0)
+            left.plot(time_s, pure[2] * 1e3, color=style.COLORS[1], linestyle=(0, (5.0, 2.0)), marker="s",
+                      markerfacecolor="white", markersize=8, markevery=every,
+                      label=f"纯延迟 {pure[0][0] * 1e3:.0f} ms")
+            left.plot(time_s, filtered[2] * 1e3, color=style.COLORS[0], marker="o", markersize=8,
+                      markevery=style.markevery(len(time_s), 1),
+                      label=f"延迟 {filtered[0][0] * 1e3:.0f} ms + 一阶低通 {abs(filtered[0][1]) * 1e3:.0f} ms")
+            residuals = np.concatenate([pure[2], filtered[2]]) * 1e3
+    style.label_axes(left, "控制器时间 t (s)", "r4 的 J1 实测减模型 (mdeg)")
+    style.set_padded_limits(left, time_s, residuals, y_headroom=0.9)
+    style.legend_clear_of_data(fig, left, style.inside_legend(left, loc="upper left"))
     runs = np.array([s[0] for s in summary])
-    right.bar(runs - 0.18, [s[2] * 1e3 for s in summary], 0.36, color="#c0392b", label="纯延时")
-    right.bar(runs + 0.18, [s[5] * 1e3 for s in summary], 0.36, color="#1f5aa6", label="延时 + 一阶低通")
+    pure_rms = [s[2] * 1e3 for s in summary]
+    filtered_rms = [s[5] * 1e3 for s in summary]
+    right.bar(runs - 0.19, pure_rms, 0.36, color=style.COLORS[1], label="纯延迟")
+    right.bar(runs + 0.19, filtered_rms, 0.36, color=style.COLORS[0], label="延迟 + 一阶低通")
     right.set_xticks(runs, [f"r{r}" for r in runs])
-    right.set_ylabel("残差 RMS (mdeg)")
-    right.set_title("六次运行")
-    right.legend(fontsize=9)
-    fig.tight_layout()
-    fig.savefig(path)
-    plt.close(fig)
-    for index, lag, pure_rms, delay, tau, rms in summary:
-        print(f"r{index}: 纯延时 {lag * 1e3:.1f} ms 残差 {pure_rms * 1e3:.2f} mdeg；"
+    style.label_axes(right, "运行", "残差 RMS (mdeg)")
+    right.set_ylim(0, max(pure_rms) * 1.6)
+    style.legend_clear_of_data(fig, right, style.inside_legend(right, loc="upper left"))
+    style.save(fig, path)
+    for index, lag, pure_value, delay, tau, rms in summary:
+        print(f"r{index}: 纯延时 {lag * 1e3:.1f} ms 残差 {pure_value * 1e3:.2f} mdeg；"
               f"延时 {delay * 1e3:.1f} ms + τ {tau * 1e3:.1f} ms 残差 {rms * 1e3:.2f} mdeg")
 
 
@@ -263,18 +228,17 @@ def figure_timestamps(path: Path) -> None:
     pc = np.array([float(row["pc_time_s"]) for row in rows])
     controller_steps = np.round(np.diff(controller) * 1e3, 1)
     pc_steps = np.diff(pc) * 1e3
-    fig, (left, right) = plt.subplots(1, 2, figsize=(10.5, 3.8))
+    fig, (left, right) = style.new_row(2)
     values, counts = np.unique(controller_steps, return_counts=True)
-    left.bar([f"{v:g}" for v in values], counts, color="#1f5aa6")
-    left.set_xlabel("相邻帧的控制器时间间隔 (ms)")
-    left.set_ylabel("帧数")
-    left.set_title("控制器时间：6 ms 网格上的 6/12 ms 台阶")
-    right.hist(pc_steps, bins=60, color="#c0392b", alpha=0.85)
-    right.set_xlabel("相邻帧的 PC 接收时间间隔 (ms)")
-    right.set_title("PC 接收时间：约 10 ms 一帧，带网络抖动")
-    fig.tight_layout()
-    fig.savefig(path)
-    plt.close(fig)
+    left.bar([f"{v:g}" for v in values], counts, color=style.COLORS[0], width=0.6)
+    for position, count in enumerate(counts):
+        left.text(position, count, f"{count}", ha="center", va="bottom", fontsize=style.TICK_LABEL_SIZE,
+                  fontweight="bold")
+    style.label_axes(left, "相邻帧的控制器时间间隔 (ms)", "帧数")
+    left.set_ylim(0, counts.max() * 1.2)
+    right.hist(pc_steps, bins=60, color=style.COLORS[1], alpha=0.85)
+    style.label_axes(right, "相邻帧的 PC 接收时间间隔 (ms)", "帧数")
+    style.save(fig, path)
     print("控制器时间步长计数：", dict(zip(values.tolist(), counts.tolist())))
 
 
@@ -283,11 +247,12 @@ def main() -> int:
     recorded = np.loadtxt(RUNS[0] / "trajectory.txt", delimiter=",")
     assert np.allclose(recorded, trajectory.q_deg, atol=1e-5), "trajectory.txt 与重建的摆线轨迹不一致"
     theory = joint_center_table(trajectory)
-    figure_three_way(theory, chrono_table(trajectory), HERE / "accel_three_way_j4.png")
-    figure_windows(HERE / "accel_fit_window_sweep.png")
-    figure_jitter(HERE / "sampling_time_jitter.png")
-    figure_lag(HERE / "lag_model.png")
-    figure_timestamps(HERE / "controller_time_steps.png")
+    with style.paper_rc():
+        figure_three_way(theory, chrono_table(trajectory))
+        figure_windows(HERE / "accel_fit_window_sweep.png")
+        figure_jitter(HERE / "sampling_time_jitter.png")
+        figure_lag(HERE / "lag_model.png")
+        figure_timestamps(HERE / "controller_time_steps.png")
     return 0
 
 

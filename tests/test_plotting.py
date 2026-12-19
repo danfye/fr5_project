@@ -1,0 +1,119 @@
+"""fr5lab.plotting: the three-way figures and their error figures, in the SPH-ANCF paper style."""
+
+import dataclasses
+import tempfile
+import unittest
+from pathlib import Path
+
+import matplotlib
+import numpy as np
+from PIL import Image
+
+from fr5lab.experiments.kinematics import compare
+from fr5lab.experiments.kinematics.theory import joint_center_table
+from fr5lab.plotting import kinematics, style
+from fr5lab.trajectory import cycloidal_trajectory
+
+START = (6.545, -59.43, 35.74, -67.68, -85.87, -136.24)
+LAG_S = 0.07
+OFFSET_MM = 0.001
+
+
+def theory_table():
+    return joint_center_table(cycloidal_trajectory(START, (15.0, 0, 0, 0, 0, 0), 2.0))
+
+
+def delayed(table, lag_s):
+    """The same motion recorded lag_s later, with rest before and after as a measurement has."""
+    step = float(np.median(np.diff(table.time_s)))
+    pad = int(round(0.3 / step))
+    time_s = np.concatenate([table.time_s[0] - step * np.arange(pad, 0, -1), table.time_s,
+                             table.time_s[-1] + step * np.arange(1, pad + 1)]) + lag_s
+
+    def extend(values):
+        return np.concatenate([np.repeat(values[:1], pad, axis=0), values, np.repeat(values[-1:], pad, axis=0)])
+
+    still = {name: np.concatenate([np.zeros_like(getattr(table, name)[:pad]), getattr(table, name),
+                                   np.zeros_like(getattr(table, name)[:pad])])
+             for name in ("qd_deg_s", "velocities_mm_s", "omegas_rad_s", "qdd_deg_s2", "accelerations_mm_s2")}
+    return dataclasses.replace(table, time_s=time_s, q_deg=extend(table.q_deg), centers_mm=extend(table.centers_mm),
+                               **still)
+
+
+class ThreeWayTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.theory = theory_table()
+        cls.simulation = dataclasses.replace(cls.theory, centers_mm=cls.theory.centers_mm + OFFSET_MM)
+        cls.measured = delayed(cls.theory, LAG_S)
+
+    def test_errors_and_lag(self):
+        position = kinematics.three_way(self.theory, "position", "J4", self.simulation, [self.measured]).summary()
+        self.assertAlmostEqual(position["simulation_rms"], OFFSET_MM * np.sqrt(3), places=9)
+        self.assertAlmostEqual(position["lags_s"][0], LAG_S, places=3)
+        self.assertLess(position["measured_rms"][0], 0.01)
+        self.assertAlmostEqual(position["theory_peak"], 150.85, places=1)
+        velocity = kinematics.three_way(self.theory, "velocity", "J4", self.simulation, [self.measured]).summary()
+        self.assertEqual(velocity["simulation_rms"], 0.0)
+        self.assertLess(velocity["measured_rms"][0], 0.05)
+
+    def test_displacement_starts_at_zero(self):
+        data = kinematics.three_way(self.theory, "position", "J4")
+        self.assertEqual(data.magnitude(data.theory)[0], 0.0)
+
+    def test_figures_written_in_paper_size(self):
+        font_size = matplotlib.rcParams["font.size"]
+        with tempfile.TemporaryDirectory() as tmp:
+            summaries = kinematics.write_figures(Path(tmp), self.theory, "J4", self.simulation, [self.measured] * 3)
+            self.assertEqual([s["quantity"] for s in summaries], ["position", "velocity", "acceleration"])
+            for summary in summaries:
+                self.assertEqual(len(summary["measured_rms"]), 3)
+                with Image.open(summary["path"]) as image:
+                    self.assertEqual(image.size[0], int(style.FIGSIZE[0] * style.DPI))
+                    self.assertGreater(image.size[1], int(style.FIGSIZE[1] * style.DPI))
+        self.assertEqual(matplotlib.rcParams["font.size"], font_size, "paper_rc must not leak into global rcParams")
+
+    def test_theory_without_acceleration_or_platforms(self):
+        without = dataclasses.replace(self.theory, qdd_deg_s2=None, accelerations_mm_s2=None)
+        with tempfile.TemporaryDirectory() as tmp:
+            summaries = kinematics.write_figures(Path(tmp), without, "J3")
+            self.assertEqual([s["quantity"] for s in summaries], ["position", "velocity"])
+            self.assertIsNone(summaries[0]["simulation_rms"])
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()),
+                             ["J3_position_three_way.png", "J3_velocity_three_way.png"])
+
+    def test_compare_picks_simulation_and_fitted_measurement(self):
+        platforms = {"chrono": self.simulation, "actual": self.simulation, "actual_fit": self.measured}
+        with tempfile.TemporaryDirectory() as tmp:
+            summaries = compare.save_three_way_figures(Path(tmp), self.theory, platforms, "J4")
+            self.assertEqual(len(summaries), 3)
+            self.assertAlmostEqual(summaries[0]["lags_s"][0], LAG_S, places=3)
+            self.assertEqual(compare.save_three_way_figures(Path(tmp), self.theory, {}, "J4"), [])
+
+    def test_format_value(self):
+        self.assertEqual(kinematics.format_value(5.6e-5), "5.6×10⁻⁵")
+        self.assertEqual(kinematics.format_value(6.873), "6.87")
+        self.assertEqual(kinematics.format_value(float("nan")), "—")
+
+
+class StyleTest(unittest.TestCase):
+    def test_font_list_is_an_explicit_family(self):
+        params = style.rc_params()
+        self.assertIsInstance(params["font.family"], list)
+        self.assertEqual(params["font.family"][-1], "DejaVu Serif")
+        self.assertEqual(params["axes.labelsize"], 21)
+        self.assertEqual(params["xtick.labelsize"], 19)
+
+    def test_legend_cleared_on_log_axis(self):
+        with style.paper_rc():
+            fig, ax = style.new_figure()
+            time_s = np.linspace(0, 2, 200)
+            ax.plot(time_s, 10 ** (np.sin(time_s) + 1), label="曲线")
+            style.set_log_limits(ax, 10 ** (np.sin(time_s) + 1), headroom_decades=0.0)
+            legend = style.inside_legend(ax)
+            style.legend_clear_of_data(fig, ax, legend)
+            self.assertFalse(style.legend_overlaps_data(fig, ax, legend))
+
+
+if __name__ == "__main__":
+    unittest.main()

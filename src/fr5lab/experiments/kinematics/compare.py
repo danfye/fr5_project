@@ -4,6 +4,9 @@ Errors are taken at the theory samples: the platform table is interpolated there
 once as recorded and once shifted by its lag behind the theory (estimated from the
 joint angles), and the RMS and maximum of |platform - theory| are reported for the
 joint angles and for the target point's position, velocity and acceleration.
+The three-way figures (fr5lab.plotting.kinematics) show the target point's position,
+velocity and acceleration of the theory, the simulation and the lag-aligned measurement,
+one quantity per figure with its error against the theory.
 
 Rerun on existing CSVs:
 ``python3 -m fr5lab.experiments.kinematics.compare THEORY_CSV actual=ACTUAL_CSV [sim=SIM_CSV] --out DIR``.
@@ -24,6 +27,7 @@ import numpy as np
 
 from fr5lab.data import KinematicsTable, estimate_lag, interpolate, read_kinematics_csv, smooth_series, vector_errors
 from fr5lab.model import JOINT_NAMES, NUM_JOINTS
+from fr5lab.plotting import kinematics as three_way_plots
 
 COMPARISON_DIR = "comparison"
 ERRORS_CSV = "errors.csv"
@@ -33,6 +37,9 @@ FILTERED_KINEMATICS_CSV = "actual_joint_centers_filtered.csv"
 ACCELERATION_PLOT = "acceleration_compare.png"
 DEFAULT_SMOOTH_WINDOW = 15
 ERROR_HEADER = ["platform", "alignment", "shift_s", "quantity", "unit", "rms", "max", "samples"]
+# Platform keys written by run.generate_comparison_results; the fitted measurement is preferred.
+SIMULATION_KEYS = ("chrono", "sim")
+MEASUREMENT_KEYS = ("actual_fit", "actual")
 _COLORS = ("#d62728", "#2ca02c", "#9467bd")
 
 
@@ -167,6 +174,21 @@ def save_acceleration_plot(path: Path, theory: KinematicsTable, platforms: Mappi
     plt.close(fig)
 
 
+def save_three_way_figures(output_dir: Path, theory: KinematicsTable, platforms: Mapping[str, KinematicsTable],
+                           point: str = "J4") -> List[Dict]:
+    """Position, velocity and acceleration of ``point``: theory, simulation and measurement with their errors.
+
+    The simulation is the first of SIMULATION_KEYS present, the measurement the first of
+    MEASUREMENT_KEYS present (the local-fit table when the run wrote one). Nothing is drawn
+    when neither exists.
+    """
+    simulation = next((platforms[key] for key in SIMULATION_KEYS if key in platforms), None)
+    measured = [platforms[key] for key in MEASUREMENT_KEYS if key in platforms][:1]
+    if simulation is None and not measured:
+        return []
+    return three_way_plots.write_figures(output_dir, theory, point, simulation, measured)
+
+
 def write_comparison(
     output_dir: Path,
     theory: KinematicsTable,
@@ -183,6 +205,7 @@ def write_comparison(
     write_errors(output_dir, rows)
     save_comparison_plots(output_dir, theory, platforms, smooth_window)
     save_acceleration_plot(output_dir / ACCELERATION_PLOT, theory, platforms, point)
+    three_way = save_three_way_figures(output_dir, theory, platforms, point)
     lags: Dict[str, Optional[float]] = {label: None for label in platforms}
     lags.update({row["platform"]: row["shift_s"] for row in rows if row["alignment"] == "对齐滞后"})
     lines = ["理论与平台运动学对比", ""] + [f"{label} CSV: {path}" for label, path in sources.items()]
@@ -191,7 +214,11 @@ def write_comparison(
     lines += [
         f"误差表: {output_dir / ERRORS_MARKDOWN}",
         f"{point} 加速度对比图: {output_dir / ACCELERATION_PLOT}（平台曲线不另做平滑）",
-        "说明：图中平台曲线按记录的时间画出，没有平移；误差表同时给出未对齐和对齐滞后两种结果。",
+    ]
+    lines += [f"{point} 三方对照图（{summary['quantity']}；实测按估计的滞后对齐，下栏为对理论的误差）: {summary['path']}"
+              for summary in three_way]
+    lines += [
+        "说明：除三方对照图外，图中平台曲线按记录的时间画出，没有平移；误差表同时给出未对齐和对齐滞后两种结果。",
         f"说明：平台曲线的平滑线为 {smooth_window} 点移动平均，只用于显示。",
     ]
     (output_dir / "metadata.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")

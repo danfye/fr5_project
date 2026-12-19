@@ -8,7 +8,9 @@ python3 docs/figures/make_internal_figures.py  # 内部分析用图，并打印�
 python3 docs/figures/build_formal_docx.py       # 由总纲 md 重新生成正式 docx，并读回核对
 ```
 
-依赖都在 `src/sim/requirements.txt` 里（numpy、matplotlib、Pillow、pybullet），内部图另用 scipy，生成 docx 另用 python-docx。这两个只是文档工具，不在依赖文件里，需要时自行安装。中文字体用系统的 Noto Sans CJK，缺字体时退回 WenQuanYi 或 DejaVu。
+依赖都在 `src/sim/requirements.txt` 里（numpy、matplotlib、Pillow、pybullet），内部图另用 scipy，生成 docx 另用 python-docx。这两个只是文档工具，不在依赖文件里，需要时自行安装。
+
+曲线图（内部分析用图和正式总纲的图 5）按课题组 SPH-ANCF 论文的曲线风格画，样式在 `src/fr5lab/plotting/style.py`：8 × 6 in、300 dpi、固定坐标框，Times 类粗体衬线字体（中文逐字退回 Noto Serif CJK），坐标轴标签和图例 21 pt、刻度 19 pt，线宽 2.6，点状浅灰网格，图例在坐标框内且不压数据。理论为黑色虚线，仿真为蓝色实线加实心圆，实测为橙色虚线加空心方块。含中文的标签不用 `$…$` 公式（matplotlib 的公式排版不会退回中文字体），符号直接用 Unicode（|a|、mm/s²、×10⁻⁵）。三方对照图由 `src/fr5lab/plotting/kinematics.py` 生成，运行结果的 `comparison/` 和桌面软件用同一份代码。正式指导书的示意图（结构、静力学、动力学、软件流程）不是曲线图，仍用无衬线中文字体。
 
 ## 正式指导书用图
 
@@ -26,14 +28,14 @@ python3 docs/figures/build_formal_docx.py       # 由总纲 md 重新生成正�
 
 ## 内部分析用图
 
-由 `make_internal_figures.py` 只从 `work/verified/real_arm_20261219/` 与 `fr5lab` 生成，嵌在 `docs/experiments/理论仿真实测物理量参考.md`（图 4-1～4-4）与 `docs/hardware/FR5实机物理量手册.md`（图 2-1、2-2）；`accel_three_way_j4.png` 也作为结果示例放在正式总纲（图 5）。脚本先核对 `trajectory.txt` 与重建的摆线轨迹一致，再作图。
+由 `make_internal_figures.py` 只从 `work/verified/real_arm_20261219/` 与 `fr5lab` 生成，嵌在 `docs/experiments/理论仿真实测物理量参考.md`（图 4-1a～c、4-2～4-4）与 `docs/hardware/FR5实机物理量手册.md`（图 2-1、2-2）；`kinematics_j4_acceleration_three_way.png` 也作为结果示例放在正式总纲（图 5）。脚本先核对 `trajectory.txt` 与重建的摆线轨迹一致，再作图。
 
 | 图 | 内容 | 数据 |
 |---|---|---|
-| `accel_three_way_j4.png` | J1 摆线 +15°/2 s 时 J4 中心加速度：理论（基点法）、Chrono、实测 r1–r6（关节角 ±144 ms 局部二次拟合、按滞后对齐），以及直接两次差分；下栏为逐时刻误差 | `accel_j1_cycloid_r1..r6/actual_state_20004.csv`；Chrono 用 `src/sim/chrono_solve.py` 现算，不可用时省略 |
+| `kinematics_j4_position_three_way.png`、`kinematics_j4_velocity_three_way.png`、`kinematics_j4_acceleration_three_way.png` | J1 摆线 +15°/2 s 时 J4 中心的位移 \|Δr\|、速度 \|v\|、加速度 \|a\|，每个量一张图：上栏理论（基点法）、Chrono、实测 r1–r6 的均值与范围（±144 ms 局部二次拟合、按滞后对齐），下栏为对理论的误差（对数坐标），图例给 RMS | `accel_j1_cycloid_r1..r6/actual_state_20004.csv`；Chrono 用 `src/sim/chrono_solve.py` 现算，不可用时省略 |
 | `accel_fit_window_sweep.png` | 拟合半窗 0–240 ms 的误差 RMS：对理论（偏差 + 噪声）与对同样滤波的理论（只含噪声） | `accel_j1_cycloid_check_r1-6/acceleration_check.csv` |
 | `sampling_time_jitter.png` | 关节角对 ±48 ms 局部二次拟合的残差随角速度线性增大，折算的采样时刻偏差分布 | r1–r6 状态 CSV |
 | `lag_model.png` | 指令到实测 q<sub>1</sub> 的滞后：纯延时与“延时 + 一阶低通”两种模型的残差 | r1–r6 的 `trajectory.txt` 与状态 CSV |
 | `controller_time_steps.png` | 20004 相邻帧的控制器时间间隔（6/12 ms 台阶）与 PC 接收间隔（约 10 ms） | `state_capture_10s/state_20004.csv` |
 
-脚本打印的数值（2026-12-19 生成）：J4 加速度对理论 RMS 8.5/8.3/8.5/8.4/6.9/7.1 mm/s²（峰值 238），六次运行误差最小的半窗都是 144 ms；残差斜率 0.55 mdeg/(°/s)，折算采样时刻偏差 RMS 0.59 ms；纯延时残差 9.3–11.5 mdeg，延时 36–46 ms + 一阶低通 τ 27–35 ms 后为 6.9–8.2 mdeg；Chrono 与理论差 6 × 10⁻⁵ mm/s²。
+脚本打印的数值（2026-12-19 生成）：J4 对理论的误差 RMS，位置 0.091–0.136 mm、速度 1.25–1.42 mm/s、加速度 6.87–8.54 mm/s²（峰值 238）；Chrono 对理论 2.0 × 10⁻⁵ mm、2.4 × 10⁻⁶ mm/s、5.6 × 10⁻⁵ mm/s²；滞后 68–77 ms；六次运行误差最小的半窗都是 144 ms；残差斜率 0.55 mdeg/(°/s)，折算采样时刻偏差 RMS 0.59 ms；纯延时残差 9.3–11.5 mdeg，延时 36–46 ms + 一阶低通 τ 27–35 ms 后为 6.9–8.2 mdeg。
