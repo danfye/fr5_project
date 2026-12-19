@@ -34,7 +34,7 @@
 │   ├── sim/                  虚拟仿真：simulate.py、Chrono 模型与运动学求解（chrono_solve.py）、渲染、碰撞、单元测试
 │   │   ├── assets/           STL 网格、geometry.json；step/ 为原始 STEP 模型
 │   │   └── vendor/chrono8/   随仓库分发的 Project Chrono 8.0 最小运行库（BSD-3-Clause）
-│   ├── web/                  8094 实验页面（app.py 为服务入口，templates/、static/、assets/）
+│   ├── web/                  8094 实验页面：app.py 为服务入口，fr5web/ 为服务端包，templates/、static/、assets/ 为页面
 │   └── launcher/             启动器 fr5_launcher.py（check / start / stop / status / logs）
 ├── scripts/                  启停与安装脚本：start_web.sh / stop_web.sh、systemd 用户服务模板、install_robot_sdk.sh、build_chrono8_runtime.sh
 ├── tests/                    仓库级测试：fr5lab 单元测试、模型/轨迹黄金值、theory-only 输出、8094 接口契约
@@ -112,7 +112,7 @@ python3 -m fr5lab.experiments.kinematics.run --help
 python3 src/launcher/fr5_launcher.py check
 ```
 
-`tests/` 共 105 项：fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，摆线轨迹，ServoJ 逐步速度检查，局部多项式拟合与实测加速度检查，文件读写，数据记录表的手算对照，理论与平台的滞后和误差，`--chrono` 的对比、失败处理和参数冲突，20004 分帧与读取、按控制器时间的实测运动学、ServoJ 定时与停顿，用本地虚拟控制器跑通的 full 模式流程，SDK 补丁的有限重试与超时，均不需要机械臂），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，含理论与仿真的显式关联、实机开关和重启后恢复，约 15 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 18 项单元测试，其中 Chrono 求解 7 项（与基点法理论对照、快速运动、大位姿、不收敛报错、命令行输出）；未能导入 PyChrono 时 8 项 Chrono 测试跳过（`tests/` 中 1 项）。
+`tests/` 共 109 项：fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，摆线轨迹，ServoJ 逐步速度检查，局部多项式拟合与实测加速度检查，文件读写，数据记录表的手算对照，理论与平台的滞后和误差，`--chrono` 的对比、失败处理和参数冲突，20004 分帧与读取、按控制器时间的实测运动学、ServoJ 定时与停顿，用本地虚拟控制器跑通的 full 模式流程，SDK 补丁的有限重试与超时，网页任务命令与实机开关，均不需要机械臂），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，含理论与仿真的显式关联、实机开关和重启后恢复，约 15 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 18 项单元测试，其中 Chrono 求解 7 项（与基点法理论对照、快速运动、大位姿、不收敛报错、命令行输出）；未能导入 PyChrono 时 8 项 Chrono 测试跳过（`tests/` 中 1 项）。
 `src/robot/` 里的脚本是实机工具（只读探针、冒烟测试、MoveJ），不属于单元测试，不要在未连接并清空工作空间的机械臂时运行。
 
 ## 依赖
