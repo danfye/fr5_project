@@ -44,7 +44,7 @@ from fr5lab.model import JOINT_NAMES, NUM_JOINTS
 THEORY_CSV = "theoretical_joint_centers.csv"
 MEASURED_CSV = "actual_joint_centers_and_velocities.csv"  # measured.KINEMATICS_CSV
 STATE_CSV = "actual_state_20004.csv"  # measured.STATE_CSV
-DEFAULT_WINDOWS_MS = (0, 24, 36, 48, 72, 96)
+DEFAULT_WINDOWS_MS = (0, 48, 96, 144, 192, 240)
 
 
 def point_acceleration(table: KinematicsTable, joint: int, half_window_s: float) -> np.ndarray:

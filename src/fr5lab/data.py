@@ -18,8 +18,11 @@ import numpy as np
 from fr5lab.model import JOINT_NAMES, NUM_JOINTS, forward_kinematics
 from fr5lab.rigid_body import link_angular_velocities
 
-# Half-width of the local fit for measured accelerations (see local_polynomial_fit).
-FILTER_HALF_WINDOW_S = 0.048
+# Half-width of the local fit for measured accelerations (see local_polynomial_fit). On the real
+# arm (2026-12-19) each joint-angle reading is taken up to about 1 ms off its controller timestamp
+# (0.6 ms RMS, broadband), so the noise grows with joint speed; for the J1 cycloid (+15 deg in
+# 2 s) the error against theory was smallest at 0.144 s: 8.5 mm/s^2 RMS against 55-62 at 0.048 s.
+FILTER_HALF_WINDOW_S = 0.144
 
 
 def central_difference(values: np.ndarray, time_s: np.ndarray) -> np.ndarray:

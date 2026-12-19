@@ -31,7 +31,12 @@ from fr5lab.robot import arm as robot_arm
 from fr5lab.robot import config
 from fr5lab.robot.state import FRAME_BYTES, StateReader
 
-# (label, method name, positional args) -- query methods only.
+# (label, method name, positional args) -- query methods only. The SDK runs with its own 20004
+# thread off (fr5lab.robot.arm.connect), so queries that only read that cache are left out:
+# fault codes, e-stop, safety stop, program state, queue length, joint acceleration, driver
+# torque and temperature, and the current tool/work frames come from the 20004 frames below.
+# (GetRobotErrorCode, GetMotionQueueLength and GetProgramState of SDK 2.2.4 also fail without
+# the cache: their RPC fallback reads an undefined ``flag``.)
 QUERIES = [
     ("controller_ip", "GetControllerIP", ()),
     ("sdk_com_state", "GetSDKComState", ()),
@@ -39,18 +44,12 @@ QUERIES = [
     ("software_version", "GetSoftwareVersion", ()),
     ("firmware_version", "GetFirmwareVersion", ()),
     ("hardware_version", "GetHardwareversion", ()),
-    ("robot_error_code", "GetRobotErrorCode", ()),
     ("safety_code", "GetSafetyCode", ()),
-    ("emergency_stop_state", "GetRobotEmergencyStopState", ()),
-    ("safety_stop_state", "GetSafetyStopState", ()),
     ("in_drag_teach", "IsInDragTeach", ()),
     ("motion_done", "GetRobotMotionDone", ()),
-    ("motion_queue_length", "GetMotionQueueLength", ()),
-    ("program_state", "GetProgramState", ()),
     ("realtime_state_period", "GetRobotRealtimeStateSamplePeriod", ()),
     ("joint_pos_deg", "GetActualJointPosDegree", ()),
     ("joint_speed_deg_s", "GetActualJointSpeedsDegree", ()),
-    ("joint_acc_deg_s2", "GetActualJointAccDegree", ()),
     ("tcp_pose", "GetActualTCPPose", ()),
     ("flange_pose", "GetActualToolFlangePose", ()),
     ("tcp_num", "GetActualTCPNum", ()),
@@ -58,11 +57,7 @@ QUERIES = [
     ("tcp_speed", "GetActualTCPSpeed", ()),
     ("tcp_composite_speed", "GetActualTCPCompositeSpeed", ()),
     ("joint_torques", "GetJointTorques", ()),
-    ("joint_driver_torque", "GetJointDriverTorque", ()),
-    ("joint_driver_temperature", "GetJointDriverTemperature", ()),
     ("joint_soft_limit_deg", "GetJointSoftLimitDeg", ()),
-    ("cur_tool_coord", "GetCurToolCoord", ()),
-    ("cur_wobj_coord", "GetCurWObjCoord", ()),
     ("target_payload", "GetTargetPayload", ()),
     ("target_payload_cog", "GetTargetPayloadCog", ()),
     ("install_angle", "GetRobotInstallAngle", ()),
@@ -200,6 +195,9 @@ def main() -> int:
             report["connected"] = bool(getattr(robot, "is_connect", False))
             report["queries"] = run_queries(robot)
             report["state_20004"] = sample_state(reader, args.seconds, out_dir / "state_20004.csv")
+            last = reader.latest()
+            report["state_line"] = robot_arm.describe(last)
+            report["motion_blockers"] = robot_arm.blocking_reasons(last)
         finally:
             robot.CloseRPC()
 
@@ -213,6 +211,8 @@ def main() -> int:
     for label, item in report["queries"].items():
         print(f"{label:28s} {item.get('result', item.get('error'))}")
     print("state_20004:", {k: v for k, v in report["state_20004"].items() if k != "last"})
+    print("20004 状态:", report["state_line"])
+    print("运动前须处理:", "；".join(report["motion_blockers"]) or "无")
     print("status_8083:", report.get("status_8083"))
     print("report:", out_dir / "probe.json")
     return 0

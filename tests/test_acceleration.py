@@ -20,6 +20,7 @@ import numpy as np
 
 from _support import REPO_ROOT, read_numeric_csv
 from fr5lab.data import (
+    FILTER_HALF_WINDOW_S,
     KinematicsTable,
     central_difference,
     filtered_kinematics,
@@ -35,6 +36,8 @@ START = [6.545, -59.43, 35.74, -67.68, -85.87, -136.24]
 DELTA_J1, DURATION = 15.0, 2.0
 ENCODER_STEP_DEG = 0.000217
 LAG_S = 0.03
+# Each reading is taken up to 1 ms off its controller timestamp (real arm 2026-12-19: 0.6 ms RMS).
+SAMPLE_JITTER_S = 0.001
 
 
 def cycloid(t):
@@ -59,7 +62,8 @@ def synthetic_run(run_dir: Path, theory_dir: Path, seed: int) -> KinematicsTable
     shutil.copy(theory_dir / acceleration_check.THEORY_CSV, run_dir)
     rng = np.random.default_rng(seed)
     t_all = controller_times(DURATION)
-    q_all = np.round(cycloid(t_all - LAG_S) / ENCODER_STEP_DEG) * ENCODER_STEP_DEG
+    jitter = rng.uniform(-SAMPLE_JITTER_S, SAMPLE_JITTER_S, len(t_all))
+    q_all = np.round(cycloid(t_all + jitter - LAG_S) / ENCODER_STEP_DEG) * ENCODER_STEP_DEG
     q_all += rng.normal(0, 5e-5, (len(t_all), 6))
     t, q = t_all[t_all >= 0], q_all[t_all >= 0]
     poses = [forward_kinematics(row) for row in q]
@@ -214,7 +218,7 @@ class AccelerationCheckTest(unittest.TestCase):
         truth = np.array([np.interp(theory_t[inside], fine, reference[:, k]) for k in range(3)]).T
         raw = np.linalg.norm(measured.accelerations_mm_s2[inside, 3] - truth, axis=1)
         fitted = np.linalg.norm(filtered_kinematics(measured).accelerations_mm_s2[inside, 3] - truth, axis=1)
-        self.assertLess(np.sqrt(np.mean(fitted**2)), 4.0)
+        self.assertLess(np.sqrt(np.mean(fitted**2)), 8.0)  # real arm: 8.3-8.5 mm/s^2 including its own deviations
         self.assertGreater(np.sqrt(np.mean(raw**2)), 2 * np.sqrt(np.mean(fitted**2)))
 
     def test_report_on_two_runs(self):
@@ -232,13 +236,16 @@ class AccelerationCheckTest(unittest.TestCase):
         self.assertEqual(len(rows), 2 * len(acceleration_check.DEFAULT_WINDOWS_MS))
         for row in rows:
             self.assertAlmostEqual(row["lag_s"], LAG_S, delta=0.004)
-        fit48 = [row for row in rows if row["half_window_ms"] == 48]
+        default_ms = round(FILTER_HALF_WINDOW_S * 1e3)
+        fitted_rows = [row for row in rows if row["half_window_ms"] == default_ms]
+        narrow = [row for row in rows if row["half_window_ms"] == 48]
         raw = [row for row in rows if row["half_window_ms"] == 0]
-        for fitted, plain in zip(fit48, raw):
-            self.assertLess(fitted["rms_vs_theory"], 3.0)
-            self.assertLess(fitted["rms_vs_same_filter"], 2.0)
+        for fitted, short, plain in zip(fitted_rows, narrow, raw):
+            # Real arm, J1 cycloid: 8.3-8.5 mm/s^2 RMS at 144 ms, 55-62 at 48 ms, 390-480 unfitted.
+            self.assertLess(fitted["rms_vs_theory"], 12.0)
             self.assertLessEqual(fitted["rms_vs_same_filter"], fitted["rms_vs_theory"])
-            self.assertGreater(plain["rms_vs_theory"], 3 * fitted["rms_vs_theory"])
+            self.assertGreater(short["rms_vs_theory"], 2 * fitted["rms_vs_theory"])
+            self.assertGreater(plain["rms_vs_theory"], 10 * fitted["rms_vs_theory"])
         report = (out / "acceleration_check.md").read_text(encoding="utf-8")
         self.assertIn("## 各次运行之间", report)
         self.assertIn("控制器 actual_qdd", report)
@@ -246,12 +253,13 @@ class AccelerationCheckTest(unittest.TestCase):
         windows_s = [window / 1e3 for window in acceleration_check.DEFAULT_WINDOWS_MS]
         results = [acceleration_check.check_run(run, "J4", windows_s) for run in runs]
         spread = {row["half_window_ms"]: row for row in acceleration_check.run_spread(results, windows_s, "J4")}
-        self.assertTrue(0 < spread[48]["spread_rms"] < 2.0)
+        self.assertTrue(0 < spread[144]["spread_rms"] < 6.0)
+        self.assertLess(spread[144]["spread_rms"], spread[96]["spread_rms"])
         self.assertLess(spread[96]["spread_rms"], spread[48]["spread_rms"])
         self.assertLess(spread[48]["spread_rms"], spread[0]["spread_rms"])
         audit = {row["estimate"]: row for row in results[0]["joints"] if row["joint"] == "J1"}
-        fitted, controller = audit["关节角拟合 ±48 ms"], audit["控制器 actual_qdd"]
-        self.assertLess(fitted["rms"], 0.5)
+        fitted, controller = audit[f"关节角拟合 ±{default_ms} ms"], audit["控制器 actual_qdd"]
+        self.assertLess(fitted["rms"], 1.0)
         self.assertLess(fitted["rms"], controller["rms"])
         self.assertLess(controller["rms"], 5.0)
         self.assertTrue(0 < fitted["still_std"] < 0.5)  # the arm stands still after the motion

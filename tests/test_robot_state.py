@@ -352,13 +352,17 @@ class ServoPacingTest(unittest.TestCase):
 
 
 class _VirtualController:
-    """Streams 20004 frames every 8 ms; the joints follow the last ServoJ, whose id is servoJCmdNum.
+    """Streams 20004 frames every 8 ms; the joints follow the last ServoJ.
 
-    With ``silent_after_id`` the stream stops (connection left open) once that ServoJ id arrives.
+    ``servoJCmdNum`` counts every ServoJ received since power-up (-1 before the first) and is
+    not reset between servo sessions, like the real controller; ``start_id`` is its value
+    when the run starts. With ``silent_after_id`` the stream stops (connection left open) once
+    the ServoJ with that index in this run arrives.
     """
 
-    def __init__(self, silent_after_id=None):
-        self.q, self.last_id, self.silent_after_id = list(Q_START), 0, silent_after_id
+    def __init__(self, silent_after_id=None, start_id=-1):
+        self.q, self.silent_after_id = list(Q_START), silent_after_id
+        self.start_id = self.last_id = start_id
         self.closed = threading.Event()
         self.listener = socket.socket()
         self.listener.bind(("127.0.0.1", 0))
@@ -372,7 +376,7 @@ class _VirtualController:
         try:
             with conn:
                 while not self.closed.is_set():
-                    if self.silent_after_id is not None and self.last_id >= self.silent_after_id:
+                    if self.silent_after_id is not None and self.last_id - self.start_id - 1 >= self.silent_after_id:
                         self.closed.wait()
                         break
                     stamp = T0 + timedelta(milliseconds=int((time.monotonic() - start) * 1000))
@@ -421,7 +425,8 @@ class _VirtualArm:
     def ServoJ(self, joints, axis_pos, cmdT, id, cmdType):
         if id == self.terminate_at:
             raise kinematics_run.Terminated("收到 SIGTERM，实验被停止")
-        self.controller.q, self.controller.last_id = list(joints), id
+        self.controller.q = list(joints)
+        self.controller.last_id += 1
         return 0
 
     def ServoMoveEnd(self, cmdType):
@@ -446,8 +451,9 @@ def _reader_on_port(port):
 class MotionRunTest(unittest.TestCase):
     POINTS = 60
 
-    def run_motion(self, silent_after_id=None, skip_start_move=False, start_offset_deg=0.0, **arm_options):
-        controller = _VirtualController(silent_after_id)
+    def run_motion(self, silent_after_id=None, skip_start_move=False, start_offset_deg=0.0, start_id=-1,
+                   **arm_options):
+        controller = _VirtualController(silent_after_id, start_id)
         controller.q[2] += start_offset_deg
         arm = _VirtualArm(controller, **arm_options)
         trajectory = np.linspace(Q_START, np.add(Q_START, [0, 1, 0, 0, 0, 0]), self.POINTS)
@@ -471,6 +477,7 @@ class MotionRunTest(unittest.TestCase):
         self.assertTrue(arm.closed)
         self.assertEqual(len(result.send_times), self.POINTS)
         self.assertEqual(result.last_servoj_id(), self.POINTS - 1)
+        self.assertEqual(result.servoj_received(), self.POINTS)
         self.assertIsNone(result.servoj_mismatch())
         self.assertIsNotNone(result.origin)
         np.testing.assert_allclose(result.endpoint_errors, 0.0, atol=1e-9)
@@ -534,6 +541,15 @@ class MotionRunTest(unittest.TestCase):
         self.assertTrue(arm.closed)
         self.assertEqual(len(result.send_times), 21)
         self.assertLess(time.monotonic() - started, 2.0)  # the 0.5 s recording tail is skipped
+
+    def test_servoj_count_continues_from_an_earlier_session(self):
+        # The controller does not reset servoJCmdNum between runs (750 -> 1001 on the real arm).
+        result, _ = self.run_motion(start_id=750)
+        self.assertIsNone(result.error_message)
+        self.assertEqual(result.last_servoj_id(), 750 + self.POINTS)
+        self.assertEqual(result.servoj_received(), self.POINTS)
+        self.assertIsNone(result.servoj_mismatch())
+        self.assertIn(f"750 → {750 + self.POINTS}", result.servo_timing())
 
     def test_reader_dying_mid_run_fails_the_run(self):
         result, _ = self.run_motion(silent_after_id=10)

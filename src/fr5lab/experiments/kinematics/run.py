@@ -72,7 +72,6 @@ THEORY_DESCRIPTION = "基点法（实验指导书 v14 式 4.2-1c、4.2-9），�
 TRAJECTORY_RATES_FILE = "trajectory_rates.csv"
 # The arm follows the last ServoJ point for about 0.2 s; keep recording that long and more.
 RECORD_TAIL_S = 0.5
-PARALLEL_8083_CSV = "actual_8083_joint_angles.csv"
 CHRONO_SOLVER = PROJECT_ROOT / "src" / "sim" / "chrono_solve.py"
 CHRONO_CSV = "chrono_joint_centers.csv"  # chrono_solve.CSV_NAME; that module needs Chrono to import
 CHRONO_TIMEOUT_S = 600.0
@@ -145,7 +144,6 @@ class ExperimentConfig:
     accel_window_s: float = FILTER_HALF_WINDOW_S
     wait_for_start_file: Optional[Path] = None
     wait_timeout: float = 30.0
-    parallel_8083: bool = False
     chrono: bool = False
     # What the Chrono solve did: its summary line, or why it failed.
     chrono_status: Optional[str] = None
@@ -169,18 +167,30 @@ class MotionResult:
     # Stopped by SIGTERM (8094 Stop) or Ctrl+C: the outputs are kept to what is quick to write.
     terminated: bool = False
     cleanup_errors: List[str] = field(default_factory=list)
-    parallel_8083_csv: Optional[Path] = None
 
     def last_servoj_id(self) -> Optional[int]:
         """Id of the last ServoJ the controller received (``servoJCmdNum`` of the last frame)."""
         return int(self.frames[-1].pkg.servoJCmdNum) if self.frames else None
 
-    def servoj_mismatch(self) -> Optional[str]:
-        """Warning when the controller did not receive the last ServoJ that was sent (ids 0..n-1)."""
+    def servoj_received(self) -> Optional[int]:
+        """How many ServoJ the controller counted during this run.
+
+        ``servoJCmdNum`` is -1 after power-up and is not reset by ServoMoveEnd/ServoMoveStart:
+        it keeps counting across servo sessions (real arm 2026-12-19: 750 -> 1001 -> 1252 for
+        runs of 251 points), so the count is the last value minus the value at the origin frame.
+        """
         last_id = self.last_servoj_id()
-        if not self.send_times or last_id is None or last_id == len(self.send_times) - 1:
+        if last_id is None or self.origin is None:
             return None
-        return f"控制器最后收到的 ServoJ 编号是 {last_id}，发送的最后一个编号是 {len(self.send_times) - 1}"
+        return last_id - int(self.origin.pkg.servoJCmdNum)
+
+    def servoj_mismatch(self) -> Optional[str]:
+        """Warning when the controller did not count every ServoJ that was sent."""
+        received = self.servoj_received()
+        if not self.send_times or received is None or received == len(self.send_times):
+            return None
+        return (f"控制器的 ServoJ 编号从 {int(self.origin.pkg.servoJCmdNum)} 变为 {self.last_servoj_id()}，"
+                f"只计入 {received} 个，发送了 {len(self.send_times)} 个")
 
     def servo_timing(self) -> str:
         """Spacing of the ServoJ calls on the PC, stalls, and the last id the controller received."""
@@ -194,9 +204,10 @@ class MotionResult:
         if self.servo_stalls:
             delay_ms = sum(seconds for _, seconds in self.servo_stalls) * 1000
             text += f"；调用卡顿超过一个周期 {len(self.servo_stalls)} 次，之后的点共顺延 {delay_ms:.1f} ms"
-        last_id = self.last_servoj_id()
-        if last_id is not None:
-            text += f"；控制器最后收到的 ServoJ 编号 {last_id}"
+        received = self.servoj_received()
+        if received is not None:
+            text += (f"；控制器的 ServoJ 编号 {int(self.origin.pkg.servoJCmdNum)} → {self.last_servoj_id()}"
+                     f"（计入 {received} 个）")
         return text
 
 
@@ -381,11 +392,6 @@ def build_parser() -> argparse.ArgumentParser:
         "没有实测时数据记录表的平台列取仿真值。Chrono 需要 Linux x86_64、glibc ≥ 2.17、CPython 3.12，失败只给出警告。",
     )
     parser.add_argument(
-        "--parallel-8083",
-        action="store_true",
-        help="同时用旧的 8083 采集器记录关节角，只用于阶段 3 的一次并行核对。",
-    )
-    parser.add_argument(
         "--smooth-window",
         type=int,
         default=None,
@@ -435,7 +441,6 @@ def collect_config(args: argparse.Namespace) -> ExperimentConfig:
         accel_window_s=args.accel_window,
         wait_for_start_file=args.wait_for_start_file.expanduser() if args.wait_for_start_file else None,
         wait_timeout=args.wait_timeout,
-        parallel_8083=args.parallel_8083,
         chrono=args.chrono,
         point=args.point,
         table_time=args.table_time,
@@ -624,7 +629,6 @@ def execute_motion_and_collect(config: ExperimentConfig, trajectory: np.ndarray)
     reader = None
     arm = None
     live_writer = None
-    collector_8083 = None
     record_start = 0
     servo_started = False
 
@@ -659,11 +663,6 @@ def execute_motion_and_collect(config: ExperimentConfig, trajectory: np.ndarray)
         robot_arm.check_start_pose(ready, trajectory[0])
         live_writer = LiveSpeedWriter(reader, config.output_dir / LIVE_SPEED_JSON)
         live_writer.start()
-        if config.parallel_8083:
-            from fr5lab.robot.legacy_8083 import ActualJointCollector
-
-            collector_8083 = ActualJointCollector(config.robot_ip)
-            collector_8083.start()
         record_start = reader.mark()
         # Set first: a start call that raises may still have opened the servo session.
         servo_started = True
@@ -677,7 +676,7 @@ def execute_motion_and_collect(config: ExperimentConfig, trajectory: np.ndarray)
     finally:
         with deferred_signals() as received:
             try:
-                _clean_up_motion(config, trajectory, result, arm, servo_started, live_writer, collector_8083)
+                _clean_up_motion(config, trajectory, result, arm, servo_started, live_writer)
             finally:
                 if reader is not None:
                     reader.stop()
@@ -697,7 +696,7 @@ def execute_motion_and_collect(config: ExperimentConfig, trajectory: np.ndarray)
     return result
 
 
-def _clean_up_motion(config, trajectory, result, arm, servo_started, live_writer, collector_8083) -> None:
+def _clean_up_motion(config, trajectory, result, arm, servo_started, live_writer) -> None:
     """End the servo session and release everything; each step runs even if an earlier one fails."""
     from fr5lab.robot import arm as robot_arm
 
@@ -723,14 +722,6 @@ def _clean_up_motion(config, trajectory, result, arm, servo_started, live_writer
         time.sleep(RECORD_TAIL_S)
     if live_writer is not None:
         attempt("停止实时速度文件", live_writer.stop)
-    if collector_8083 is not None:
-        from fr5lab.robot.legacy_8083 import write_samples
-
-        attempt("停止 8083 采集", collector_8083.stop)
-        if result.origin is not None:
-            path = config.output_dir / PARALLEL_8083_CSV
-            attempt("写入 8083 记录", lambda: write_samples(path, collector_8083, result.origin.pc_time_s))
-            result.parallel_8083_csv = path if path.exists() else None
     if arm is not None:
         angles = attempt("读取最终关节角", lambda: robot_arm.read_joint_positions(arm))
         if angles is not None:
@@ -924,11 +915,10 @@ def write_metadata(
                 "实机结果",
                 f"实测采样: {SAMPLING_DESCRIPTION}",
                 f"20004 原始数据: {config.output_dir / STATE_CSV if motion_result.frames else '(未生成)'}",
-                f"20004 帧数（含 ServoMoveStart 前和结束后 {RECORD_TAIL_S} s）: {len(motion_result.frames)}",
+                f"20004 帧数（ServoMoveStart 起，含最后一个点之后 {RECORD_TAIL_S} s）: {len(motion_result.frames)}",
                 f"20004 读取统计: {motion_result.stream_stats}",
                 f"零点控制器时间: {motion_result.origin.controller_time if motion_result.origin else '(未发出 ServoJ)'}",
                 f"ServoJ 发送: {motion_result.servo_timing()}",
-                f"8083 并行记录: {motion_result.parallel_8083_csv or '(未启用)'}",
                 f"最终实际关节角: {motion_result.final_joint_angles}",
                 f"目标终点: {trajectory[-1].tolist() if trajectory is not None else None}",
                 f"终点误差 actual-target deg: {motion_result.endpoint_errors}",
