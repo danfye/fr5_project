@@ -93,7 +93,7 @@ python3 -m fr5lab.experiments.kinematics.web_input \
   --start-times 0,0,0,0,0,0 --end-times 0,1,0,0,0,0 --duration 2
 ```
 
-结果默认写入 `work/运动学实验结果/`：理论 CSV 与图，以及指导书 §4.2 的数据记录表 `tables_4_2.md`（表 4.2-1～4.2-7，默认目标点 J4，`--point`、`--table-time` 可改）。加 `--chrono` 时再用 Chrono 8 求解同一轨迹，写出 `chrono_joint_centers.csv`，在 `comparison/` 中与理论对比，没有实测时数据记录表的平台列取仿真值；Chrono 需要 Linux x86_64、glibc ≥ 2.17、CPython 3.12，失败只给出警告。`run --profile cycloidal --total-time T` 生成加速度连续的摆线轨迹，用于加速度的理论-仿真-实测对照；实测结果另有局部二次拟合的 `actual_joint_centers_filtered.csv`（`--accel-window`，默认 ±48 ms），`comparison/acceleration_compare.png` 画出目标点加速度的各条曲线，`python3 -m fr5lab.experiments.kinematics.acceleration_check RUN_DIR...` 比较滤波窗口和重复运行（见[物理量参考](docs/experiments/理论仿真实测物理量参考.md)）。完整的复现步骤和基准值见[本机运行与复现手册](docs/sim_render/本机运行与复现手册.md)。
+结果默认写入 `work/运动学实验结果/`：理论 CSV 与图，以及指导书 §4.2 的数据记录表 `tables_4_2.md`（表 4.2-1～4.2-7，默认目标点 J4，`--point`、`--table-time` 可改）。加 `--chrono` 时再用 Chrono 8 求解同一轨迹，写出 `chrono_joint_centers.csv`，在 `comparison/` 中与理论对比，没有实测时数据记录表的平台列取仿真值；Chrono 需要 Linux x86_64、glibc ≥ 2.17、CPython 3.12，失败只给出警告。`run --profile cycloidal --total-time T` 生成加速度连续的摆线轨迹，用于加速度的理论-仿真-实测对照；实测结果另有局部二次拟合的 `actual_joint_centers_filtered.csv`（`--accel-window`，默认 ±144 ms，按 2026-12-19 实机结果选定），`comparison/acceleration_compare.png` 画出目标点加速度的各条曲线，`python3 -m fr5lab.experiments.kinematics.acceleration_check RUN_DIR...` 比较滤波窗口和重复运行（见[物理量参考](docs/experiments/理论仿真实测物理量参考.md)）。完整的复现步骤和基准值见[本机运行与复现手册](docs/sim_render/本机运行与复现手册.md)。
 
 ## 引擎与配置
 
@@ -112,7 +112,7 @@ python3 -m fr5lab.experiments.kinematics.run --help
 python3 src/launcher/fr5_launcher.py check
 ```
 
-`tests/` 共 109 项：fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，摆线轨迹，ServoJ 逐步速度检查，局部多项式拟合与实测加速度检查，文件读写，数据记录表的手算对照，理论与平台的滞后和误差，`--chrono` 的对比、失败处理和参数冲突，20004 分帧与读取、按控制器时间的实测运动学、ServoJ 定时与停顿，用本地虚拟控制器跑通的 full 模式流程，SDK 补丁的有限重试与超时，网页任务命令与实机开关，均不需要机械臂），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，含理论与仿真的显式关联、实机开关和重启后恢复，约 15 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 18 项单元测试，其中 Chrono 求解 7 项（与基点法理论对照、快速运动、大位姿、不收敛报错、命令行输出）；未能导入 PyChrono 时 8 项 Chrono 测试跳过（`tests/` 中 1 项）。
+`tests/` 共 110 项：fr5lab 单元测试（基点法与正运动学差分、手算结果对照，解析角速度，摆线轨迹，ServoJ 逐步速度检查，局部多项式拟合与实测加速度检查，文件读写，数据记录表的手算对照，理论与平台的滞后和误差，`--chrono` 的对比、失败处理和参数冲突，20004 分帧与读取、按控制器时间的实测运动学、ServoJ 定时与停顿、跨会话的 ServoJ 计数，用本地虚拟控制器跑通的 full 模式流程，SDK 补丁的有限重试与超时，网页任务命令与实机开关，均不需要机械臂），以及重构必须保持的行为——模型和轨迹黄金值、theory-only 输出与方案 1 基准、8094 网页接口契约（在空闲端口启动临时服务，含理论与仿真的显式关联、实机开关和重启后恢复，约 15 s，结束后删除写到 `work/` 的产物）。`src/sim` 有 18 项单元测试，其中 Chrono 求解 7 项（与基点法理论对照、快速运动、大位姿、不收敛报错、命令行输出）；未能导入 PyChrono 时 8 项 Chrono 测试跳过（`tests/` 中 1 项）。
 `src/robot/` 里的脚本是实机工具（只读探针、冒烟测试、MoveJ），不属于单元测试，不要在未连接并清空工作空间的机械臂时运行。
 
 ## 依赖

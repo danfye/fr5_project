@@ -11,6 +11,7 @@
 | `verified/additional_results/` | 补充包中的已确认模型关节中心结果 |
 | `verified/joint_check.png`、`verified/FR5仿真演示.mp4` | 关节检查图与仿真演示视频 |
 | `verified/real_arm_20261217/` | 2026-12-17 sjtu01 实机联调证据：只读探针、J1 小幅运动、J2 运动学实验（见目录内 README） |
+| `verified/real_arm_20261219/` | 2026-12-19 实机复测证据：20004 采样与 8083 并行核对、J1 摆线加速度 6 次及窗口检查、网页实机流程（见目录内 README） |
 | `remote_materials/` | 原开发机远程仿真的视频和截图（2026-11） |
 | `samples/` | 示例轨迹文件 |
 

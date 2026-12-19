@@ -1,0 +1,446 @@
+{
+  "ip": "192.168.58.2",
+  "sdk_version": "1.0.0",
+  "started": "2026-12-19T16:11:24",
+  "connected": true,
+  "queries": {
+    "controller_ip": {
+      "method": "GetControllerIP",
+      "result": [
+        0,
+        "192.168.58.2"
+      ]
+    },
+    "sdk_com_state": {
+      "method": "GetSDKComState",
+      "result": [
+        0,
+        0
+      ]
+    },
+    "sdk_version": {
+      "method": "GetSDKVersion",
+      "result": [
+        0,
+        [
+          "SDK:V2.2.4",
+          "Robot:V3.9.4"
+        ]
+      ]
+    },
+    "software_version": {
+      "method": "GetSoftwareVersion",
+      "result": [
+        0,
+        "FR5-V1-002(V6.0)",
+        "v3.9.4",
+        "V3.9.22-QX"
+      ]
+    },
+    "firmware_version": {
+      "method": "GetFirmwareVersion",
+      "result": [
+        0,
+        "FR_CTRL_FV2.010.12 Apr 29 2025 15:32:26",
+        "FR_SERVO_FV5.043.16 Jul 15 2025 16:20:44",
+        "FR_SERVO_FV5.043.16 Jul 15 2025 16:20:44",
+        "FR_SERVO_FV5.043.16 Jul 15 2025 16:20:44",
+        "FR_SERVO_FV5.043.16 Jul 15 2025 16:20:44",
+        "FR_SERVO_FV5.043.16 Jul 15 2025 16:20:44",
+        "FR_SERVO_FV5.043.16 Jul 15 2025 16:20:44",
+        "FR05_End_FV2.010.11 Jul 16 2025 14:01:18"
+      ]
+    },
+    "hardware_version": {
+      "method": "GetHardwareversion",
+      "result": [
+        0,
+        "FR-CB-V0.5",
+        "/",
+        "/",
+        "/",
+        "/",
+        "/",
+        "/",
+        "FR-TEAM-V1.1"
+      ]
+    },
+    "safety_code": {
+      "method": "GetSafetyCode",
+      "result": 0
+    },
+    "in_drag_teach": {
+      "method": "IsInDragTeach",
+      "result": [
+        0,
+        0
+      ]
+    },
+    "motion_done": {
+      "method": "GetRobotMotionDone",
+      "result": [
+        0,
+        1
+      ]
+    },
+    "realtime_state_period": {
+      "method": "GetRobotRealtimeStateSamplePeriod",
+      "result": [
+        0,
+        8
+      ]
+    },
+    "joint_pos_deg": {
+      "method": "GetActualJointPosDegree",
+      "result": [
+        0,
+        [
+          6.53936707147277,
+          -59.40340249845297,
+          35.75908396503713,
+          -66.33370881033416,
+          -89.99869469368812,
+          -136.23046875
+        ]
+      ]
+    },
+    "joint_speed_deg_s": {
+      "method": "GetActualJointSpeedsDegree",
+      "result": [
+        0,
+        [
+          0.021755105198018047,
+          -0.02175510519819568,
+          0.0,
+          0.02175510519748514,
+          0.0,
+          0.0
+        ]
+      ]
+    },
+    "tcp_pose": {
+      "method": "GetActualTCPPose",
+      "result": [
+        0,
+        [
+          -664.0057373046875,
+          -178.7945556640625,
+          380.8439331054687,
+          -179.985595703125,
+          -0.017234724014997482,
+          -37.22994995117187
+        ]
+      ]
+    },
+    "flange_pose": {
+      "method": "GetActualToolFlangePose",
+      "result": [
+        0,
+        [
+          -664.0831909179688,
+          -178.7948455810547,
+          576.2060546875,
+          -179.9833831787109,
+          0.01441428903490305,
+          -127.2301635742187
+        ]
+      ]
+    },
+    "tcp_num": {
+      "method": "GetActualTCPNum",
+      "result": [
+        0,
+        1
+      ]
+    },
+    "wobj_num": {
+      "method": "GetActualWObjNum",
+      "result": [
+        0,
+        0
+      ]
+    },
+    "tcp_speed": {
+      "method": "GetActualTCPSpeed",
+      "result": [
+        0,
+        [
+          -0.25634765625,
+          0.08392333984375,
+          -0.042724609375,
+          0.00152587890625,
+          0.03075934946537018,
+          0.0
+        ]
+      ]
+    },
+    "tcp_composite_speed": {
+      "method": "GetActualTCPCompositeSpeed",
+      "result": [
+        0,
+        [
+          0.2400484451061831,
+          0.03079716551217395
+        ]
+      ]
+    },
+    "joint_torques": {
+      "method": "GetJointTorques",
+      "result": [
+        0,
+        [
+          0.002,
+          -0.284,
+          -0.158,
+          -0.010559999763965608,
+          0.0009599999785423281,
+          0.001599999964237213
+        ]
+      ]
+    },
+    "joint_soft_limit_deg": {
+      "method": "GetJointSoftLimitDeg",
+      "result": [
+        0,
+        [
+          -175.0,
+          175.0,
+          -265.0,
+          85.0,
+          -160.0,
+          160.0,
+          -265.0,
+          85.0,
+          -175.0,
+          175.0,
+          -175.0,
+          175.0
+        ]
+      ]
+    },
+    "target_payload": {
+      "method": "GetTargetPayload",
+      "result": [
+        0,
+        0.0
+      ]
+    },
+    "target_payload_cog": {
+      "method": "GetTargetPayloadCog",
+      "result": [
+        0,
+        [
+          0.0,
+          0.0,
+          0.0
+        ]
+      ]
+    },
+    "install_angle": {
+      "method": "GetRobotInstallAngle",
+      "result": [
+        0,
+        [
+          0.0,
+          0.0
+        ]
+      ]
+    },
+    "ft_config": {
+      "method": "FT_GetConfig",
+      "result": [
+        0,
+        [
+          0,
+          23,
+          0,
+          0
+        ]
+      ]
+    },
+    "ft_force_torque_rcs": {
+      "method": "FT_GetForceTorqueRCS",
+      "result": [
+        0,
+        [
+          0.1000000014901161,
+          0.20000000298023227,
+          0.5021289587020874,
+          -0.005600000083446504,
+          -0.007199999734759331,
+          -0.009999999776482582
+        ]
+      ]
+    },
+    "ft_force_torque_origin": {
+      "method": "FT_GetForceTorqueOrigin",
+      "result": [
+        3,
+        null
+      ]
+    }
+  },
+  "state_20004": {
+    "csv": "/home/fengyeshan/why/fr5/work/robot_probe/20261219_161124/state_20004.csv",
+    "frame_bytes": 1236,
+    "load_kg": 0.0,
+    "stats": {
+      "checksum_errors": 0,
+      "discarded_bytes": 0,
+      "foreign_lengths": {},
+      "invalid_time_frames": 0,
+      "reader_error": null,
+      "frames": 201,
+      "controller_span_s": 2.004,
+      "controller_step_ms": {
+        "6": 66,
+        "12": 134
+      },
+      "frame_count_step": {
+        "1": 66,
+        "2": 134
+      },
+      "pc_step_ms_mean": 10.011,
+      "pc_step_ms_max": 12.229
+    },
+    "last": {
+      "controller_time": "2026-12-19 16:14:54.796",
+      "frame_cnt": 131,
+      "robot_mode": 1,
+      "robot_state": 1,
+      "program_state": 1,
+      "main_code": 0,
+      "sub_code": 0,
+      "rbtEnableState": 1,
+      "EmergencyStop": 0,
+      "collisionState": 0,
+      "motion_done": 1,
+      "mc_queue_len": 0,
+      "tool": 1,
+      "user": 0,
+      "ft_sensor_active": 1,
+      "servoJCmdNum": -1,
+      "jt_cur_pos[0]": 6.539367198944092,
+      "jt_cur_pos[1]": -59.4031867980957,
+      "jt_cur_pos[2]": 35.75908279418945,
+      "jt_cur_pos[3]": -66.33370971679688,
+      "jt_cur_pos[4]": -89.99869537353516,
+      "jt_cur_pos[5]": -136.23046875,
+      "actual_qd[0]": 0.0,
+      "actual_qd[1]": 0.02175510519819568,
+      "actual_qd[2]": 0.0,
+      "actual_qd[3]": 0.0,
+      "actual_qd[4]": 0.0,
+      "actual_qd[5]": 0.0,
+      "actual_qdd[0]": 0.0,
+      "actual_qdd[1]": 2.175510519819568,
+      "actual_qdd[2]": 0.0,
+      "actual_qdd[3]": -2.1755105197485136,
+      "actual_qdd[4]": 0.0,
+      "actual_qdd[5]": 0.0,
+      "jt_cur_tor[0]": 0.004,
+      "jt_cur_tor[1]": -0.28300000000000003,
+      "jt_cur_tor[2]": -0.16,
+      "jt_cur_tor[3]": -0.01215999972820282,
+      "jt_cur_tor[4]": 0.0003199999928474426,
+      "jt_cur_tor[5]": 0.0019199999570846558,
+      "jt_tgt_tor[0]": 0.0,
+      "jt_tgt_tor[1]": -0.448,
+      "jt_tgt_tor[2]": -0.21,
+      "jt_tgt_tor[3]": -0.021119999527931213,
+      "jt_tgt_tor[4]": 0.0,
+      "jt_tgt_tor[5]": 0.0,
+      "jointDriverTorque[0]": 0.004,
+      "jointDriverTorque[1]": -0.28300000000000003,
+      "jointDriverTorque[2]": -0.16,
+      "jointDriverTorque[3]": -0.01215999972820282,
+      "jointDriverTorque[4]": 0.0003199999928474426,
+      "jointDriverTorque[5]": 0.0019199999570846558,
+      "jointDriverTemperature[0]": 30.6,
+      "jointDriverTemperature[1]": 33.1,
+      "jointDriverTemperature[2]": 32.3,
+      "jointDriverTemperature[3]": 37.8,
+      "jointDriverTemperature[4]": 36.4,
+      "jointDriverTemperature[5]": 38.1,
+      "tl_cur_pos[0]": -664.0076904296875,
+      "tl_cur_pos[1]": -178.7910614013672,
+      "tl_cur_pos[2]": 380.8443298339844,
+      "tl_cur_pos[3]": -179.985595703125,
+      "tl_cur_pos[4]": -0.01692713238298893,
+      "tl_cur_pos[5]": -37.230167388916016,
+      "flange_cur_pos[0]": -664.0830078125,
+      "flange_cur_pos[1]": -178.7952117919922,
+      "flange_cur_pos[2]": 576.2039184570312,
+      "flange_cur_pos[3]": -179.98291015625,
+      "flange_cur_pos[4]": 0.014558175578713417,
+      "flange_cur_pos[5]": -127.23016357421875,
+      "actual_TCP_Speed[0]": -0.08544921875,
+      "actual_TCP_Speed[1]": -0.01068115234375,
+      "actual_TCP_Speed[2]": -0.2593994140625,
+      "actual_TCP_Speed[3]": 0.0152587890625,
+      "actual_TCP_Speed[4]": -0.01571010798215866,
+      "actual_TCP_Speed[5]": 0.0,
+      "actual_TCP_CmpSpeed[0]": 0.2733197980687533,
+      "actual_TCP_CmpSpeed[1]": 0.02190087055179526,
+      "ft_sensor_data[0]": 0.10000000149011612,
+      "ft_sensor_data[1]": 0.20000000298023224,
+      "ft_sensor_data[2]": 0.5000003576278687,
+      "ft_sensor_data[3]": -0.005600000083446503,
+      "ft_sensor_data[4]": -0.00719999973475933,
+      "ft_sensor_data[5]": -0.009999999776482582,
+      "ft_sensor_raw_data[0]": 0.0,
+      "ft_sensor_raw_data[1]": -0.30000000000000004,
+      "ft_sensor_raw_data[2]": -0.8021286236252209,
+      "ft_sensor_raw_data[3]": 0.0,
+      "ft_sensor_raw_data[4]": -0.02,
+      "ft_sensor_raw_data[5]": -0.02,
+      "toolCoord[0]": 0.0,
+      "toolCoord[1]": 0.0,
+      "toolCoord[2]": 195.36000061035156,
+      "toolCoord[3]": 0.0,
+      "toolCoord[4]": 0.0,
+      "toolCoord[5]": -90.0,
+      "wobjCoord[0]": 0.0,
+      "wobjCoord[1]": 0.0,
+      "wobjCoord[2]": 0.0,
+      "wobjCoord[3]": 0.0,
+      "wobjCoord[4]": 0.0,
+      "wobjCoord[5]": 0.0,
+      "loadCog[0]": 0.0,
+      "loadCog[1]": 0.0,
+      "loadCog[2]": 0.0,
+      "lastServoTarget[0]": 0.0,
+      "lastServoTarget[1]": 0.0,
+      "lastServoTarget[2]": 0.0,
+      "lastServoTarget[3]": 0.0,
+      "lastServoTarget[4]": 0.0,
+      "lastServoTarget[5]": 0.0
+    }
+  },
+  "state_line": "控制器时间 16:14:54.802 | 程序 停止 | 运动 停止 | 模式 手动 | 使能 1 | 故障 (0,0) | 急停 0 | 碰撞 0 | 安全停止 (0,0) | 队列 0 | 工具 1 | ServoJ 计数 -1 | 关节 [6.540, -59.403, 35.759, -66.334, -89.999, -136.231]",
+  "motion_blockers": [
+    "机械臂不在自动模式"
+  ],
+  "status_8083": {
+    "frames": 50,
+    "payload_len": 650,
+    "checksum_errors": 0,
+    "mean_interval_ms": 10.01,
+    "jt_cur_pos": [
+      6.539367198944092,
+      -59.4031867980957,
+      35.75908279418945,
+      -66.33370971679688,
+      -89.99869537353516,
+      -136.23025512695312
+    ],
+    "jt_cur_tor": [
+      2.0,
+      -281.0,
+      -159.0,
+      -12.16,
+      1.6,
+      2.56
+    ]
+  }
+}

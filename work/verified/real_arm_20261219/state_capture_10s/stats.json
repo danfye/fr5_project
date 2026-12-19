@@ -1,0 +1,22 @@
+{
+  "checksum_errors": 0,
+  "discarded_bytes": 0,
+  "foreign_lengths": {},
+  "invalid_time_frames": 0,
+  "reader_error": null,
+  "frames": 1000,
+  "controller_span_s": 9.995,
+  "controller_step_ms": {
+    "6": 332,
+    "11": 1,
+    "12": 666
+  },
+  "frame_count_step": {
+    "1": 332,
+    "2": 667
+  },
+  "pc_step_ms_mean": 10.006,
+  "pc_step_ms_max": 12.246,
+  "address": "192.168.58.2:20004",
+  "frame_bytes": 1236
+}
