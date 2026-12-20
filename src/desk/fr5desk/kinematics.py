@@ -1,0 +1,570 @@
+"""Experiment 2 (kinematics): what each step of the rail does, in terms of fr5lab calls.
+
+The API calls these functions from worker threads; results are stored in the session's
+per-condition progress (``records.Session.progress``) and in the condition folder, so a
+reloaded page or a later report sees the same numbers. Also produces the 3D scene data
+(STL placement, joint axes, poses along a trajectory) for the frontend.
+"""
+from __future__ import annotations
+
+import importlib
+import json
+import logging
+import re
+import subprocess
+import sys
+import time
+from functools import lru_cache
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Sequence
+
+import numpy as np
+
+from fr5desk import config
+from fr5desk.records import Session
+from fr5lab import frames, tolerance
+from fr5lab.data import KinematicsTable, read_kinematics_csv
+from fr5lab.experiments.kinematics import handcalc, presets
+from fr5lab.experiments.kinematics.compare import FILTERED_KINEMATICS_CSV
+from fr5lab.experiments.kinematics.tables import TABLES_MARKDOWN, build_tables, write_kinematics_tables
+from fr5lab.experiments.kinematics.theory import THEORY_CSV, joint_center_table, write_theory_outputs
+from fr5lab.model import J6_TO_FLANGE_MM, JOINT_NAMES, ZERO_AXES, ZERO_CENTERS_MM, forward_kinematics
+from fr5lab.plotting import kinematics as three_way_plots
+from fr5lab.trajectory import JointTrajectory, save_angles, save_rates
+
+log = logging.getLogger(__name__)
+
+if str(config.SIM_DIR) not in sys.path:
+    sys.path.insert(0, str(config.SIM_DIR))
+sim_kinematics = importlib.import_module("kinematics")      # src/sim/kinematics.py (CAD poses)
+sim_collision = importlib.import_module("collision")
+
+CHRONO_SOLVER = config.SIM_DIR / "chrono_solve.py"
+CHRONO_CSV = "chrono_joint_centers.csv"
+CHRONO_SUMMARY_PREFIX = "Chrono 求解"
+CHRONO_TIMEOUT_S = 600.0
+RATES_FILE = "trajectory_rates.csv"
+MEASURED_CSV = "actual_joint_centers_and_velocities.csv"
+COLLISION_CLEARANCE_M = 0.0015      # the 8094 default
+COLLISION_STRIDE = 5                # screen every 5th sample (40 ms)
+# child5 and child7 sit on either side of the short J6 link (child6), like child4/child6 which the
+# checker already ignores. Their boxes come within the clearance whenever J5 is near ±90° (every
+# sample of presets A and B, a pose the real arm ran on 2026-12-19) without touching at zero
+# clearance, so the box test cannot tell them apart; the joint limits keep them apart.
+WRIST_PAIRS_IGNORED = {("child5", "child7")}
+MAX_POINTS = 400
+POSE_STRIDE = 4
+POINT = "J4"
+_MINUS = re.compile(r"(?<![\w.])-(?=\d)")    # hyphen before a number -> U+2212 for display
+MESH_COLORS = {"base": "#7d8794", "child7": "#9aa3ad"}
+MESH_COLOR = "#c9ced5"
+
+INTRO = [
+    "本实验以机械臂上的给定点 J4（第 4 关节中心）为研究对象：先确定 J4 在基坐标系中的位置，"
+    "再用刚体运动的矢量分析法（基点法）计算单关节转动和多关节同步转动时 J4 的速度与加速度。",
+    "第 i 个关节以角速度 q̇ᵢ 绕单位轴 eᵢ 转动时，对 J4 的速度贡献为 q̇ᵢ eᵢ × (p_J4 − p_Ji)，J4 的速度等于各关节贡献的矢量和。"
+    "单关节转动时加速度分为切向项 ε × r 与法向项 ω × (ω × r)；多关节同步转动时还含耦合项。",
+    "理论结果再与仿真和实机测量对照。实机只在按住「运行」时运动，松开即受控停止；急停按钮始终有效。",
+]
+QUIZ = [
+    {"key": "q1", "text": "关节 i 以角速度 q̇ᵢ 绕单位轴 eᵢ 转动，它对 J4 的速度贡献是：",
+     "options": [{"key": "a", "text": "q̇ᵢ eᵢ × (p_J4 − p_Ji)"}, {"key": "b", "text": "q̇ᵢ (p_J4 − p_Ji) × eᵢ"},
+                 {"key": "c", "text": "q̇ᵢ |p_J4 − p_Ji|，方向沿 eᵢ"}], "answer": "a"},
+    {"key": "q2", "text": "单关节匀速转动（角加速度为零）时，J4 的加速度：",
+     "options": [{"key": "a", "text": "为零"}, {"key": "b", "text": "只有法向项 ω × (ω × r)，指向转轴"},
+                 {"key": "c", "text": "只有切向项 ε × r"}], "answer": "b"},
+    {"key": "q3", "text": "实测曲线与理论曲线对照前要先做什么？",
+     "options": [{"key": "a", "text": "按估计的滞后（约 70 ms）对齐时间"}, {"key": "b", "text": "把实测曲线放大到与理论同峰值"},
+                 {"key": "c", "text": "什么都不用做"}], "answer": "a"},
+]
+
+
+# --- small helpers -----------------------------------------------------------------------------
+
+def _stride(count: int, limit: int = MAX_POINTS) -> np.ndarray:
+    return np.unique(np.linspace(0, count - 1, min(count, limit)).round().astype(int))
+
+
+def _list(values: np.ndarray, digits: int = 6) -> list:
+    """JSON-safe nested list: NaN becomes None, floats rounded."""
+    array = np.round(np.asarray(values, dtype=float), digits)
+    return [None if not np.isfinite(v) else float(v) for v in array] if array.ndim == 1 else \
+        [_list(row, digits) for row in array]
+
+
+def _matrix(transform: np.ndarray) -> list:
+    """4x4 transform as the column-major list three.js Matrix4.fromArray expects."""
+    return [round(float(v), 9) for v in np.asarray(transform).T.reshape(-1)]
+
+
+@lru_cache(maxsize=1)
+def _geometry() -> Dict[str, object]:
+    return json.loads((config.STL_DIR / "geometry.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def _centers() -> np.ndarray:
+    return np.array([item["center_m"] for item in _geometry()["children"]])
+
+
+@lru_cache(maxsize=1)
+def _collision_checker():
+    checker = sim_collision.CollisionChecker(_geometry(), COLLISION_CLEARANCE_M)
+    names = [item["name"] for item in checker.items]
+    wrist = [pair for pair in checker.pairs if (names[pair[0]], names[pair[1]]) in WRIST_PAIRS_IGNORED]
+    checker.pairs = [pair for pair in checker.pairs if pair not in wrist]
+    checker.ignored.extend(wrist)
+    return checker
+
+
+def pose_matrices(q_deg: Sequence[float]) -> List[list]:
+    """child1..child7 transforms (CAD, metres) at one set of joint angles."""
+    return [_matrix(item) for item in sim_kinematics.poses(list(q_deg), _centers())]
+
+
+def j4_cad(q_rows: np.ndarray) -> list:
+    points = np.array([forward_kinematics(row).point(POINT) for row in q_rows])
+    return _list(frames.base_point_to_cad(points), 5)
+
+
+def scene() -> Dict[str, object]:
+    """Mesh list, fixed base placement, zero pose, frames and joint axes for the 3D view."""
+    base = np.eye(4)
+    base[:3, :3] = sim_kinematics.rotation_matrix(sim_kinematics.BASE_QUAT)
+    names = ["base"] + [item["name"] for item in _geometry()["children"]]
+    origin = frames.base_point_to_cad(np.zeros(3))
+    axes = [frames.base_vector_to_cad(np.eye(3)[i]) for i in range(3)]
+    flange = ZERO_CENTERS_MM[5] + J6_TO_FLANGE_MM * ZERO_AXES[5]
+    return {
+        "meshes": [{"name": name, "url": f"/assets/stl/{name}.stl", "scale": 0.001,
+                    "color": MESH_COLORS.get(name, MESH_COLOR)} for name in names],
+        "base_matrix": _matrix(base),
+        "zero_pose": pose_matrices([0.0] * 6),
+        "frames": {"base": {"origin": _list(origin), "axes": [_list(axis) for axis in axes]}},
+        "joint_axes": [{"joint": name, "origin": _list(frames.base_point_to_cad(ZERO_CENTERS_MM[i]), 6),
+                        "direction": _list(frames.base_vector_to_cad(ZERO_AXES[i]), 6)}
+                       for i, name in enumerate(JOINT_NAMES)],
+        "sensor": {"diameter_m": 0.082, "thickness_m": 0.028,
+                   "origin": _list(frames.base_point_to_cad(flange), 6),
+                   "direction": _list(frames.base_vector_to_cad(ZERO_AXES[5]), 6)},
+        "point": POINT,
+    }
+
+
+def trajectory_series(trajectory: JointTrajectory) -> Dict[str, object]:
+    """Joint angles, J4 trace and poses along a trajectory (condition preview and 3D playback)."""
+    index = _stride(len(trajectory.time_s))
+    pose_index = np.arange(0, len(trajectory.time_s), POSE_STRIDE)
+    if pose_index[-1] != len(trajectory.time_s) - 1:
+        pose_index = np.append(pose_index, len(trajectory.time_s) - 1)
+    return {
+        "time_s": _list(trajectory.time_s[index]),
+        "q_deg": _list(trajectory.q_deg[index]),
+        "j4_cad": j4_cad(trajectory.q_deg[index]),
+        "poses": {"time_s": _list(trajectory.time_s[pose_index]),
+                  "matrices": [pose_matrices(trajectory.q_deg[i]) for i in pose_index]},
+    }
+
+
+def presets_payload() -> Dict[str, object]:
+    return {
+        "presets": [{"key": item.key, "name": item.name, "summary": item.summary, "start_deg": list(item.start_deg),
+                     "delta_deg": list(item.delta_deg), "duration_s": item.duration_s,
+                     "moving_joints": list(item.moving_joints)} for item in presets.PRESETS.values()],
+        "ranges": {"amplitude_deg": list(presets.AMPLITUDE_RANGE_DEG), "duration_s": list(presets.DURATION_RANGE_S),
+                   "start_offset_deg": presets.START_RANGE_DEG},
+    }
+
+
+# --- step 1: prepare ---------------------------------------------------------------------------
+
+def prepare_payload(session: Optional[Session]) -> Dict[str, object]:
+    stored = session.data.get("quiz") if session else None
+    public = [{key: value for key, value in item.items() if key != "answer"} for item in QUIZ]
+    return {"intro": INTRO, "questions": public, "answers": stored["answers"] if stored else None,
+            "correct": stored["correct"] if stored else None}
+
+
+def submit_quiz(session: Session, answers: Dict[str, str]) -> None:
+    missing = [item["key"] for item in QUIZ if item["key"] not in answers]
+    if missing:
+        raise ValueError(f"还有 {len(missing)} 道预习题没有作答")
+    correct = sum(answers[item["key"]] == item["answer"] for item in QUIZ)
+    session.data["quiz"] = {"answers": {item["key"]: answers[item["key"]] for item in QUIZ}, "correct": correct,
+                            "total": len(QUIZ)}
+    session.event("quiz", answers=session.data["quiz"]["answers"], correct=correct)
+    session.complete_step("prepare")
+
+
+# --- step 2: condition -------------------------------------------------------------------------
+
+_PLANNED: Dict[str, presets.Planned] = {}
+
+
+def collision_screen(trajectory: JointTrajectory) -> Dict[str, object]:
+    checker = _collision_checker()
+    for index in range(0, len(trajectory.q_deg), COLLISION_STRIDE):
+        hit = checker.check(list(trajectory.q_deg[index]))
+        if hit:
+            return {"ok": False, "message": f"t = {trajectory.time_s[index]:.2f} s 时 {hit[0]} 与 {hit[1]} 的包围盒重叠",
+                    "time_s": float(trajectory.time_s[index])}
+    return {"ok": True, "message": f"包围盒碰撞筛查通过（间隙 {COLLISION_CLEARANCE_M * 1000:g} mm）"}
+
+
+def planned(session: Session, fingerprint: Optional[str] = None) -> Optional[presets.Planned]:
+    """The checked condition (default the current one), rebuilt from session.json when not cached."""
+    fingerprint = fingerprint or session.fingerprint
+    if fingerprint is None:
+        return None
+    if fingerprint not in _PLANNED:
+        stored = session.progress(fingerprint).get("condition")
+        if stored is None:
+            return None
+        item = presets.condition(stored["preset"], stored["amplitudes_deg"], stored["duration_s"], stored["start_deg"])
+        _PLANNED[fingerprint] = presets.check(item)
+    return _PLANNED[fingerprint]
+
+
+def set_condition(session: Session, payload: Dict[str, object]) -> bool:
+    """Check the student's condition; returns True when the fingerprint changed (later steps redo)."""
+    item = presets.condition(str(payload.get("preset", "A")), payload.get("amplitudes_deg"),
+                             payload.get("duration_s"), payload.get("start_deg"))
+    result = presets.check(item)
+    collision = collision_screen(result.trajectory) if result.trajectory is not None else None
+    ok = result.ok and (collision is None or collision["ok"])
+    _PLANNED[item.fingerprint] = result
+    base = presets.PRESETS[item.preset]
+    stored = {
+        "preset": item.preset,
+        "amplitudes_deg": [abs(item.delta_deg[j]) for j in base.moving_joints],
+        "duration_s": item.duration_s,
+        "start_deg": list(item.start_deg),
+        "end_deg": list(item.end_deg),
+        "delta_deg": list(item.delta_deg),
+        "ok": ok,
+        "checks": [check.__dict__ for check in result.checks],
+        "collision": collision,
+    }
+    changed = session.set_condition(item.fingerprint, item.canonical())
+    session.update_progress(fingerprint=item.fingerprint, condition=stored)
+    session.event("condition", fingerprint=item.fingerprint, ok=ok, preset=item.preset,
+                  amplitudes_deg=stored["amplitudes_deg"], duration_s=item.duration_s,
+                  failed=[check.name for check in result.checks if not check.ok])
+    if ok:
+        session.complete_step("condition")
+    return changed
+
+
+def condition_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
+    if session is None or session.fingerprint is None:
+        return None
+    stored = session.progress().get("condition")
+    return None if stored is None else {"fingerprint": session.fingerprint, **stored}
+
+
+# --- step 3: hand calculation ------------------------------------------------------------------
+
+def _question(session: Session, fingerprint: Optional[str] = None) -> Optional[handcalc.Question]:
+    item = planned(session, fingerprint)
+    if item is None or not item.ok:
+        return None
+    return handcalc.question(item.trajectory, session.group, POINT)
+
+
+def handcalc_remaining(session: Session, fingerprint: Optional[str] = None) -> Optional[int]:
+    question = _question(session, fingerprint)
+    if question is None:
+        return None
+    state = session.progress(fingerprint).get("handcalc", {})
+    return sum(1 for entry in question.items
+               if not (state.get(entry.key, {}).get("passed") or state.get(entry.key, {}).get("tries", 0) >= handcalc.MAX_TRIES))
+
+
+def handcalc_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
+    if session is None:
+        return None
+    question = _question(session)
+    if question is None:
+        return None
+    state = session.progress().get("handcalc", {})
+    remaining = handcalc_remaining(session)
+    reveal = remaining == 0
+    answers = handcalc.answers(planned(session).trajectory, question.index, POINT) if reveal else {}
+    items = []
+    for entry in question.items:
+        record = state.get(entry.key, {})
+        items.append({**entry.__dict__, "tries": record.get("tries", 0), "max_tries": handcalc.MAX_TRIES,
+                      "passed": bool(record.get("passed")), "last": record.get("last"),
+                      "judgement": record.get("judgement"),
+                      "answer": _list(answers[entry.key], 4) if reveal else None})
+    return {**{key: value for key, value in question.public().items() if key != "items"},
+            "items": items, "remaining": remaining, "unlocked": reveal}
+
+
+def submit_handcalc(session: Session, values: Dict[str, Sequence[float]]) -> None:
+    fingerprint = session.fingerprint
+    question = _question(session, fingerprint)
+    if question is None:
+        raise ValueError("请先确定工况")
+    sizes = {entry.key: entry.size for entry in question.items}
+    state = session.progress(fingerprint).setdefault("handcalc", {})
+    accepted = {}
+    for key, numbers in values.items():
+        if key not in sizes:
+            raise ValueError(f"没有手算项 {key}")
+        record = state.get(key, {})
+        if record.get("passed") or record.get("tries", 0) >= handcalc.MAX_TRIES:
+            continue
+        numbers = [float(value) for value in (numbers if isinstance(numbers, (list, tuple)) else [numbers])]
+        if len(numbers) != sizes[key] or not all(np.isfinite(numbers)):
+            raise ValueError(f"{key} 需要 {sizes[key]} 个数")
+        accepted[key] = numbers
+    if not accepted:
+        raise ValueError("没有可以提交的手算项（已合格或次数已用完）")
+    judgements = handcalc.judge(planned(session, fingerprint).trajectory, question.index, accepted, POINT)
+    for judgement in judgements:
+        record = state.setdefault(judgement.key, {"tries": 0})
+        record["tries"] = record.get("tries", 0) + 1
+        record["passed"] = judgement.passed
+        record["last"] = accepted[judgement.key]
+        record["judgement"] = judgement.as_dict()
+    session.update_progress(fingerprint=fingerprint, handcalc=state)
+    session.event("handcalc", items={j.key: {"values": accepted[j.key], "passed": j.passed, "value": j.value}
+                                     for j in judgements})
+    if handcalc_remaining(session, fingerprint) == 0:
+        session.complete_step("handcalc", fingerprint)
+
+
+# --- step 4: theory ----------------------------------------------------------------------------
+
+def theory_dir(session: Session, fingerprint: Optional[str] = None) -> Path:
+    return session.condition_dir(fingerprint) / "theory"
+
+
+def run_theory(session: Session) -> None:
+    fingerprint = session.fingerprint
+    item = planned(session, fingerprint)
+    if item is None or not item.ok:
+        raise ValueError("请先确定工况")
+    trajectory = item.trajectory
+    directory = theory_dir(session, fingerprint)
+    directory.mkdir(parents=True, exist_ok=True)
+    save_angles(directory / "trajectory.txt", trajectory.q_deg)
+    save_rates(directory / RATES_FILE, trajectory)
+    write_theory_outputs(directory, trajectory)
+    question = _question(session, fingerprint)
+    write_kinematics_tables(directory, trajectory, POINT, question.time_s if question else None)
+    table = joint_center_table(trajectory)
+    joint = JOINT_NAMES.index(POINT)
+    peaks = {
+        "position_mm": float(np.max(np.linalg.norm(table.centers_mm[:, joint] - table.centers_mm[0, joint], axis=1))),
+        "speed_mm_s": float(np.max(np.linalg.norm(table.velocities_mm_s[:, joint], axis=1))),
+        "accel_mm_s2": float(np.max(np.linalg.norm(table.accelerations_mm_s2[:, joint], axis=1))),
+    }
+    session.update_progress(fingerprint=fingerprint, theory={"done": True, "peaks": peaks,
+                                                             "table_time_s": question.time_s if question else None})
+    session.event("theory", peaks=peaks)
+    session.complete_step("theory", fingerprint)
+
+
+def theory_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
+    if session is None or session.fingerprint is None:
+        return None
+    stored = session.progress().get("theory")
+    if not stored:
+        return None
+    item = planned(session)
+    question = _question(session)
+    index = question.index if question else None
+    tables = build_tables(item.trajectory, index if index is not None else 0, POINT) if item and item.ok else []
+    markdown = theory_dir(session) / TABLES_MARKDOWN
+    return {**stored,
+            "tables": [{"title": f"表 {table.number} {table.title}", "columns": table.header,
+                        "rows": [[_MINUS.sub("−", str(cell)) for cell in row] for row in table.rows],
+                        "notes": table.notes} for table in tables],
+            "tables_md": markdown.read_text(encoding="utf-8") if markdown.is_file() else ""}
+
+
+def theory_table(session: Session, fingerprint: Optional[str] = None) -> KinematicsTable:
+    return read_kinematics_csv(theory_dir(session, fingerprint) / THEORY_CSV)
+
+
+# --- step 5: simulation ------------------------------------------------------------------------
+
+def simulation_dir(session: Session, fingerprint: Optional[str] = None) -> Path:
+    return session.condition_dir(fingerprint) / "simulation"
+
+
+def run_simulation(session: Session, fingerprint: str, progress: Callable[[Dict[str, object]], None]) -> None:
+    """Chrono solve of condition ``fingerprint`` (subprocess); the base-point preview, flagged, when Chrono fails."""
+    item = planned(session, fingerprint)
+    directory = simulation_dir(session, fingerprint)
+    directory.mkdir(parents=True, exist_ok=True)
+    out = directory / CHRONO_CSV
+    started = time.monotonic()
+    session.update_progress(fingerprint=fingerprint,
+                            simulation={"state": "running", "engine": "Chrono 8", "progress": None,
+                                        "elapsed_s": 0.0, "message": "仿真计算中…"})
+    progress({"task": "simulation", "fraction": None, "message": "仿真计算中…"})
+    theory = theory_dir(session, fingerprint)
+    command = [sys.executable, str(CHRONO_SOLVER), "--trajectory", str(theory / "trajectory.txt"),
+               "--rates", str(theory / RATES_FILE), "--out", str(out)]
+    engine, message = "Chrono 8", "仿真完成"
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=CHRONO_TIMEOUT_S)
+        lines = completed.stdout.splitlines()
+        summary = [line for line in lines if line.startswith(CHRONO_SUMMARY_PREFIX)]
+        if completed.returncode != 0 or not out.is_file():
+            tail = (completed.stderr or completed.stdout).strip().splitlines()
+            raise RuntimeError(tail[-1] if tail else f"退出码 {completed.returncode}")
+        if summary:
+            log.info("%s", summary[0])
+        simulation = read_kinematics_csv(out)
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as error:
+        log.warning("Chrono 不可用（%s），改用基点法预览", error)
+        engine = "基点法预览"
+        message = "仿真暂不可用，下面是理论预览，不参与判定"
+        simulation = joint_center_table(item.trajectory)
+    theory = theory_table(session, fingerprint)
+    judgements = []
+    for quantity in ("position", "velocity", "acceleration"):
+        data = three_way_plots.three_way(theory, quantity, POINT, simulation)
+        if data is not None and data.simulation is not None:
+            judgements.append(data.judgements()["simulation"].as_dict())
+    collision = collision_screen(item.trajectory)
+    elapsed = time.monotonic() - started
+    session.update_progress(fingerprint=fingerprint,
+                            simulation={"state": "done", "engine": engine, "progress": 1.0, "elapsed_s": elapsed,
+                                        "message": message, "judgements": judgements, "collision": collision,
+                                        "preview": engine != "Chrono 8"})
+    session.event("simulation", engine=engine, elapsed_s=round(elapsed, 2), collision=collision["ok"],
+                  passed=all(j["passed"] for j in judgements))
+    if collision["ok"]:
+        session.complete_step("simulation", fingerprint)
+    progress({"task": "simulation", "fraction": 1.0, "message": message})
+
+
+def simulation_table(session: Session, fingerprint: Optional[str] = None) -> Optional[KinematicsTable]:
+    path = simulation_dir(session, fingerprint) / CHRONO_CSV
+    return read_kinematics_csv(path) if path.is_file() else None
+
+
+def simulation_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
+    if session is None or session.fingerprint is None:
+        return None
+    return session.progress().get("simulation")
+
+
+# --- series for the charts ---------------------------------------------------------------------
+
+def curves(theory: KinematicsTable, simulation: Optional[KinematicsTable] = None,
+           measured: Sequence[KinematicsTable] = (), others: Sequence[KinematicsTable] = ()) -> Dict[str, object]:
+    """Magnitudes, errors and thresholds of J4 position, velocity and acceleration at the theory times."""
+    index = _stride(len(theory.time_s))
+    by_quantity = {}
+    for quantity in ("position", "velocity", "acceleration"):
+        data = three_way_plots.three_way(theory, quantity, POINT, simulation, measured)
+        if data is None:
+            continue
+        peak = data.theory_peak
+        entry = {"unit": data.quantity.unit, "label": f"{POINT} {data.quantity.name} {data.quantity.symbol}",
+                 "theory": _list(data.magnitude(data.theory)[index]),
+                 "simulation": None, "measured": None, "error_sim": None, "error_meas": None,
+                 "threshold_sim": None, "threshold_meas": None, "statistic_meas": None, "others": []}
+        if data.simulation is not None:
+            entry["simulation"] = _list(data.magnitude(data.simulation)[index])
+            entry["error_sim"] = _list(data.error(data.simulation)[index], 9)
+            entry["threshold_sim"] = tolerance.simulation_threshold(quantity, peak).value
+        if data.measured:
+            entry["measured"] = _list(data.magnitude(data.measured[0])[index])
+            entry["error_meas"] = _list(data.error(data.measured[0])[index], 9)
+            threshold = tolerance.measured_threshold(quantity, peak)
+            entry["threshold_meas"], entry["statistic_meas"] = threshold.value, threshold.statistic
+        if others:
+            extra = three_way_plots.three_way(theory, quantity, POINT, None, others)
+            entry["others"] = [_list(extra.magnitude(run)[index]) for run in extra.measured]
+        by_quantity[quantity] = entry
+    return {"time_s": _list(theory.time_s[index]), "curves": by_quantity}
+
+
+def condition_series(session: Session) -> Dict[str, object]:
+    item = planned(session)
+    if item is None or item.trajectory is None:
+        raise ValueError("请先确定工况")
+    return trajectory_series(item.trajectory)
+
+
+def theory_series(session: Session) -> Dict[str, object]:
+    item = planned(session)
+    theory = theory_table(session)
+    result = {**trajectory_series(item.trajectory), **curves(theory)}
+    index = _stride(len(item.trajectory.time_s))
+    result["joint_rates"] = {"qd_deg_s": _list(item.trajectory.qd_deg_s[index]),
+                             "qdd_deg_s2": _list(item.trajectory.qdd_deg_s2[index])}
+    return result
+
+
+def simulation_series(session: Session) -> Dict[str, object]:
+    item = planned(session)
+    simulation = simulation_table(session)
+    if simulation is None:
+        simulation = joint_center_table(item.trajectory)
+    return {**trajectory_series(item.trajectory), **curves(theory_table(session), simulation)}
+
+
+def measured_table(run_dir: Path) -> Optional[KinematicsTable]:
+    """The run's local-fit table (as the comparison uses), else its plain measured table."""
+    for name in (FILTERED_KINEMATICS_CSV, MEASURED_CSV):
+        if (run_dir / name).is_file():
+            return read_kinematics_csv(run_dir / name)
+    return None
+
+
+# --- step 6: real-arm runs ---------------------------------------------------------------------
+
+def finish_run(session: Session, fingerprint: str, record) -> Dict[str, object]:
+    """Measured tables of a finished trajectory run of condition ``fingerprint`` and its summary.
+
+    The motion thread already wrote the raw 20004 CSV; here come the measured table and its
+    local fit (±144 ms), which the comparison uses.
+    """
+    from fr5lab.data import FILTER_HALF_WINDOW_S, estimate_lag, filtered_kinematics, write_kinematics_csv
+    from fr5lab.experiments.kinematics.measured import measured_table as measured_kinematics
+
+    run_dir = Path(record.run_dir)
+    lag_ms, message = None, ""
+    if record.frames and record.origin is not None:
+        try:
+            table = measured_kinematics(record.frames, record.origin)
+            write_kinematics_csv(run_dir / MEASURED_CSV, table)
+            write_kinematics_csv(run_dir / FILTERED_KINEMATICS_CSV, filtered_kinematics(table, FILTER_HALF_WINDOW_S))
+            theory = theory_table(session, fingerprint)
+            lag = estimate_lag(theory.time_s, theory.q_deg, table.time_s, table.q_deg)
+            lag_ms = None if lag is None else round(lag * 1000, 1)
+        except (OSError, ValueError, RuntimeError) as error:
+            message = f"实测数据处理失败：{error}"
+    stop = record.stop or {}
+    duration = None
+    if len(record.send_times) > 1:
+        duration = round(record.send_times[-1] - record.send_times[0], 3)
+    summary = {
+        "index": len(session.real_runs(fingerprint)) + 1,
+        "dir": session.relative(run_dir),
+        "outcome": record.outcome if not message else "failed",
+        "reason": record.reason + (f"；{message}" if message else ""),
+        "started_at": stop.get("started_at") or time.strftime("%H:%M:%S"),
+        "duration_s": duration,
+        "points": len(record.send_times),
+        "lag_ms": lag_ms,
+        "stop": record.stop,
+    }
+    session.add_run(summary, fingerprint)
+    session.event("run_finished", condition=fingerprint, index=summary["index"], outcome=summary["outcome"],
+                  reason=summary["reason"], lag_ms=lag_ms)
+    if completed_runs(session, fingerprint) >= 1:
+        session.complete_step("real", fingerprint)
+    return summary
+
+
+def completed_runs(session: Session, fingerprint: Optional[str] = None) -> int:
+    return sum(1 for run in session.real_runs(fingerprint) if run["outcome"] == "completed")

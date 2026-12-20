@@ -37,3 +37,7 @@ __pycache__/
 # Original lab photos stay local; docs/figures/make_formal_figures.py crops the arm-only
 # version into docs/figures/src/ and only that crop is versioned.
 /pics/
+
+# Desktop software: real station configs stay outside the repo (template: src/desk/station.example.toml)
+station.toml
+station.toml.bak-*

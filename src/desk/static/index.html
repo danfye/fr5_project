@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>机械臂理论力学实验平台</title>
+  <link rel="icon" type="image/svg+xml" href="/static/assets/icon.svg">
+  <link rel="stylesheet" href="/static/vendor/uplot/uPlot.min.css">
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/static/vendor/three/three.module.js",
+        "three/addons/": "/static/vendor/three/addons/",
+        "uplot": "/static/vendor/uplot/uPlot.esm.js"
+      }
+    }
+  </script>
+  <script type="module" src="/static/js/main.js"></script>
+</head>
+<body>
+  <div id="app" class="app" data-mode="boot">
+    <header class="hdr" id="hdr"></header>
+    <div class="maint-bar" id="maint-bar" hidden></div>
+    <div class="statusbar" id="statusbar" role="status" aria-live="off"></div>
+    <div class="workspace" id="workspace">
+      <nav class="rail" id="rail" aria-label="实验步骤"></nav>
+      <main class="center" id="center">
+        <section class="viewport" id="viewport" aria-label="三维视图"></section>
+        <section class="dock" id="dock" aria-label="曲线与表格"></section>
+        <section class="page" id="page" hidden></section>
+      </main>
+      <aside class="panel" id="panel" aria-label="参数与说明"></aside>
+    </div>
+    <footer class="msgbar" id="msgbar"></footer>
+    <div class="log-drawer" id="log-drawer" hidden></div>
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+    <div class="modal-root" id="modal-root"></div>
+    <div class="boot" id="boot">
+      <img src="/static/assets/icon.svg" alt="" width="48" height="48">
+      <div class="boot-name">机械臂理论力学实验平台</div>
+      <div class="boot-sub">正在启动…</div>
+    </div>
+  </div>
+</body>
+</html>

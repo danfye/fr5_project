@@ -14,6 +14,9 @@ Any other angle sequence gets its rates from central differences (式 4.2-8, 4.2
 Trajectory files hold one pose per line: six comma-separated angles in degrees, the
 format the ServoJ loop sends to the arm. The rates go to a separate CSV, so the
 theory can use the analytic values.
+
+A run stopped at point k continues with a half-cosine stop ramp from that point's angle and
+analytic rate (``stop_ramp``, ``plan_stop_ramps``; UI spec docs/frontend/桌面实验软件界面规格.md §6.3).
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ import csv
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence, Tuple
+from typing import List, Sequence, Tuple
 
 import numpy as np
 
@@ -292,6 +295,84 @@ def from_angles(q_deg: np.ndarray, sample_period: float = SAMPLE_PERIOD_S) -> Jo
         sample_period,
         RATES_CENTRAL_DIFFERENCE,
     )
+
+
+# Controlled stop ------------------------------------------------------------------
+
+# Default stop deceleration (half of fr5lab.robot.config.MAX_SERVO_ACCEL_DEG_S2) and shortest ramp.
+DEFAULT_STOP_ACCEL_DEG_S2 = 500.0
+DEFAULT_STOP_RAMP_MIN_S = 0.1
+
+
+@dataclass(frozen=True)
+class StopRamp:
+    """The ServoJ points that replace trajectory point k and bring every joint to rest.
+
+    ``q_deg`` holds q(t) at t = 0, dt, ..., T: its first row is the trajectory's point k, its
+    last row is where the arm stops. ``peak_decel_deg_s2`` is the half-cosine's peak π·max|q̇_k|/(2T).
+    """
+
+    k: int
+    q_deg: np.ndarray
+    duration_s: float
+    peak_decel_deg_s2: float
+
+
+def stop_ramp_duration(qd_deg_s: Sequence[float], stop_accel_deg_s2: float, min_duration_s: float) -> float:
+    """T = max(min_duration_s, π·max|q̇|/(2·a_stop)): the half-cosine ramp whose peak deceleration is a_stop."""
+    peak_rate = float(np.max(np.abs(qd_deg_s)))
+    return max(min_duration_s, math.pi * peak_rate / (2.0 * stop_accel_deg_s2))
+
+
+def stop_ramp(q_deg: Sequence[float], qd_deg_s: Sequence[float], duration_s: float,
+              sample_period: float = SAMPLE_PERIOD_S) -> np.ndarray:
+    """Half-cosine stop from angle q and rate q̇, sampled every period; T is rounded up to whole samples.
+
+    v(t) = q̇ (1 + cos πt/T) / 2 and q(t) = q + (q̇/2)(t + (T/π) sin πt/T) for 0 ≤ t ≤ T: the rate starts
+    at q̇ with zero deceleration and ends at zero, the arm stops q̇·T/2 further on.
+    """
+    steps = max(1, math.ceil(duration_s / sample_period - 1e-9))
+    duration = steps * sample_period
+    t = (np.arange(steps + 1) * sample_period)[:, None]
+    q = np.asarray(q_deg, dtype=float)
+    qd = np.asarray(qd_deg_s, dtype=float)
+    return q + 0.5 * qd * (t + duration / math.pi * np.sin(math.pi * t / duration))
+
+
+def plan_stop_ramp(trajectory: JointTrajectory, k: int, stop_accel_deg_s2: float, min_duration_s: float,
+                   max_rate_deg_s: float, max_accel_deg_s2: float) -> StopRamp:
+    """The stop ramp from point k, checked as the controller would receive it.
+
+    The stream ``q[0..k-1]`` followed by the ramp must pass ``validate_servo_steps`` (so the junction
+    with the points already sent is checked) and the ramp ``validate_angles``. If the ramp with
+    deceleration ``stop_accel_deg_s2`` fails, the shortest ramp that meets ``max_accel_deg_s2`` is
+    tried, lengthened one sample at a time up to the first ramp's length. Raises ValueError if none passes.
+    """
+    dt = trajectory.sample_period
+    q_k, qd_k = trajectory.q_deg[k], trajectory.qd_deg_s[k]
+    sent = trajectory.q_deg[:k]
+    preferred = math.ceil(stop_ramp_duration(qd_k, stop_accel_deg_s2, min_duration_s) / dt - 1e-9)
+    shortest = max(1, math.ceil(stop_ramp_duration(qd_k, max_accel_deg_s2, 0.0) / dt - 1e-9))
+    problem = None
+    for steps in [preferred] + list(range(shortest, preferred)):
+        ramp = stop_ramp(q_k, qd_k, steps * dt, dt)
+        try:
+            validate_angles(ramp)
+            validate_servo_steps(np.concatenate([sent, ramp]), max_rate_deg_s, max_accel_deg_s2, dt)
+        except ValueError as exc:
+            problem = problem or exc
+            continue
+        duration = steps * dt
+        peak = math.pi * float(np.max(np.abs(qd_k))) / (2.0 * duration)
+        return StopRamp(k, ramp, duration, peak)
+    raise ValueError(f"第 {k + 1} 个轨迹点处的停止斜坡不满足限制：{problem}")
+
+
+def plan_stop_ramps(trajectory: JointTrajectory, stop_accel_deg_s2: float, min_duration_s: float,
+                    max_rate_deg_s: float, max_accel_deg_s2: float) -> List[StopRamp]:
+    """``plan_stop_ramp`` for every point; raises ValueError at the first point whose ramp fails."""
+    return [plan_stop_ramp(trajectory, k, stop_accel_deg_s2, min_duration_s, max_rate_deg_s, max_accel_deg_s2)
+            for k in range(len(trajectory.q_deg))]
 
 
 # Files ----------------------------------------------------------------------------

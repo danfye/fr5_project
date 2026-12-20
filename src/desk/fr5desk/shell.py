@@ -1,0 +1,316 @@
+"""Qt shell of the desktop software: window, QtWebEngine, safety events, shell heartbeat (UI spec §3.1).
+
+The shell starts the backend (``python -m fr5desk.backend --shell-pipe``) with a fresh token,
+writes ``{"type": "beat"}`` to its stdin every 100 ms from the Qt main thread (a frozen GUI
+stops the beats and so the motion), forwards focus loss, minimising and render-process crashes
+as events, prints reports to PDF when the backend asks, and saves downloads where the user
+chooses. If the backend dies the shell opens its own XMLRPC connection and sends
+ServoMoveEnd and StopMotion. Closing the window closes the backend's stdin; the backend then
+stops any motion, restores the station's exit state and exits.
+
+The only module that imports PySide6.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Dict, Optional
+
+import shiboken6
+from PySide6.QtCore import QMarginsF, QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QGuiApplication, QIcon, QKeySequence, QPageLayout, QPageSize
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox
+
+from fr5desk import config, station as station_module
+from fr5desk.backend import SHELL_PREFIX
+from fr5desk.motion import emergency_stop
+
+BEAT_MS = 100
+BACKEND_EXIT_WAIT_S = 8.0
+ICON = config.STATIC_DIR / "assets" / "icon-256.png"
+MIN_SIZE = (1366, 768)
+# Offscreen (tests, screenshots, launcher check) Chromium only gives WebGL with this flag. Not for real
+# windows: on a software-GL display (Xvfb, a station without GPU drivers) it leaves the whole window
+# blank (compositor dma_buf failure, 2026-12-20), while without it the page renders and the 3D view
+# shows its no-WebGL note. A station whose GPU is blocklisted can still opt in through
+# QTWEBENGINE_CHROMIUM_FLAGS after checking that the window paints.
+OFFSCREEN_CHROMIUM_FLAGS = "--ignore-gpu-blocklist"
+
+
+
+def report_page_layout() -> QPageLayout:
+    """A4 with the report's margins. Chromium ignores the CSS @page margin when Qt passes
+    its own layout, and draws the page-number margin box inside these margins."""
+    return QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Portrait, QMarginsF(14, 16, 14, 18),
+                       QPageLayout.Millimeter)
+
+
+class Backend(QObject):
+    """The backend child process and its two pipes."""
+
+    control = Signal(dict)      # FR5DESK-SHELL lines
+    exited = Signal(int)
+
+    def __init__(self, args: argparse.Namespace, token: str):
+        super().__init__()
+        command = [sys.executable, "-m", "fr5desk.backend", "--shell-pipe"]
+        for option in ("port", "work_dir", "station"):
+            value = getattr(args, option)
+            if value is not None:
+                command += [f"--{option.replace('_', '-')}", str(value)]
+        env = dict(os.environ)
+        env[config.TOKEN_ENV] = token
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(config.DESK_DIR), env.get("PYTHONPATH")]))
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
+                                        text=True, encoding="utf-8", bufsize=1)
+        self._write_lock = threading.Lock()
+        self.killed = False
+        threading.Thread(target=self._read, name="fr5desk-backend-out", daemon=True).start()
+
+    def _read(self) -> None:
+        for line in self.process.stdout:
+            if line.startswith(SHELL_PREFIX):
+                try:
+                    self.control.emit(json.loads(line[len(SHELL_PREFIX):]))
+                except json.JSONDecodeError:
+                    pass
+            else:
+                sys.stdout.write(line)
+        self.exited.emit(self.process.wait())
+
+    def send(self, message: Dict[str, object]) -> bool:
+        with self._write_lock:
+            if self.process.stdin is None or self.process.stdin.closed or self.process.poll() is not None:
+                return False
+            try:
+                self.process.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
+                self.process.stdin.flush()
+                return True
+            except (BrokenPipeError, OSError, ValueError):
+                return False
+
+    def close(self) -> Optional[int]:
+        """EOF on stdin, then wait for the controlled exit; kill only if it hangs (``killed`` is set)."""
+        with self._write_lock:
+            if self.process.stdin is not None and not self.process.stdin.closed:
+                try:
+                    self.process.stdin.close()
+                except OSError:
+                    pass
+        try:
+            return self.process.wait(timeout=BACKEND_EXIT_WAIT_S)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.killed = True
+            return self.process.wait()
+
+
+class Window(QMainWindow):
+    def __init__(self, args: argparse.Namespace):
+        super().__init__()
+        self.args = args
+        self.token = os.environ.get(config.TOKEN_ENV) or secrets.token_urlsafe(24)   # tests may fix it
+        self.base_url: Optional[str] = None
+        self.closing = False
+        self.station = station_module.load(args.station)
+        self.setWindowTitle(f"{config.APP_NAME} — {self.station.name}")
+        if ICON.is_file():
+            self.setWindowIcon(QIcon(str(ICON)))
+        self.setMinimumSize(*MIN_SIZE)
+
+        self.profile = QWebEngineProfile(self)      # off-the-record: no cache or cookies on disk
+        self.profile.downloadRequested.connect(self._download)
+        self.view = QWebEngineView(self)
+        self.view.setPage(QWebEnginePage(self.profile, self.view))
+        self.view.page().renderProcessTerminated.connect(self._render_crashed)
+        self.view.setHtml(self._boot_html("正在启动实验后端…"))
+        self.setCentralWidget(self.view)
+        self._pdf_pages = []
+
+        reload = QAction("重新加载页面", self, shortcut=QKeySequence("Ctrl+R"), triggered=self._reload)
+        self.addAction(reload)
+
+        self.backend = Backend(args, self.token)
+        self.backend.control.connect(self._control, Qt.QueuedConnection)
+        self.backend.exited.connect(self._backend_exited, Qt.QueuedConnection)
+        self.beat = QTimer(self, interval=BEAT_MS, timerType=Qt.PreciseTimer)
+        self.beat.timeout.connect(lambda: self.backend.send({"type": "beat"}))
+        self.beat.start()
+        QGuiApplication.instance().applicationStateChanged.connect(self._application_state)
+
+    # --- page ----------------------------------------------------------------------------------
+
+    @staticmethod
+    def _boot_html(text: str, error: bool = False) -> str:
+        colour = "#b42318" if error else "#5b6b80"
+        return (f"<html><body style='margin:0;display:flex;align-items:center;justify-content:center;height:100vh;"
+                f"background:#f4f6f9;font-family:\"Noto Sans CJK SC\",sans-serif;color:{colour};font-size:16px'>"
+                f"<div>{config.APP_NAME}<br><br>{text}</div></body></html>")
+
+    def _reload(self) -> None:
+        if self.base_url:
+            self.view.setUrl(QUrl(f"{self.base_url}/#token={self.token}"))
+
+    def _control(self, message: Dict[str, object]) -> None:
+        kind = message.get("type")
+        if kind == "ready":
+            self.base_url = f"http://127.0.0.1:{message['port']}"
+            self._reload()
+        elif kind == "print_pdf":
+            self._print_pdf(str(message["url"]), str(message["path"]))
+
+    def _print_pdf(self, url: str, path: str) -> None:
+        page = QWebEnginePage(self.profile, self)
+        self._pdf_pages.append(page)
+        layout = report_page_layout()
+
+        def loaded(ok: bool) -> None:
+            if not ok:
+                finished(path, False)
+                return
+            page.printToPdf(path, layout)
+
+        def finished(out: str, ok: bool) -> None:
+            self.backend.send({"type": "pdf_done", "path": out, "ok": bool(ok),
+                               "error": None if ok else "页面加载或打印失败"})
+            self._pdf_pages.remove(page)
+            page.deleteLater()
+
+        page.loadFinished.connect(loaded)
+        page.pdfPrintingFinished.connect(finished)
+        page.load(QUrl(self.base_url + url))
+
+    def _download(self, download) -> None:
+        target, _ = QFileDialog.getSaveFileName(self, "保存文件", str(Path.home() / download.suggestedFileName()))
+        if not target:
+            download.cancel()
+            return
+        download.setDownloadDirectory(str(Path(target).parent))
+        download.setDownloadFileName(Path(target).name)
+        download.accept()
+
+    # --- safety events -------------------------------------------------------------------------
+
+    def _event(self, name: str) -> None:
+        self.backend.send({"type": "event", "name": name})
+
+    def _application_state(self, state) -> None:
+        if state != Qt.ApplicationActive:
+            self._event("blur")
+
+    def changeEvent(self, event) -> None:
+        if event.type() == event.Type.WindowStateChange and self.windowState() & Qt.WindowMinimized:
+            self._event("minimized")
+        super().changeEvent(event)
+
+    def hideEvent(self, event) -> None:
+        if not self.closing:
+            self._event("hidden")
+        super().hideEvent(event)
+
+    def _render_crashed(self, status, code) -> None:
+        self._event("render-crash")
+        self.view.setHtml(self._boot_html("页面异常，已停止运动。按 Ctrl+R 重新加载。", error=True))
+
+    def _backend_exited(self, code: int) -> None:
+        if self.closing:
+            return
+        self.beat.stop()
+        note = ""
+        if code == 2:
+            text = "另一个实验软件窗口正在运行（同一工作目录只能开一个）。"
+        else:
+            note = self._emergency_stop()
+            text = f"后端异常退出（退出码 {code}），已发停止指令，请检查现场。{note}"
+        self.view.setHtml(self._boot_html(text, error=True))
+        QMessageBox.critical(self, config.APP_NAME, text)
+
+    def _emergency_stop(self) -> str:
+        """Stop through a new XMLRPC connection, with the station file as it is now (maintenance may have changed it)."""
+        station = station_module.load(self.args.station)
+        return emergency_stop(station.robot_ip) if station.robot_enabled else ""
+
+    def closeEvent(self, event) -> None:
+        self.closing = True
+        self.beat.stop()
+        self.backend.close()
+        if self.backend.killed:     # it hung instead of stopping the arm itself
+            self._emergency_stop()
+        shiboken6.delete(self.view)     # the page before its profile, or Qt warns at exit
+        super().closeEvent(event)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="src/desk/app.py", description=config.APP_NAME)
+    parser.add_argument("--port", type=int, default=None, help="控制站点端口（默认取工位配置；0 为任选空闲端口）")
+    parser.add_argument("--work-dir", type=Path, default=None, help="会话目录的上级（默认 work/desk）")
+    parser.add_argument("--station", type=Path, default=None, help="工位配置文件")
+    parser.add_argument("--size", default=None, help="窗口大小 WxH（默认最大化）")
+    parser.add_argument("--screenshot", type=Path, default=None,
+                        help="页面就绪（window.fr5desk.ready）后截图到此文件并退出（测试与视觉检查用）")
+    parser.add_argument("--eval", default=None,
+                        help="与 --screenshot 同用：截图前在页面执行的 JavaScript，结果（JSON 文本）写到截图同名 .json")
+    parser.add_argument("--timeout", type=float, default=60.0, help="--screenshot 等待页面就绪的秒数")
+    return parser
+
+
+def _screenshot_when_ready(window: Window, args: argparse.Namespace, app: QApplication) -> None:
+    """Poll window.fr5desk.ready; then run --eval, wait a moment, grab the view and quit."""
+    result = {"code": 1}
+    deadline = QTimer(window, singleShot=True, interval=int(args.timeout * 1000))
+    deadline.timeout.connect(lambda: (print("页面未就绪，超时", file=sys.stderr), window.close()))
+    deadline.start()
+    poll = QTimer(window, interval=250)
+
+    def grab() -> None:
+        window.view.grab().save(str(args.screenshot))
+        result["code"] = 0
+        window.close()
+
+    def check() -> None:
+        def ready(value) -> None:
+            if value and poll.isActive():
+                poll.stop()
+                if args.eval:
+                    def evaluated(value) -> None:
+                        args.screenshot.with_suffix(".json").write_text(str(value), encoding="utf-8")
+                        QTimer.singleShot(1500, grab)
+
+                    window.view.page().runJavaScript(args.eval, 0, evaluated)
+                else:
+                    QTimer.singleShot(800, grab)
+
+        window.view.page().runJavaScript("!!(window.fr5desk && window.fr5desk.ready)", 0, ready)
+
+    poll.timeout.connect(check)
+    poll.start()
+    app.aboutToQuit.connect(lambda: setattr(app, "fr5desk_exit", result["code"]))
+
+
+def main(argv: Optional[list] = None) -> int:
+    args = build_parser().parse_args(argv)
+    flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    if os.environ.get("QT_QPA_PLATFORM") == "offscreen" and OFFSCREEN_CHROMIUM_FLAGS not in flags:
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = f"{flags} {OFFSCREEN_CHROMIUM_FLAGS}".strip()
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName(config.APP_NAME)
+    app.setQuitOnLastWindowClosed(True)
+    window = Window(args)
+    if args.size:
+        width, height = (int(value) for value in args.size.lower().split("x"))
+        window.resize(width, height)
+        window.show()
+    else:
+        window.showMaximized()
+    if args.screenshot is not None:
+        _screenshot_when_ready(window, args, app)
+    code = app.exec()
+    return getattr(app, "fr5desk_exit", code) if args.screenshot is not None else code

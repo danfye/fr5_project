@@ -1,0 +1,281 @@
+"""The desk backend's HTTP/WebSocket contract (docs/frontend/桌面实验软件界面规格.md §3, §5).
+
+Runs the aiohttp app in-process with a temporary work directory and station file, and a
+:class:`fr5desk.motion.Motion` on tests/_virtual_controller.py, so the real step moves a
+virtual arm only. Skipped when aiohttp or the vendor SDK is missing (base interpreters).
+"""
+
+import asyncio
+import json
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from _support import REPO_ROOT
+from _virtual_controller import RobotStatePkg, VirtualArm, VirtualController
+
+sys.path.insert(0, str(REPO_ROOT / "src" / "desk"))
+
+try:
+    from aiohttp import WSMsgType
+    from aiohttp.test_utils import TestClient, TestServer
+except ImportError:  # pragma: no cover - base interpreter without the desk dependencies
+    TestClient = None
+
+START_B = [6.545, -59.43, 35.74, -67.68, -85.87, -136.24]
+TOKEN = "test-token"
+STATION_TOML = """
+[station]
+id = "T1"
+name = "测试工位"
+institution = "测试单位"
+
+[robot]
+enabled = true
+ip = "127.0.0.1"
+global_speed = 30
+move_speed = 20
+restore_manual_on_exit = false
+"""
+
+
+@unittest.skipIf(TestClient is None or RobotStatePkg is None, "needs aiohttp and the vendor SDK (fr5-local)")
+class DeskContractTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from fr5desk import api, station as station_module
+        from fr5desk.backend import motion_settings
+        from fr5desk.motion import Motion
+        from fr5lab.robot.state import StateReader
+
+        self.tmp = tempfile.TemporaryDirectory(prefix="fr5desk_contract_")
+        root = Path(self.tmp.name)
+        station_path = root / "station.toml"
+        station_path.write_text(STATION_TOML, encoding="utf-8")
+        self.controller = VirtualController(q=START_B)
+        self.virtual_arm = VirtualArm(self.controller)
+
+        def factory(current):
+            return Motion(motion_settings(current, shell_attached=False),
+                          reader_factory=lambda ip: StateReader(ip, self.controller.port, timeout_s=1.0),
+                          connect=lambda ip: self.virtual_arm)
+
+        station = station_module.load(station_path)
+        self.assertEqual(station.problems, [])
+        self.desk = api.DeskApp(station, factory, TOKEN, sessions_root=root / "sessions")
+        self.client = TestClient(TestServer(api.create_app(self.desk)))
+        await self.client.start_server()
+
+    async def asyncTearDown(self):
+        await self.client.close()
+        self.controller.close()
+        self.tmp.cleanup()
+
+    # --- helpers ---------------------------------------------------------------------------------
+
+    async def post(self, path, body=None, token=TOKEN, expect=200):
+        headers = {"X-FR5-Token": token} if token else {}
+        response = await self.client.post(path, json=body or {}, headers=headers)
+        data = await response.json()
+        self.assertEqual(response.status, expect, data)
+        return data
+
+    async def state(self):
+        response = await self.client.get("/api/state")
+        return await response.json()
+
+    async def wait_for(self, predicate, timeout_s=60.0):
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            state = await self.state()
+            if predicate(state):
+                return state
+            await asyncio.sleep(0.1)
+        self.fail("timed out; last state: " + json.dumps({key: state.get(key) for key in ("real", "simulation", "messages")},
+                                                         ensure_ascii=False)[:2000])
+
+    async def control_socket(self):
+        ws = await self.client.ws_connect("/ws")
+        await ws.send_json({"type": "auth", "token": TOKEN})
+        hello = await ws.receive_json(timeout=5)
+        self.assertEqual(hello, {"type": "hello", "data": {"control": True}})
+        return ws
+
+    @staticmethod
+    def step(state, key):
+        return next(item for item in state["steps"] if item["key"] == key)
+
+    async def hold_until(self, ws, predicate, timeout_s=30.0):
+        """Press the run button and beat every 50 ms until predicate(state) holds; then release."""
+        await ws.send_json({"type": "hold", "data": {"down": True}})
+        deadline = time.monotonic() + timeout_s
+        try:
+            while time.monotonic() < deadline:
+                await ws.send_json({"type": "beat"})
+                await asyncio.sleep(0.05)
+                if predicate(await self.state()):
+                    return
+            self.fail("hold timed out")
+        finally:
+            await ws.send_json({"type": "hold", "data": {"down": False}})
+
+    # --- tests -----------------------------------------------------------------------------------
+
+    async def test_posts_need_the_token(self):
+        data = await self.post("/api/session", {"group": "1", "students": ["a"]}, token="wrong", expect=403)
+        self.assertIn("令牌", data["error"])
+        await self.post("/api/session", {"group": "1", "students": ["a"]}, token=None, expect=403)
+        self.assertIsNone((await self.state())["session"])
+
+    async def test_one_control_connection_and_read_only_viewers(self):
+        first = await self.control_socket()
+        second = await self.client.ws_connect("/ws")
+        await second.send_json({"type": "auth", "token": TOKEN})
+        rejected = await second.receive_json(timeout=5)
+        self.assertEqual(rejected["type"], "rejected")
+        closing = await second.receive(timeout=5)
+        self.assertIn(closing.type, (WSMsgType.CLOSE, WSMsgType.CLOSED))
+        viewer = await self.client.ws_connect("/ws")
+        await viewer.send_json({"type": "auth", "token": "wrong"})
+        self.assertEqual(await viewer.receive_json(timeout=5), {"type": "hello", "data": {"control": False}})
+        initial = await viewer.receive_json(timeout=5)
+        self.assertEqual(initial["type"], "state")
+        await viewer.send_json({"type": "hold", "data": {"down": True}})
+        await asyncio.sleep(0.1)
+        self.assertFalse(self.desk.motion._held)        # a viewer cannot press the run button
+        await self.post("/api/session", {"group": "7", "students": ["2026001"]})
+        pushed = await viewer.receive_json(timeout=5)
+        while pushed["type"] != "state":                # status pushes run at 10 Hz alongside
+            pushed = await viewer.receive_json(timeout=5)
+        self.assertIsNotNone(pushed["data"]["session"])  # another client's POST reaches the viewer
+        self.assertGreater(pushed["data"]["revision"], initial["data"]["revision"])   # pages drop older snapshots
+        await first.close()
+        await viewer.close()
+        third = await self.control_socket()             # the control slot is free again
+        await third.close()
+
+    async def test_shutdown_does_not_wait_for_open_sockets(self):
+        """Exit (shell EOF, SIGTERM) must not sit in aiohttp's 60 s handler wait while a page is connected."""
+        ws = await self.control_socket()
+        started = time.monotonic()
+        await self.client.server.close()
+        self.assertLess(time.monotonic() - started, 10.0)
+        closing = (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED)
+        message = await ws.receive(timeout=5)
+        while message.type not in closing:  # state pushes sent before the close
+            message = await ws.receive(timeout=5)
+
+    async def test_gating_refuses_locked_steps(self):
+        await self.post("/api/session", {"group": "2", "students": ["s1"]})
+        data = await self.post("/api/e2/theory", expect=409)
+        self.assertIn("请先完成", data["error"])
+        data = await self.post("/api/step", {"step": "real"}, expect=409)
+        self.assertTrue(data["error"])
+        data = await self.post("/api/e2/condition", {"preset": "B"}, expect=409)
+        self.assertEqual(data["error"], "请先完成：准备与概念")
+
+    async def test_files_stay_inside_the_session(self):
+        await self.post("/api/session", {"group": "3", "students": ["s1"]})
+        ok = await self.client.get("/files/session.json")
+        self.assertEqual(ok.status, 200)
+        for path in ("/files/../station.toml", "/files/%2e%2e/station.toml", "/files/../../etc/passwd"):
+            response = await self.client.get(path)
+            self.assertEqual(response.status, 404, path)
+
+    async def test_full_experiment_two_walk(self):
+        from fr5desk import kinematics
+        from fr5lab.experiments.kinematics import handcalc
+
+        state = await self.post("/api/session", {"group": "5", "students": ["2026001", "2026002"]})
+        self.assertEqual(self.step(state, "prepare")["state"], "active")
+        await self.post("/api/e2/quiz", {"answers": {"q1": "a", "q2": "b", "q3": "a"}})
+        state = await self.post("/api/e2/condition", {"preset": "B"})
+        self.assertTrue(state["condition"]["ok"], state["condition"])
+        self.assertEqual(self.step(state, "condition")["state"], "done")
+
+        # Hand calculation: wrong first, then the reference values.
+        question = state["handcalc"]
+        self.assertGreater(question["remaining"], 0)
+        session = self.desk.session
+        answers = handcalc.answers(kinematics.planned(session).trajectory, kinematics._question(session).index,
+                                   kinematics.POINT)
+        first = question["items"][0]
+        await self.post("/api/e2/handcalc", {"values": {first["key"]: [1e6] * first["size"]}})
+        values = {key: [float(x) for x in (value if hasattr(value, "__len__") else [value])]
+                  for key, value in answers.items()}
+        state = await self.post("/api/e2/handcalc", {"values": values})
+        self.assertEqual(state["handcalc"]["remaining"], 0)
+        self.assertTrue(state["handcalc"]["unlocked"])
+
+        state = await self.post("/api/e2/theory")
+        self.assertEqual(self.step(state, "theory")["state"], "done")
+        self.assertEqual(len(state["theory"]["tables"]), 7)
+
+        await self.post("/api/e2/simulation", expect=202)
+        state = await self.wait_for(lambda s: (s["simulation"] or {}).get("state") in ("done", "failed"))
+        self.assertEqual(state["simulation"]["state"], "done", state["simulation"])
+        self.assertEqual(self.step(state, "real")["state"], "available", self.step(state, "real"))
+
+        series = await (await self.client.get("/api/e2/series/theory")).json()
+        self.assertIn("time_s", series)
+
+        # Real step on the virtual arm.
+        await self.post("/api/step", {"step": "real"})
+        state = await self.post("/api/e2/real/prepare")
+        self.assertTrue(state["real"]["connected"])
+        self.assertEqual(state["real"]["preflight"], [])
+        ws = await self.control_socket()
+        await self.post("/api/e2/real/arm", {"phase": "start"})
+        await self.hold_until(ws, lambda s: s["real"]["phase"] == "at_start")
+        await self.post("/api/e2/real/arm", {"phase": "trajectory"})
+        await self.hold_until(ws, lambda s: len(s["real"]["runs"]) >= 1, timeout_s=20)
+        state = await self.wait_for(lambda s: s["real"]["runs"] and s["real"]["runs"][0].get("outcome") == "completed")
+        run = state["real"]["runs"][0]
+        self.assertEqual(run["index"], 1)
+        run_dir = self.desk.session.directory / run["dir"]
+        for name in ("actual_state_20004.csv", "trajectory.txt", "metadata.txt", "actual_joint_centers_filtered.csv"):
+            self.assertTrue((run_dir / name).is_file(), name)
+        self.assertTrue(self.step(state, "real")["done"])
+        await ws.close()
+
+        # Leaving the real step disconnects the arm; the condition cannot change while a task runs.
+        state = await self.post("/api/step", {"step": "compare"})
+        self.assertFalse(state["real"]["connected"])
+        self.assertEqual(self.virtual_arm.names()[-1], "CloseRPC")
+        self.desk.busy = "仿真"
+        data = await self.post("/api/e2/condition", {"preset": "A"}, expect=400)
+        self.assertIn("正在仿真", data["error"])
+        self.desk.busy = None
+
+        # Compare and report.
+        state = await self.post("/api/e2/compare/select", {"run": 1})
+        self.assertTrue(state["compare"]["judgements"])
+        state = await self.post("/api/e2/compare/analysis", {"text": "位置误差主要来自伺服跟踪滞后，约 30 ms。"})
+        self.assertTrue(self.step(state, "compare")["done"])     # the current step shows as active
+        state = await self.post("/api/e2/report/export")
+        report = state["report"]
+        self.assertTrue(report["files"]["html"].startswith("/files/"))
+        html = await self.client.get(report["files"]["html"])
+        self.assertEqual(html.status, 200)
+        text = await html.text()
+        self.assertIn("测试单位", text)
+        self.assertIn("2026001", text)
+        # The app's report step and the exported report list the same sections.
+        outline = state["report_outline"]
+        self.assertEqual([item["name"] for item in outline],
+                         ["预习", "工况", "手算核对", "理论计算", "仿真", "实机运行", "三方对照", "误差分析与结论"])
+        self.assertTrue(all(item["ok"] for item in outline), outline)
+        for number, item in enumerate(outline, start=1):
+            self.assertIn(f"<h2>{number} {item['name']}</h2>", text)
+            self.assertIn(item["detail"], text)
+        for hidden in ("指纹", "Chrono", "sha256", "工位"):
+            self.assertNotIn(hidden, text)
+        self.assertEqual(self.step(state, "report")["state"], "done")
+        self.assertTrue(all(step["done"] for step in state["steps"]), state["steps"])
+        stored = json.loads((session.directory / "session.json").read_text(encoding="utf-8"))
+        self.assertEqual(stored["group"], "5")
+
+
+if __name__ == "__main__":
+    unittest.main()

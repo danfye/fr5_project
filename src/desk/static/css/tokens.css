@@ -1,0 +1,111 @@
+/* Design tokens of the FR5 desktop software (light engineering look).
+   Red (--danger*) is reserved for safety signals: fault, e-stop, stop events, status level "error". */
+:root {
+  /* Surfaces */
+  --bg-app: #F3F5F8;
+  --surface: #FFFFFF;
+  --surface-2: #F8FAFC;
+  --surface-3: #EEF2F6;
+  --border: #DDE3EA;
+  --border-strong: #C5CDD8;
+  --divider: #E6EBF0;
+
+  /* Text */
+  --text: #18212F;
+  --text-2: #4A5566;
+  --text-3: #7B8696;
+  --text-inverse: #FFFFFF;
+
+  /* Primary (deep navy) */
+  --primary: #1F3A5F;
+  --primary-hover: #28507F;
+  --primary-pressed: #172C49;
+  --primary-weak: #E7EDF5;
+  --primary-weak-2: #D5E0ED;
+  --focus: #3D6FA8;
+
+  /* Semantic */
+  --success: #2E7D5B;
+  --success-weak: #E6F2EC;
+  --warning: #A86A12;
+  --warning-weak: #FBF1DE;
+  --danger: #C62828;
+  --danger-weak: #FBE9E9;
+  /* Disabled controls: dark grey on light grey, 4.96:1. */
+  --disabled-bg: #E9EDF2;
+  --disabled-text: #5B6676;
+  --disabled-border: #D5DCE4;
+  --motion: #1F5FA8;
+  --motion-2: #1A5596;
+  --neutral-dot: #A3ADBA;
+
+  /* Chart encoding (same as fr5lab.plotting) */
+  --c-theory: #000000;
+  --c-sim: #0072B2;
+  --c-meas: #D55E00;
+  --c-grid: #D9DEE5;
+
+  /* Type */
+  --font: "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "Noto Sans Mono CJK SC", "DejaVu Sans Mono", monospace;
+  --fs-caption: 12px;
+  --fs-small: 13px;
+  --fs-body: 14px;
+  --fs-h3: 16px;
+  --fs-h2: 18px;
+  --fs-h1: 20px;
+  --fs-kpi: 22px;
+  --lh: 1.5;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+
+  /* Space (4 px grid) */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+
+  /* Shape and depth */
+  --r-control: 6px;
+  --r-card: 10px;
+  --r-pill: 999px;
+  --shadow-1: 0 1px 2px rgba(15, 23, 42, .06);
+  --shadow-2: 0 1px 2px rgba(15, 23, 42, .06), 0 2px 8px rgba(15, 23, 42, .05);
+  --shadow-pop: 0 4px 12px rgba(15, 23, 42, .10), 0 12px 32px rgba(15, 23, 42, .10);
+
+  /* Frame */
+  --h-header: 52px;
+  --h-status: 36px;
+  --h-message: 30px;
+  --w-rail: 232px;
+  --w-panel: 400px;
+  --h-control: 32px;
+  --h-row: 32px;
+  --gap: 12px;
+
+  /* Viewport */
+  --view-top: #F8F9FB;
+  --view-bottom: #E4E8EE;
+
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --t-fast: 120ms;
+  --t-med: 200ms;
+}
+
+/* 1366 × 768 and other short or narrow windows: shrink the frame, keep type sizes. */
+@media (max-width: 1600px), (max-height: 900px) {
+  :root {
+    --h-header: 46px;
+    --h-status: 32px;
+    --h-message: 28px;
+    --w-rail: 196px;
+    --w-panel: 340px;
+    --gap: 8px;
+    --s4: 12px;
+    --s5: 16px;
+    --s6: 20px;
+  }
+}

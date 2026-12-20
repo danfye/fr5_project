@@ -1,0 +1,127 @@
+"""Screenshots of the desk pages with real data, for visual QA and the docs (a tool, not a unit test).
+
+    QT_QPA_PLATFORM=offscreen python tests/desk_screenshots.py OUT_DIR [--preset B]
+
+Runs the backend in-process on the virtual controller (tests/_desk_harness.py), walks experiment 2
+and grabs step ② 选工况, ④ 理论计算, ⑥ 实机 (while the trajectory runs under a held run
+button) and ⑦ 三方对照 at 1920×1080 and 1366×768, then exports the report and prints it to PDF
+the way the shell does. Writes OUT_DIR/<size>/<nn>_<step>.png, the report files and
+OUT_DIR/manifest.json.
+"""
+
+import argparse
+import json
+import shutil
+import sys
+from pathlib import Path
+
+from _desk_harness import DeskHarness
+from _desk_qt import Page, app, pump
+
+SIZES = ((1920, 1080), (1366, 768))
+SHOTS = (("02_condition", "condition"), ("04_theory", "theory"), ("06_real_running", "real"), ("07_compare", "compare"))
+
+
+def grab_sizes(page: Page, out: Path, name: str, manifest: dict) -> None:
+    for width, height in SIZES:
+        page.resize(width, height)
+        path = out / f"{width}x{height}" / f"{name}.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path)
+        manifest["screenshots"].append(str(path.relative_to(out)))
+    page.resize(*SIZES[0])
+
+
+def open_step(page: Page, harness: DeskHarness, step: str) -> None:
+    page.load(harness.page_url)
+    page.wait(f"window.fr5desk.snapshot.current_step === {json.dumps(step)}")
+    pump(1.5)       # meshes, charts and transitions settle
+
+
+def print_pdf(page: Page, url: str, path: Path) -> bool:
+    from PySide6.QtCore import QEventLoop, QUrl
+    from PySide6.QtWebEngineCore import QWebEnginePage
+    from fr5desk.shell import report_page_layout
+
+    printer = QWebEnginePage(page.profile)
+    loop, result = QEventLoop(), {}
+    layout = report_page_layout()
+    printer.loadFinished.connect(lambda ok: printer.printToPdf(str(path), layout) if ok else loop.quit())
+    printer.pdfPrintingFinished.connect(lambda out, ok: (result.update(ok=ok), loop.quit()))
+    printer.load(QUrl(url))
+    loop.exec()
+    printer.deleteLater()
+    return bool(result.get("ok"))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--preset", default="B", choices=("A", "B"))
+    args = parser.parse_args()
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    app()
+    harness = DeskHarness(out / "work")
+    page = Page(*SIZES[0])
+    manifest = {"preset": args.preset, "screenshots": []}
+    try:
+        harness.walk("condition", preset=args.preset)
+        harness.post("/api/e2/condition", {"preset": args.preset})
+        open_step(page, harness, "condition")
+        grab_sizes(page, out, "02_condition", manifest)
+        page.unload()
+
+        harness.walk_on("theory")
+        harness.post("/api/e2/theory")
+        open_step(page, harness, "theory")
+        grab_sizes(page, out, "04_theory", manifest)
+        page.unload()
+
+        harness.walk_on("real")
+        open_step(page, harness, "real")
+        harness.post("/api/e2/real/prepare")
+        harness.post("/api/e2/real/arm", {"phase": "start"})
+        page.wait("!document.querySelector('button.hold').disabled")
+        page.press("button.hold")
+        harness.wait_state(lambda s: s["real"]["phase"] == "at_start", 20)
+        page.release("button.hold")
+        harness.post("/api/e2/real/arm", {"phase": "trajectory"})
+        page.wait("!document.querySelector('button.hold').disabled")
+        page.press("button.hold")
+        pump(1.4)
+        for width, height in SIZES[:1]:     # the run lasts 2 s: one size while it moves
+            path = out / f"{width}x{height}" / "06_real_running.png"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path)
+            manifest["screenshots"].append(str(path.relative_to(out)))
+        state = harness.wait_state(lambda s: any(r.get("outcome") == "completed" for r in s["real"]["runs"]), 20)
+        page.release("button.hold")
+        pump(1.0)
+        grab_sizes(page, out, "06_real_done", manifest)
+        page.unload()
+
+        harness.walk_on("compare")
+        harness.post("/api/e2/compare/select", {"run": 1})
+        open_step(page, harness, "compare")
+        grab_sizes(page, out, "07_compare", manifest)
+
+        state = harness.walk_on("end")
+        report = state["report"]
+        pdf = out / "report.pdf"
+        manifest["pdf"] = print_pdf(page, harness.base + report["files"]["html"], pdf)
+        for kind in ("html", "zip"):
+            source = harness.desk.session.directory / report["files"][kind].removeprefix("/files/")
+            shutil.copy2(source, out / source.name)
+        manifest["session"] = str(harness.desk.session.directory)
+        manifest["steps"] = [(item["key"], item["state"], item["done"]) for item in state["steps"]]
+    finally:
+        (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        page.close()
+        harness.close()
+    print(json.dumps(manifest, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

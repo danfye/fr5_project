@@ -1,0 +1,174 @@
+"""Backend process of the desktop software: ``python -m fr5desk.backend`` (UI spec §3.2).
+
+Started by the shell (``--shell-pipe``) or alone for tests and the scripted acceptance. The
+control site binds 127.0.0.1 only. The token comes from ``FR5DESK_TOKEN`` or is generated.
+
+Shell channel (``--shell-pipe``):
+
+- stdin, one JSON object per line from the shell: ``{"type": "beat"}`` every 100 ms,
+  ``{"type": "event", "name": "blur|minimized|hidden|render-crash"}``,
+  ``{"type": "pdf_done", "path": "...", "ok": true}``. End of file means the shell is gone: the
+  motion stops and the backend exits.
+- stdout, lines ``FR5DESK-SHELL {json}`` to the shell: ``ready`` (port) once the site listens,
+  ``print_pdf`` (url, path) when a report is exported. Logs go to stderr.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import fcntl
+import json
+import logging
+import os
+import secrets
+import sys
+import threading
+from pathlib import Path
+from typing import Dict, Optional
+
+from aiohttp import web
+
+from fr5desk import api, config, report, station as station_module
+from fr5desk.motion import Motion, MotionSettings
+from fr5desk.station import Station
+
+SHELL_PREFIX = "FR5DESK-SHELL "
+SHUTDOWN_TIMEOUT_S = 2.0  # bound on in-flight HTTP requests at exit; WebSockets are closed by DeskApp.stop
+log = logging.getLogger("fr5desk")
+
+
+def motion_settings(station: Station, shell_attached: bool) -> MotionSettings:
+    return MotionSettings(
+        robot_ip=station.robot_ip,
+        robot_enabled=station.robot_enabled,
+        global_speed=float(station.get("robot.global_speed")),
+        move_speed=float(station.get("robot.move_speed")),
+        beat_timeout_s=float(station.get("motion.beat_timeout_ms")) / 1000,
+        shell_timeout_s=float(station.get("motion.shell_timeout_ms")) / 1000,
+        shell_attached=shell_attached,
+        stop_accel_deg_s2=float(station.get("motion.stop_accel_deg_s2")),
+        stop_ramp_min_s=float(station.get("motion.stop_ramp_min_s")),
+        restore_manual_on_exit=bool(station.get("robot.restore_manual_on_exit")),
+    )
+
+
+class _ShellOut:
+    """Control lines to the shell on stdout; one writer at a time."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def __call__(self, message: Dict[str, object]) -> None:
+        line = SHELL_PREFIX + json.dumps(message, ensure_ascii=False)
+        with self._lock:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+
+
+def _read_shell(desk: api.DeskApp, loop: asyncio.AbstractEventLoop, stop: asyncio.Event) -> None:
+    """stdin reader thread: beats and events go straight to the motion layer (no event-loop hop)."""
+    for line in sys.stdin:
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        kind = message.get("type")
+        if kind == "beat":
+            desk.motion.shell_beat()
+        elif kind == "event":
+            name = str(message.get("name", ""))
+            desk.motion.shell_event(name)
+            desk.note(f"外壳事件：{name}", "warn")
+        elif kind == "pdf_done":
+            asyncio.run_coroutine_threadsafe(_pdf_done(desk, message), loop)
+    desk.motion.shell_event("eof")
+    loop.call_soon_threadsafe(stop.set)
+
+
+async def _pdf_done(desk: api.DeskApp, message: Dict[str, object]) -> None:
+    if desk.session is None:
+        return
+    if message.get("ok"):
+        report.pdf_written(desk.session, Path(str(message.get("path"))))
+        desk.note("报告 PDF 已生成")
+    else:
+        desk.note(f"报告 PDF 生成失败：{message.get('error') or '未知原因'}", "error")
+    await desk.push_state()
+
+
+def _lock(work: Path):
+    """Single instance per work directory; the open file keeps the lock until the process ends."""
+    work.mkdir(parents=True, exist_ok=True)
+    handle = open(work / "desk.lock", "a+")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        return None
+    handle.seek(0)
+    handle.truncate()
+    handle.write(str(os.getpid()))
+    handle.flush()
+    return handle
+
+
+async def serve(args: argparse.Namespace, station: Station, token: str) -> None:
+    shell_out = _ShellOut() if args.shell_pipe else None
+    work = config.work_dir() if args.work_dir is None else args.work_dir
+
+    def factory(current: Station) -> Motion:
+        return Motion(motion_settings(current, shell_attached=args.shell_pipe))
+
+    desk = api.DeskApp(station, factory, token, shell_attached=args.shell_pipe, shell_send=shell_out,
+                       sessions_root=work / "sessions")
+    runner = web.AppRunner(api.create_app(desk), access_log=None, shutdown_timeout=SHUTDOWN_TIMEOUT_S)
+    await runner.setup()
+    port = station.control_port if args.port is None else args.port
+    site = web.TCPSite(runner, "127.0.0.1", port)
+    await site.start()
+    port = runner.addresses[0][1]
+    url = f"http://127.0.0.1:{port}/#token={token}"
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    if shell_out is not None:
+        shell_out({"type": "ready", "port": port})
+        threading.Thread(target=_read_shell, args=(desk, loop, stop), name="fr5desk-shell-in", daemon=True).start()
+    else:
+        print(f"{config.APP_NAME} 后端：{url}", file=sys.stderr, flush=True)
+    for signum in (2, 15):  # SIGINT, SIGTERM: controlled stop through Motion.close
+        loop.add_signal_handler(signum, stop.set)
+    await stop.wait()
+    log.info("后端退出")
+    await runner.cleanup()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m fr5desk.backend", description=f"{config.APP_NAME} 后端")
+    parser.add_argument("--port", type=int, default=None, help="控制站点端口（默认取工位配置；0 为任选空闲端口）")
+    parser.add_argument("--work-dir", type=Path, default=None, help="会话目录的上级（默认 work/desk 或 FR5DESK_WORK）")
+    parser.add_argument("--station", type=Path, default=None, help="工位配置文件（默认 FR5_STATION_CONFIG 或 ~/.config/fr5/station.toml）")
+    parser.add_argument("--shell-pipe", action="store_true", help="由外壳启动：stdin 收心跳与事件，stdout 发控制行")
+    return parser
+
+
+def main(argv: Optional[list] = None) -> int:
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    work = args.work_dir or config.work_dir()
+    handle = _lock(work)
+    if handle is None:
+        print(f"另一个后端正在使用 {work}（{work / 'desk.lock'}）", file=sys.stderr)
+        return 2
+    station = station_module.load(args.station)
+    for problem in station.problems:
+        log.warning("工位配置：%s", problem)
+    token = os.environ.get(config.TOKEN_ENV) or secrets.token_urlsafe(24)
+    try:
+        asyncio.run(serve(args, station, token))
+    finally:
+        handle.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

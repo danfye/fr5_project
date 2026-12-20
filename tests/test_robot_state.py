@@ -3,7 +3,6 @@ measured kinematics on controller time, preflight checks, ServoJ pacing, and the
 full-mode runner against a virtual controller."""
 
 import contextlib
-import http.client
 import io
 import os
 import random
@@ -13,16 +12,13 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
 import numpy as np
 
-try:
-    from akai_fr_xmlrpc.state import RobotStatePkg
-except ImportError:  # pragma: no cover - the SDK is part of every environment file
-    RobotStatePkg = None
+from _virtual_controller import Q_START, T0, RobotStatePkg, VirtualArm, VirtualController, make_frame
 
 if RobotStatePkg is not None:
     from fr5lab.experiments.kinematics import run as kinematics_run
@@ -38,32 +34,9 @@ if RobotStatePkg is not None:
         LayoutMismatch,
         StateReader,
         decode_frame,
-        frame_checksum,
         stream_stats,
         write_state_csv,
     )
-
-T0 = datetime(2026, 12, 17, 18, 30, 0, 0)
-Q_START = [0.0, -60.0, 90.0, 0.0, 20.0, 0.0]
-
-
-def make_frame(count, stamp, q=Q_START, qd=(0.0,) * 6, servoj=0, data_len=None, robot_state=1):
-    pkg = RobotStatePkg()
-    pkg.frame_head = 0x5A5A
-    pkg.frame_cnt = count % 256
-    pkg.data_len = PAYLOAD_BYTES if data_len is None else data_len
-    pkg.year, pkg.mouth, pkg.day = stamp.year, stamp.month, stamp.day
-    pkg.hour, pkg.minute, pkg.second = stamp.hour, stamp.minute, stamp.second
-    pkg.millisecond = stamp.microsecond // 1000
-    pkg.jt_cur_pos[:] = list(q)
-    pkg.actual_qd[:] = list(qd)
-    pkg.servoJCmdNum = servoj
-    pkg.robot_state = robot_state
-    pkg.program_state = 1
-    pkg.rbtEnableState = 1
-    raw = bytearray(bytes(pkg))
-    raw[-2:] = frame_checksum(raw[:-2]).to_bytes(2, "little")
-    return bytes(raw)
 
 
 def ramp_frames(steps_ms, rate_deg_s=3.0, first_count=250):
@@ -351,97 +324,6 @@ class ServoPacingTest(unittest.TestCase):
         self.assertEqual(frame.pkg.robot_state, 1)
 
 
-class _VirtualController:
-    """Streams 20004 frames every 8 ms; the joints follow the last ServoJ.
-
-    ``servoJCmdNum`` counts every ServoJ received since power-up (-1 before the first) and is
-    not reset between servo sessions, like the real controller; ``start_id`` is its value
-    when the run starts. With ``silent_after_id`` the stream stops (connection left open) once
-    the ServoJ with that index in this run arrives.
-    """
-
-    def __init__(self, silent_after_id=None, start_id=-1):
-        self.q, self.silent_after_id = list(Q_START), silent_after_id
-        self.start_id = self.last_id = start_id
-        self.closed = threading.Event()
-        self.listener = socket.socket()
-        self.listener.bind(("127.0.0.1", 0))
-        self.listener.listen(1)
-        self.port = self.listener.getsockname()[1]
-        threading.Thread(target=self._serve, daemon=True).start()
-
-    def _serve(self):
-        conn, _ = self.listener.accept()
-        start, count = time.monotonic(), 0
-        try:
-            with conn:
-                while not self.closed.is_set():
-                    if self.silent_after_id is not None and self.last_id - self.start_id - 1 >= self.silent_after_id:
-                        self.closed.wait()
-                        break
-                    stamp = T0 + timedelta(milliseconds=int((time.monotonic() - start) * 1000))
-                    conn.sendall(make_frame(count, stamp, self.q, servoj=self.last_id))
-                    count += 1
-                    time.sleep(0.008)
-        except OSError:
-            pass
-
-    def close(self):
-        self.closed.set()
-        self.listener.close()
-
-
-class _VirtualArm:
-    """The XMLRPC calls the runner makes, answered like the controller does.
-
-    ``failing`` calls always raise, ``fail_once`` calls raise the first time; both raise what
-    the SDK lets through after an interrupted request. ``terminate_at`` makes that ServoJ raise
-    the runner's SIGTERM exception, as if Stop was pressed during the call.
-    """
-
-    def __init__(self, controller, failing=(), fail_once=(), terminate_at=None):
-        self.controller, self.failing, self.fail_once = controller, set(failing), set(fail_once)
-        self.terminate_at, self.closed, self.servo_started, self.servo_end_calls = terminate_at, False, False, 0
-
-    def _maybe_fail(self, name):
-        if name in self.failing or name in self.fail_once:
-            self.fail_once.discard(name)
-            raise http.client.CannotSendRequest("Request-sent")
-
-    def SetToolCoord(self, *args):
-        return 0
-
-    def SetSpeed(self, speed):
-        return 0
-
-    def MoveJ(self, joints, tool, user, vel):
-        self.controller.q = list(joints)
-        return 0
-
-    def ServoMoveStart(self, cmdType):
-        self.servo_started = True
-        return 0
-
-    def ServoJ(self, joints, axis_pos, cmdT, id, cmdType):
-        if id == self.terminate_at:
-            raise kinematics_run.Terminated("收到 SIGTERM，实验被停止")
-        self.controller.q = list(joints)
-        self.controller.last_id += 1
-        return 0
-
-    def ServoMoveEnd(self, cmdType):
-        self.servo_end_calls += 1
-        self._maybe_fail("ServoMoveEnd")
-        return 0
-
-    def GetActualJointPosDegree(self):
-        self._maybe_fail("GetActualJointPosDegree")
-        return 0, list(self.controller.q)
-
-    def CloseRPC(self):
-        self.closed = True
-
-
 def _reader_on_port(port):
     """StateReader on a test port with a short no-data timeout."""
     return lambda ip: StateReader(ip, port, timeout_s=0.2)
@@ -453,9 +335,9 @@ class MotionRunTest(unittest.TestCase):
 
     def run_motion(self, silent_after_id=None, skip_start_move=False, start_offset_deg=0.0, start_id=-1,
                    **arm_options):
-        controller = _VirtualController(silent_after_id, start_id)
+        controller = VirtualController(silent_after_id, start_id)
         controller.q[2] += start_offset_deg
-        arm = _VirtualArm(controller, **arm_options)
+        arm = VirtualArm(controller, **arm_options)
         trajectory = np.linspace(Q_START, np.add(Q_START, [0, 1, 0, 0, 0, 0]), self.POINTS)
         reader_class = _reader_on_port(controller.port)
         with tempfile.TemporaryDirectory() as tmp:
@@ -484,8 +366,8 @@ class MotionRunTest(unittest.TestCase):
         self.assertEqual(result.stream_stats["checksum_errors"], 0)
 
     def test_full_cycloidal_run_compares_raw_and_fitted_measurements(self):
-        controller = _VirtualController()
-        arm = _VirtualArm(controller)
+        controller = VirtualController()
+        arm = VirtualArm(controller)
         end = list(Q_START)
         end[1] += 1.0
         with tempfile.TemporaryDirectory() as tmp:

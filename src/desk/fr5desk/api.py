@@ -1,0 +1,861 @@
+"""HTTP and WebSocket interface of the backend (aiohttp), UI spec §3.2.
+
+The control site binds 127.0.0.1. POST routes need the shell's token (header ``X-FR5-Token``);
+the control WebSocket ``/ws`` needs it as its first message, and only one control connection is
+kept (a second one is refused). Connections without the token are read-only: they receive the
+state but their ``hold``/``beat`` messages are ignored. Step availability comes from
+:mod:`fr5desk.gating` only; every action checks it again here.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hmac
+import importlib.metadata
+import itertools
+import json
+import platform
+import subprocess
+import sys
+from collections import deque
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+import numpy as np
+from aiohttp import WSMsgType, web
+
+from fr5desk import compare, config, gating, kinematics, report, station as station_module
+from fr5desk.records import Session
+from fr5desk.station import Station
+from fr5lab import frames
+from fr5lab.model import forward_kinematics
+from fr5lab.rigid_body import point_motion
+
+STATUS_PERIOD_S = 0.1
+LIVE_PERIOD_S = 0.04
+AUTH_TIMEOUT_S = 5.0
+STL_NAMES = {"base", *(f"child{i}" for i in range(1, 8))}
+REJECTED_CODE = 4001
+ZERO_RATES = (0.0,) * 6
+# The tables of fr5lab.robot.arm, which needs the vendor SDK; the backend also runs without it.
+MODE_NAMES = {0: "自动", 1: "手动"}
+ROBOT_STATE_NAMES = {1: "停止", 2: "运行", 3: "暂停", 4: "拖动"}
+REAL_IDLE = {"connected": False, "reasons": [], "needs_enable": None, "needs_auto": None, "start_reached": False}
+
+
+def _chrono_available() -> bool:
+    try:
+        from chrono_env import pychrono_available   # src/sim, on sys.path through fr5desk.kinematics
+        return bool(pychrono_available())
+    except Exception:       # a broken runtime must not stop the backend
+        return False
+
+
+class DeskApp:
+    """State of one running backend: station, motion, the open session and the connections."""
+
+    def __init__(self, station: Station, motion_factory: Callable[[Station], object], token: str, *,
+                 shell_attached: bool = False, shell_send: Optional[Callable[[Dict[str, object]], None]] = None,
+                 sessions_root: Optional[Path] = None):
+        self.station = station
+        self.motion_factory = motion_factory
+        self.motion = motion_factory(station)
+        self.token = token
+        self.shell_attached = shell_attached
+        self.shell_send = shell_send
+        self.sessions_root = sessions_root or config.work_dir() / "sessions"
+        self.session: Optional[Session] = None
+        self.current_step = "prepare"
+        self.maintenance = False
+        self.control_ws: Optional[web.WebSocketResponse] = None
+        self.viewers: set = set()
+        self.messages: deque = deque(maxlen=40)
+        self.busy: Optional[str] = None
+        self._revision = itertools.count(1)     # snapshot order: a page drops a snapshot older than its own
+        self.real: Dict[str, object] = dict(REAL_IDLE)
+        self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self.chrono = _chrono_available()
+        self.commit = config.software_commit()
+        self._tasks: List[asyncio.Task] = []
+
+    # --- messages and pushes -------------------------------------------------------------------
+
+    def note(self, text: str, level: str = "info") -> None:
+        self.messages.append({"time": datetime.now().strftime("%H:%M:%S"), "level": level, "text": text})
+
+    async def push(self, kind: str, data: object) -> None:
+        message = json.dumps({"type": kind, "data": data}, ensure_ascii=False)
+        targets = [ws for ws in [self.control_ws, *self.viewers] if ws is not None and not ws.closed]
+        for ws in targets:
+            try:
+                await ws.send_str(message)
+            except (ConnectionError, RuntimeError):
+                pass
+
+    async def push_state(self) -> None:
+        await self.push("state", self.snapshot())
+
+    def push_soon(self, kind: str, data: object) -> None:
+        """Push from a worker thread."""
+        if self.loop is not None:
+            asyncio.run_coroutine_threadsafe(self.push(kind, data), self.loop)
+
+    # --- status --------------------------------------------------------------------------------
+
+    def raw_status(self) -> Dict[str, object]:
+        try:
+            return dict(self.motion.status())
+        except Exception as error:      # status must never break the page
+            return {"reader": {"ok": False, "error": str(error)}}
+
+    def robot_problems(self, raw: Dict[str, object]) -> List[str]:
+        reader = raw.get("reader") or {}
+        problems = []
+        if reader.get("layout_mismatch"):
+            problems.append("实时数据格式与控制器版本不符，请联系教师")
+        elif reader.get("age_ms") is not None and not reader.get("ok"):
+            problems.append(f"实时数据中断（{reader['age_ms']:.0f} ms）")
+        elif not reader.get("ok"):
+            problems.append("没有实时数据，请检查控制器是否开机")
+        problems += [str(item) for item in raw.get("faults") or []]
+        if raw.get("estop"):
+            problems.append("急停已按下")
+        return problems
+
+    def status(self) -> Dict[str, object]:
+        raw = self.raw_status()
+        reader = raw.get("reader") or {}
+        problems = self.robot_problems(raw)
+        moving = bool(raw.get("moving"))
+        needs_real = self.current_step == "real"
+        rate = reader.get("rate_hz")
+        # The student sees 正常 / 中断 / 无; the 20004 detail goes to the tooltip.
+        if reader.get("layout_mismatch"):
+            state20004 = ("异常", "error", "20004 帧长与 SDK 不符（SDK 与控制器版本不符）")
+        elif reader.get("age_ms") is not None and not reader.get("ok"):
+            state20004 = ("中断", "error", f"20004 帧龄 {reader['age_ms']:.0f} ms")
+        elif not reader.get("ok"):
+            state20004 = ("无", "error" if self.station.robot_enabled else "idle", str(reader.get("error") or ""))
+        else:
+            state20004 = ("正常", "ok", f"20004 {rate or 0:.0f} Hz，帧龄 {reader['age_ms']:.0f} ms")
+        mode = MODE_NAMES.get(raw.get("mode"))
+        enabled = raw.get("enabled")
+        faults = raw.get("faults") or []
+        items = [
+            {"key": "state20004", "label": "实时数据", "value": state20004[0], "level": state20004[1],
+             "title": state20004[2]},
+            {"key": "command", "label": "实机", "value": "已连接" if raw.get("connected") else "未连接",
+             "level": "ok" if raw.get("connected") else "idle"},
+            {"key": "mode", "label": "模式", "value": mode or "—",
+             "level": "warn" if needs_real and mode == "手动" else ("idle" if mode is None else "ok")},
+            {"key": "enable", "label": "使能", "value": "—" if enabled is None else ("已使能" if enabled else "未使能"),
+             "level": "warn" if needs_real and enabled is False else ("idle" if enabled is None else "ok")},
+            {"key": "motion", "label": "运动", "value": ROBOT_STATE_NAMES.get(raw.get("robot_state"), "—"),
+             "level": "warn" if moving else "idle"},
+            {"key": "fault", "label": "故障", "value": "、".join(map(str, faults)) if faults else "无",
+             "level": "error" if faults else ("ok" if reader.get("ok") else "idle")},
+            {"key": "estop", "label": "急停", "value": "是" if raw.get("estop") else ("否" if reader.get("ok") else "—"),
+             "level": "error" if raw.get("estop") else ("ok" if reader.get("ok") else "idle")},
+        ]
+        return {"items": items, "moving": moving, "red": any(item["level"] == "error" for item in items),
+                "q_deg": raw.get("q_deg"), "phase": raw.get("phase"), "armed": raw.get("armed"),
+                "problems": problems}
+
+    async def release_arm(self) -> None:
+        """Leaving the real step, a new session or maintenance: disarm and disconnect.
+
+        ``Motion.disconnect`` ends servo mode, switches to manual and disables the arm when the
+        station asks for it (``restore_manual_on_exit``) and closes XMLRPC; 20004 stays open.
+        """
+        await asyncio.to_thread(self.motion.disconnect)
+        self.real = dict(REAL_IDLE)
+
+    @contextlib.asynccontextmanager
+    async def busy_with(self, what: str):
+        """One long task at a time; the condition cannot change while it runs."""
+        if self.busy:
+            raise ValueError(f"正在{self.busy}，请稍候")
+        self.busy = what
+        try:
+            yield
+        finally:
+            self.busy = None
+
+    # --- gating --------------------------------------------------------------------------------
+
+    def gate_inputs(self, status: Optional[Dict[str, object]] = None) -> gating.Inputs:
+        status = status or self.status()
+        session = self.session
+        if session is None:
+            return gating.Inputs(maintenance=self.maintenance, moving=status["moving"])
+        progress = session.progress() if session.fingerprint else {}
+        simulation = progress.get("simulation") or {}
+        collision = simulation.get("collision") or {}
+        done_elsewhere = set()
+        for fingerprint, other in session.data["progress"].items():
+            if fingerprint == session.fingerprint:
+                continue
+            for key, field_name in (("theory", "theory"), ("simulation", "simulation"), ("compare", "compare"),
+                                    ("report", "report")):
+                if other.get(field_name):
+                    done_elsewhere.add(key)
+            if other.get("handcalc"):
+                done_elsewhere.add("handcalc")
+            if any(run.get("outcome") == "completed" for run in other.get("runs", [])):
+                done_elsewhere.add("real")
+        return gating.Inputs(
+            has_session=True,
+            quiz_done=bool(session.data.get("quiz")),
+            condition_ok=bool((progress.get("condition") or {}).get("ok")),
+            handcalc_remaining=kinematics.handcalc_remaining(session) if session.fingerprint else None,
+            theory_done=bool(progress.get("theory")),
+            simulation_done=simulation.get("state") == "done",
+            simulation_collision=None if collision.get("ok", True) else collision.get("message"),
+            robot_enabled=self.station.robot_enabled,
+            robot_problems=status["problems"] if self.station.robot_enabled else (),
+            completed_runs=kinematics.completed_runs(session) if session.fingerprint else 0,
+            analysis_done=compare.analysis_done(session) if session.fingerprint else False,
+            report_done=bool(progress.get("report")),
+            moving=status["moving"],
+            maintenance=self.maintenance,
+            done_elsewhere=tuple(done_elsewhere),
+        )
+
+    def steps(self, status: Optional[Dict[str, object]] = None) -> List[Dict[str, object]]:
+        return gating.evaluate(self.gate_inputs(status), self.current_step)
+
+    def require(self, key: str) -> None:
+        steps = self.steps()
+        if not gating.unlocked(steps, key):
+            raise web.HTTPConflict(text=json.dumps({"error": gating.reason(steps, key)}, ensure_ascii=False),
+                                   content_type="application/json")
+
+    # --- snapshot ------------------------------------------------------------------------------
+
+    def snapshot(self) -> Dict[str, object]:
+        status = self.status()
+        inputs = self.gate_inputs(status)
+        steps = gating.evaluate(inputs, self.current_step)
+        session = self.session
+        real_unlocked = gating.unlocked(steps, "real")
+        arming = gating.arming_reason(inputs)
+        runs = session.real_runs() if session and session.fingerprint else []
+        phase = status.get("phase") or "idle"
+        if phase == "at_start" and not self.real.get("start_reached"):
+            phase = "idle"      # reached for an earlier condition
+        condition = kinematics.condition_payload(session)
+        hand = kinematics.handcalc_payload(session) if session and session.fingerprint else None
+        theory = kinematics.theory_payload(session)
+        simulation = kinematics.simulation_payload(session)
+        result = compare.payload(session)
+        return {
+            "revision": next(self._revision),
+            "app": {"name": config.APP_NAME, "subtitle": config.APP_SUBTITLE, "commit": self.commit},
+            "station": self.station.summary(),
+            "status": status,
+            "maintenance": self.maintenance,
+            "busy": self.busy,
+            "session": session.summary() if session else None,
+            "current_step": self.current_step,
+            "steps": steps,
+            "prepare": kinematics.prepare_payload(session),
+            **kinematics.presets_payload(),
+            "condition": condition,
+            "handcalc": hand,
+            "theory": theory,
+            "simulation": simulation,
+            "real": {"available": real_unlocked,
+                     "reasons": ([arming] if arming else []) if real_unlocked else [gating.reason(steps, "real")],
+                     "connected": bool(self.real.get("connected")), "preflight": list(self.real.get("reasons") or []),
+                     "needs_enable": self.real.get("needs_enable"), "needs_auto": self.real.get("needs_auto"),
+                     "armed": status.get("armed"), "phase": phase, "runs": runs,
+                     "shell_attached": self.shell_attached},
+            "compare": result,
+            "report": report.payload(session),
+            "report_outline": report.outline(session, condition, hand, theory, simulation, result),
+            "messages": list(self.messages),
+        }
+
+    # --- lifecycle -----------------------------------------------------------------------------
+
+    async def start(self, app: web.Application) -> None:
+        self.loop = asyncio.get_running_loop()
+        self.motion.start()
+        self._tasks = [asyncio.create_task(self._status_loop()), asyncio.create_task(self._live_loop())]
+
+    async def stop(self, app: web.Application) -> None:
+        for task in self._tasks:
+            task.cancel()
+        for ws in [self.control_ws, *self.viewers]:
+            if ws is not None and not ws.closed:
+                await ws.close()
+        await asyncio.to_thread(self.motion.close)
+
+    async def _status_loop(self) -> None:
+        armed = None
+        while True:
+            await asyncio.sleep(STATUS_PERIOD_S)
+            if self.control_ws is not None or self.viewers:
+                status = self.status()
+                await self.push("status", status)
+                if status.get("armed") != armed:    # a job also ends without a run record (disarm, reconnect)
+                    armed = status.get("armed")
+                    await self.push_state()
+
+    async def _live_loop(self) -> None:
+        while True:
+            await asyncio.sleep(LIVE_PERIOD_S)
+            try:
+                live = self.motion.take_live()
+            except Exception:
+                continue
+            q_rows = live.get("q_deg") or []
+            if not q_rows:
+                continue
+            q = np.asarray(q_rows, dtype=float)
+            poses = [forward_kinematics(row) for row in q]
+            points = np.array([pose.point(kinematics.POINT) for pose in poses])
+            times = np.asarray(live.get("t") or [], dtype=float)
+            # |v| = |Σ q̇_i e_i × r_i| from the controller's joint rates: differencing the positions over
+            # 20004 frame times (6/12 ms controller steps) would turn timing jitter into spikes.
+            rates = live.get("qd_deg_s") or []
+            speed = [round(float(np.linalg.norm(point_motion(pose, qd, ZERO_RATES, kinematics.POINT).velocity)), 3)
+                     for pose, qd in zip(poses, rates)] if len(rates) == len(poses) else [None] * len(poses)
+            await self.push("live", {"t": [round(float(t), 4) for t in times], "q_deg": np.round(q, 5).tolist(),
+                                     "j4_cad": np.round(frames.base_point_to_cad(points), 5).tolist(),
+                                     "speed_mm_s": speed})
+
+    def run_finished_callback(self, session: Session, fingerprint: str) -> Callable[[object], None]:
+        """``on_finished`` for Motion.arm: the record goes to the session and condition it was armed for."""
+        def finished(record) -> None:     # motion thread
+            if self.loop is not None:
+                asyncio.run_coroutine_threadsafe(self._finish_run(session, fingerprint, record), self.loop)
+        return finished
+
+    async def _finish_run(self, session: Session, fingerprint: str, record) -> None:
+        current = session is self.session and fingerprint == session.fingerprint
+        if record.phase == "start":
+            if current:
+                self.real["start_reached"] = record.outcome == "completed"
+            session.event("start_finished", condition=fingerprint, outcome=record.outcome, reason=record.reason,
+                          stop=record.stop)
+            self.note("已到达起始位形" if record.outcome == "completed" else f"移到起点中断：{record.reason}",
+                      "info" if record.outcome == "completed" else "warn")
+        else:
+            if current:
+                self.real["start_reached"] = False
+            if record.run_dir is not None:
+                summary = await asyncio.to_thread(kinematics.finish_run, session, fingerprint, record)
+                level = "info" if summary["outcome"] == "completed" else "warn"
+                self.note(f"第 {summary['index']} 次运行{'完成' if level == 'info' else '中断'}：{summary['reason']}", level)
+        if record.outcome != "completed":
+            await self.push("stopped", {"reason": record.reason, "phase": record.phase,
+                                        "k": (record.stop or {}).get("k"), "time": datetime.now().strftime("%H:%M:%S.%f")[:-3]})
+        await self.push_state()
+
+
+# --- request helpers ---------------------------------------------------------------------------
+
+DESK_KEY = web.AppKey("desk", DeskApp)
+
+
+def _json_error(status: int, text: str, **extra: object) -> web.Response:
+    return web.json_response({"error": text, **extra}, status=status, dumps=lambda d: json.dumps(d, ensure_ascii=False))
+
+
+def _ok(desk: DeskApp, status: int = 200) -> web.Response:
+    return web.json_response(desk.snapshot(), status=status, dumps=lambda d: json.dumps(d, ensure_ascii=False))
+
+
+def _desk(request: web.Request) -> DeskApp:
+    return request.app[DESK_KEY]
+
+
+@web.middleware
+async def guard(request: web.Request, handler):
+    """Token on every POST; ValueError and friends become a 400 with the Chinese reason.
+
+    After a POST every WebSocket client gets the new state, not only the caller (its response
+    already carries it): viewers, and a page whose state another client changed, stay current.
+    """
+    desk = _desk(request)
+    if request.method == "POST":
+        supplied = request.headers.get("X-FR5-Token", "")
+        if not hmac.compare_digest(supplied, desk.token):
+            return _json_error(403, "缺少控制令牌（只读连接）")
+    try:
+        response = await handler(request)
+    except web.HTTPException:
+        raise
+    except (ValueError, KeyError, RuntimeError) as error:
+        desk.note(str(error), "warn")
+        response = _json_error(400, str(error))
+    if request.method == "POST":
+        await desk.push_state()
+    return response
+
+
+async def _body(request: web.Request) -> Dict[str, object]:
+    if not request.can_read_body:
+        return {}
+    try:
+        data = await request.json()
+    except json.JSONDecodeError:
+        raise ValueError("请求不是合法的 JSON")
+    if not isinstance(data, dict):
+        raise ValueError("请求应为 JSON 对象")
+    return data
+
+
+def _need_session(desk: DeskApp) -> Session:
+    if desk.session is None:
+        raise ValueError("请先开始会话")
+    if desk.maintenance:
+        raise ValueError("维护模式中，不能进行实验")
+    return desk.session
+
+
+def _not_moving(desk: DeskApp) -> None:
+    if desk.status()["moving"]:
+        raise web.HTTPConflict(text=json.dumps({"error": "运动中不能进行此操作"}, ensure_ascii=False),
+                               content_type="application/json")
+
+
+# --- routes ------------------------------------------------------------------------------------
+
+routes = web.RouteTableDef()
+
+
+@routes.get("/")
+async def index(request: web.Request) -> web.StreamResponse:
+    return web.FileResponse(config.STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@routes.get("/assets/stl/{name}.stl")
+async def stl(request: web.Request) -> web.StreamResponse:
+    name = request.match_info["name"]
+    if name not in STL_NAMES:
+        raise web.HTTPNotFound()
+    return web.FileResponse(config.STL_DIR / f"{name}.stl", headers={"Content-Type": "model/stl"})
+
+
+@routes.get("/files/{path:.+}")
+async def session_file(request: web.Request) -> web.StreamResponse:
+    desk = _desk(request)
+    if desk.session is None:
+        raise web.HTTPNotFound()
+    root = desk.session.directory.resolve()
+    path = (root / request.match_info["path"]).resolve()
+    if root not in path.parents or not path.is_file():
+        raise web.HTTPNotFound()
+    return web.FileResponse(path)
+
+
+@routes.get("/api/state")
+async def get_state(request: web.Request) -> web.Response:
+    return _ok(_desk(request))
+
+
+@routes.get("/api/scene")
+async def get_scene(request: web.Request) -> web.Response:
+    return web.json_response(kinematics.scene())
+
+
+@routes.post("/api/session")
+async def start_session(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    _not_moving(desk)
+    if desk.maintenance:
+        raise ValueError("维护模式中，不能开始会话")
+    body = await _body(request)
+    students = [str(item).strip() for item in body.get("students", []) if str(item).strip()]
+    if not students:
+        raise ValueError("请至少填写一个学号")
+    group = str(body.get("group", "")).strip() or "-".join(students)    # optional; seeds the hand-calc instant
+    if desk.busy:
+        raise ValueError(f"正在{desk.busy}，请稍候")
+    await desk.release_arm()
+    desk.session = Session.create(desk.sessions_root, station_id=desk.station.id, station_sha256=desk.station.sha256,
+                                  group=group, students=students, experiment="e2", commit=desk.commit)
+    desk.current_step = "prepare"
+    desk.note("实验开始")
+    return _ok(desk)
+
+
+@routes.post("/api/step")
+async def set_step(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    session = _need_session(desk)
+    _not_moving(desk)
+    key = str((await _body(request)).get("step", ""))
+    if key not in gating.KEYS:
+        raise ValueError(f"没有步骤 {key}")
+    desk.require(key)
+    if desk.current_step == "real" and key != "real":
+        await desk.release_arm()
+    desk.current_step = key
+    session.event("step", step=key)
+    return _ok(desk)
+
+
+@routes.post("/api/e2/quiz")
+async def quiz(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    session = _need_session(desk)
+    desk.require("prepare")
+    kinematics.submit_quiz(session, dict((await _body(request)).get("answers") or {}))
+    return _ok(desk)
+
+
+@routes.post("/api/e2/condition")
+async def condition(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    session = _need_session(desk)
+    _not_moving(desk)
+    desk.require("condition")
+    if desk.busy:
+        raise ValueError(f"正在{desk.busy}，完成后再改工况")
+    changed = await asyncio.to_thread(kinematics.set_condition, session, await _body(request))
+    if changed:
+        await desk.release_arm()
+    stored = kinematics.condition_payload(session)
+    desk.note(f"工况 {stored['preset']}：{'可用' if stored['ok'] else '不可用'}",
+              "info" if stored["ok"] else "warn")
+    return _ok(desk)
+
+
+@routes.post("/api/e2/handcalc")
+async def submit_handcalc(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    session = _need_session(desk)
+    desk.require("handcalc")
+    values = dict((await _body(request)).get("values") or {})
+    await asyncio.to_thread(kinematics.submit_handcalc, session, values)
+    return _ok(desk)
+
+
+@routes.post("/api/e2/theory")
+async def theory(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    session = _need_session(desk)
+    desk.require("theory")
+    async with desk.busy_with("理论计算"):
+        await asyncio.to_thread(kinematics.run_theory, session)
+    desk.note("理论计算完成")
+    return _ok(desk)
+
+
+@routes.post("/api/e2/simulation")
+async def simulation(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    session = _need_session(desk)
+    desk.require("simulation")
+    if desk.busy:
+        raise ValueError(f"正在{desk.busy}，请稍候")
+    desk.busy = "仿真"
+    fingerprint = session.fingerprint
+
+    async def solve() -> None:
+        try:
+            await asyncio.to_thread(kinematics.run_simulation, session, fingerprint,
+                                    lambda data: desk.push_soon("progress", data))
+            stored = session.progress(fingerprint).get("simulation") or {}
+            desk.note(stored.get("message") or "仿真完成", "warn" if stored.get("preview") else "info")
+        except Exception as error:
+            session.update_progress(fingerprint=fingerprint, simulation={"state": "failed", "message": str(error)})
+            desk.note(f"仿真失败：{error}", "error")
+        finally:
+            desk.busy = None
+            await desk.push_state()
+
+    asyncio.create_task(solve())
+    return _ok(desk, status=202)
+
+
+@routes.post("/api/e2/real/prepare")
+async def real_prepare(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    _need_session(desk)
+    desk.require("real")
+    result = await asyncio.to_thread(desk.motion.prepare)
+    desk.real.update(result)
+    desk.session.event("real_prepare", connected=result.get("connected"), reasons=result.get("reasons"))
+    return _ok(desk)
+
+
+@routes.post("/api/e2/real/enable")
+async def real_enable(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    _need_session(desk)
+    desk.require("real")
+    result = await asyncio.to_thread(desk.motion.enable_auto)
+    desk.real.update(result)
+    desk.session.event("real_enable", reasons=result.get("reasons"))
+    return _ok(desk)
+
+
+@routes.post("/api/e2/real/arm")
+async def real_arm(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    epoch = desk.motion.arm_epoch    # a disarm or disconnect from here on cancels this arming
+    session = _need_session(desk)
+    desk.require("real")
+    _not_moving(desk)
+    phase = str((await _body(request)).get("phase", ""))
+    if phase not in ("start", "trajectory"):
+        raise ValueError("phase 只能是 start 或 trajectory")
+    if not desk.real.get("connected"):
+        raise ValueError("请先点“准备实机”")
+    blocked = gating.arming_reason(desk.gate_inputs())
+    if blocked:
+        raise web.HTTPConflict(text=json.dumps({"error": blocked}, ensure_ascii=False), content_type="application/json")
+    fingerprint = session.fingerprint
+    item = kinematics.planned(session, fingerprint)
+    run_dir = session.next_run_dir(fingerprint) if phase == "trajectory" else None
+    await asyncio.to_thread(desk.motion.arm, phase, item.trajectory, run_dir,
+                            desk.run_finished_callback(session, fingerprint), epoch)
+    session.event("armed", phase=phase)
+    desk.note("已上膛：按住「运行」" + ("移到起点" if phase == "start" else "执行轨迹"))
+    return _ok(desk)
+
+
+@routes.post("/api/e2/real/disarm")
+async def real_disarm(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    await asyncio.to_thread(desk.motion.disarm)
+    if desk.session is not None:
+        desk.session.event("disarmed")
+    return _ok(desk)
+
+
+@routes.post("/api/e2/compare/select")
+async def compare_select(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    session = _need_session(desk)
+    desk.require("compare")
+    index = int((await _body(request)).get("run") or compare.default_run(session) or 0)
+    async with desk.busy_with("生成对照"):
+        await asyncio.to_thread(compare.build, session, index)
+    return _ok(desk)
+
+
+@routes.post("/api/e2/compare/analysis")
+async def compare_analysis(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    session = _need_session(desk)
+    desk.require("compare")
+    compare.set_analysis(session, str((await _body(request)).get("text", "")))
+    return _ok(desk)
+
+
+@routes.post("/api/e2/report/export")
+async def report_export(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    session = _need_session(desk)
+    desk.require("report")
+    async with desk.busy_with("导出报告"):
+        stored = await asyncio.to_thread(report.export, session, desk.station)
+    if desk.shell_send is not None:
+        desk.shell_send({"type": "print_pdf", "url": stored["files"]["html"], "path": stored["pdf_path"]})
+        desk.note("报告已导出（HTML、数据包），PDF 生成中")
+    else:
+        desk.note("报告已导出（HTML、数据包）；无界面运行，未生成 PDF", "warn")
+    return _ok(desk)
+
+
+@routes.get("/api/e2/series/{kind}")
+async def series(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    session = _need_session(desk)
+    kind = request.match_info["kind"]
+    builders = {"condition": kinematics.condition_series, "theory": kinematics.theory_series,
+                "simulation": kinematics.simulation_series, "compare": compare.series}
+    if kind not in builders:
+        raise web.HTTPNotFound()
+    data = await asyncio.to_thread(builders[kind], session)
+    return web.json_response(data)
+
+
+# --- maintenance -------------------------------------------------------------------------------
+
+@routes.post("/api/maintenance/enter")
+async def maintenance_enter(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    _not_moving(desk)
+    if desk.busy:
+        raise ValueError(f"正在{desk.busy}，请稍候")
+    await desk.release_arm()
+    desk.maintenance = True
+    if desk.session is not None:
+        desk.session.event("maintenance_enter")
+    desk.note("进入维护模式", "warn")
+    return _ok(desk)
+
+
+@routes.post("/api/maintenance/exit")
+async def maintenance_exit(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    if not desk.maintenance:
+        raise ValueError("不在维护模式")
+    _not_moving(desk)
+    reloaded = station_module.load(desk.station.path)
+    if reloaded.values != desk.station.values or reloaded.problems != desk.station.problems:
+        await asyncio.to_thread(desk.motion.close)
+        desk.station = reloaded
+        desk.motion = desk.motion_factory(reloaded)
+        desk.motion.start()
+        desk.real = dict(REAL_IDLE)
+    desk.maintenance = False
+    if desk.session is not None:
+        desk.session.event("maintenance_exit")
+    desk.note("退出维护模式，已重新读取工位配置")
+    return _ok(desk)
+
+
+@routes.get("/api/maintenance/station")
+async def maintenance_station(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    return web.json_response(station_module.form(station_module.load(desk.station.path)),
+                             dumps=lambda d: json.dumps(d, ensure_ascii=False))
+
+
+@routes.post("/api/maintenance/station")
+async def maintenance_station_save(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    if not desk.maintenance:
+        raise ValueError("请先进入维护模式")
+    values = dict((await _body(request)).get("values") or {})
+    try:
+        saved, backup = station_module.save(values, desk.station.path)
+    except ValueError as error:
+        return _json_error(400, "工位配置未保存", problems=str(error).split("；"))
+    desk.note(f"工位配置已保存{'，旧文件备份为 ' + backup.name if backup else ''}")
+    return web.json_response(station_module.form(saved), dumps=lambda d: json.dumps(d, ensure_ascii=False))
+
+
+@routes.post("/api/maintenance/station/test")
+async def maintenance_station_test(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    await asyncio.sleep(2.0)
+    raw = desk.raw_status()
+    reader = raw.get("reader") or {}
+    lines = []
+    if reader.get("layout_mismatch"):
+        lines.append("20004：帧长与 SDK 不符（SDK 与控制器版本不符）")
+    elif reader.get("ok"):
+        lines.append(f"20004：在线，约 {reader.get('rate_hz') or 0:.0f} Hz，帧龄 {reader.get('age_ms') or 0:.0f} ms，帧长一致")
+    else:
+        lines.append(f"20004：无数据（{reader.get('error') or '控制器未响应'}）")
+    problems = desk.robot_problems(raw)
+    lines.append("控制器故障：无" if not raw.get("faults") else "控制器故障：" + "、".join(map(str, raw["faults"])))
+    lines.append("六维力传感器配置读取（FT_GetConfig）在实验一（M2）中加入")
+    return web.json_response({"ok": not problems, "lines": lines}, dumps=lambda d: json.dumps(d, ensure_ascii=False))
+
+
+def _fonts() -> str:
+    try:
+        output = subprocess.run(["fc-list", ":lang=zh", "family"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    families = sorted({line.split(",")[0].strip() for line in output.splitlines() if line.strip()})
+    preferred = [name for name in families if "Noto Sans CJK" in name or "Source Han Sans" in name]
+    return (preferred or families or [""])[0]
+
+
+def _version(package: str) -> str:
+    try:
+        return importlib.metadata.version(package)
+    except importlib.metadata.PackageNotFoundError:
+        return "未安装"
+
+
+@routes.get("/api/maintenance/diagnostics")
+async def maintenance_diagnostics(request: web.Request) -> web.Response:
+    desk = _desk(request)
+    font = await asyncio.to_thread(_fonts)
+    rows = [
+        {"label": "软件版本", "value": desk.commit},
+        {"label": "Python", "value": f"{platform.python_version()}（{sys.executable}）"},
+        {"label": "aiohttp", "value": _version("aiohttp")},
+        {"label": "PySide6", "value": _version("PySide6")},
+        {"label": "工位配置", "value": str(desk.station.path)},
+        {"label": "工作目录", "value": str(desk.sessions_root.parent)},
+        {"label": "控制器地址", "value": desk.station.robot_ip if desk.station.robot_enabled else "未接实机"},
+        {"label": "外壳", "value": "已连接（心跳看门狗生效）" if desk.shell_attached else "无界面运行"},
+    ]
+    checks = [
+        {"label": "中文字体", "ok": bool(font), "detail": font or "未找到（fc-list :lang=zh）"},
+        {"label": "Chrono 8", "ok": desk.chrono, "detail": "可用" if desk.chrono else "不可用，仿真改用基点法预览"},
+        {"label": "STL 模型", "ok": all((config.STL_DIR / f"{name}.stl").is_file() for name in STL_NAMES),
+         "detail": str(config.STL_DIR)},
+        {"label": "工位配置", "ok": not desk.station.problems, "detail": "；".join(desk.station.problems) or "有效"},
+    ]
+    return web.json_response({"rows": rows, "checks": checks}, dumps=lambda d: json.dumps(d, ensure_ascii=False))
+
+
+# --- WebSocket ---------------------------------------------------------------------------------
+
+@routes.get("/ws")
+async def websocket(request: web.Request) -> web.WebSocketResponse:
+    desk = _desk(request)
+    ws = web.WebSocketResponse(heartbeat=None)
+    await ws.prepare(request)
+    control = False
+    try:
+        first = await ws.receive(timeout=AUTH_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        await ws.close()
+        return ws
+    if first.type == WSMsgType.TEXT:
+        try:
+            message = json.loads(first.data)
+        except json.JSONDecodeError:
+            message = {}
+        supplied = str(message.get("token", "")) if message.get("type") == "auth" else ""
+        if supplied and hmac.compare_digest(supplied, desk.token):
+            if desk.control_ws is not None and not desk.control_ws.closed:
+                await ws.send_str(json.dumps({"type": "rejected", "data": {"reason": "已有一个控制连接（另一个窗口）"}},
+                                             ensure_ascii=False))
+                await ws.close(code=REJECTED_CODE)
+                return ws
+            desk.control_ws, control = ws, True
+    if not control:
+        desk.viewers.add(ws)
+    await ws.send_str(json.dumps({"type": "hello", "data": {"control": control}}))
+    await ws.send_str(json.dumps({"type": "state", "data": desk.snapshot()}, ensure_ascii=False))
+    try:
+        async for msg in ws:
+            if msg.type != WSMsgType.TEXT or not control:
+                continue
+            try:
+                message = json.loads(msg.data)
+            except json.JSONDecodeError:
+                continue
+            kind = message.get("type")
+            if kind == "beat":
+                desk.motion.page_beat()
+            elif kind == "hold":
+                down = bool((message.get("data") or message).get("down"))
+                desk.motion.hold(down)
+                if desk.session is not None:
+                    desk.session.event("hold", down=down)
+    finally:
+        if control:
+            desk.control_ws = None
+            await asyncio.to_thread(desk.motion.control_closed)
+        else:
+            desk.viewers.discard(ws)
+    return ws
+
+
+def create_app(desk: DeskApp) -> web.Application:
+    app = web.Application(middlewares=[guard], client_max_size=4 * 1024 * 1024)
+    app[DESK_KEY] = desk
+    app.add_routes(routes)
+    app.router.add_static("/static/", config.STATIC_DIR, show_index=False)
+    app.on_startup.append(desk.start)
+    # on_shutdown, not on_cleanup: aiohttp waits (60 s by default) for open handlers between the two,
+    # and an open WebSocket only returns once desk.stop closes it.
+    app.on_shutdown.append(desk.stop)
+    return app

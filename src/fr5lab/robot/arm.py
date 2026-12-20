@@ -22,6 +22,9 @@ ROBOT_MODES = {0: "自动", 1: "手动"}
 FRESH_FRAME_S = 0.1
 # The first ServoJ point must be this close to where the arm is, or the controller gets a step.
 START_POSE_TOLERANCE_DEG = 0.5
+# The two blocking reasons that enabling and switching to auto mode clear.
+NOT_ENABLED = "机械臂未使能"
+NOT_AUTO = "机械臂不在自动模式"
 
 
 def connect(ip: Optional[str] = None):
@@ -80,9 +83,9 @@ def blocking_reasons(frame: StateFrame) -> List[str]:
     if pkg.mc_queue_len > 0:
         reasons.append(f"运动队列未清空(queue={pkg.mc_queue_len})")
     if pkg.rbtEnableState == 0:
-        reasons.append("机械臂未使能")
+        reasons.append(NOT_ENABLED)
     if pkg.robot_mode != 0:
-        reasons.append("机械臂不在自动模式")
+        reasons.append(NOT_AUTO)
     return reasons
 
 
@@ -181,6 +184,11 @@ def end_servo(arm) -> int:
     return arm.ServoMoveEnd(cmdType=config.SERVO_CMD_TYPE)
 
 
+def stop_motion(arm) -> int:
+    """StopMotion: the controller decelerates and ends whatever motion it is executing."""
+    return arm.StopMotion()
+
+
 def send_servo_trajectory(
     arm,
     trajectory_deg: Sequence[Sequence[float]],
@@ -190,16 +198,23 @@ def send_servo_trajectory(
     clock: Callable[[], float] = time.perf_counter,
     sleep: Callable[[float], None] = time.sleep,
     stalls: Optional[List[Tuple[int, float]]] = None,
-) -> None:
+    should_continue: Optional[Callable[[int], bool]] = None,
+    first_id: int = 0,
+) -> Optional[int]:
     """Send one ServoJ per trajectory row at ``start + k * period_s``.
 
     Deadlines are fixed from the first command, so the time a call takes does not add up
     over the run (sleeping a full period after each call made the arm run about 3 % slow).
     A call late by up to one period is sent at once; after a longer stall the remaining
     deadlines move back by the stall, so missed points are never sent back to back.
-    Returns after the last point's period has elapsed. The PC time of each call is
+    Returns None after the last point's period has elapsed. The PC time of each call is
     appended to ``send_times`` and each such move to ``stalls`` as (index, seconds), so
     both keep what happened if a call fails.
+
+    ``should_continue(index)`` is called when a point is due, right before it would be sent;
+    if it returns False that point is not sent and its index is returned at once (no wait),
+    so the caller can send a stop ramp from it on the same 8 ms cadence. ServoJ ids are
+    ``first_id + index``, so a ramp sent next can continue the ids of the points before it.
     """
     if before_first is not None:
         before_first()
@@ -212,12 +227,14 @@ def send_servo_trajectory(
             start += late
             if stalls is not None:
                 stalls.append((index, late))
+        if should_continue is not None and not should_continue(index):
+            return index
         send_times.append(clock())
         code = arm.ServoJ(
             [float(value) for value in row],
             list(config.SERVO_AXIS_POS),
             cmdT=period_s,
-            id=index,
+            id=first_id + index,
             cmdType=config.SERVO_CMD_TYPE,
         )
         if code != 0:
@@ -225,3 +242,4 @@ def send_servo_trajectory(
     remaining = start + len(trajectory_deg) * period_s - clock()
     if remaining > 0:
         sleep(remaining)
+    return None

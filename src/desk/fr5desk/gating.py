@@ -1,0 +1,132 @@
+"""Which step of the rail may be entered, and why the others are locked (UI spec §6.1).
+
+This module is the only place that decides step availability; the frontend shows the result and
+the API refuses navigation and actions on a locked step. :func:`evaluate` is a pure function of
+:class:`Inputs`, so the rules are tested without a server.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence
+
+STEPS = (
+    ("prepare", "准备与概念"),
+    ("condition", "选工况"),
+    ("handcalc", "手算录入"),
+    ("theory", "理论计算"),
+    ("simulation", "仿真"),
+    ("real", "实机"),
+    ("compare", "三方对照"),
+    ("report", "报告"),
+)
+TITLES = dict(STEPS)
+KEYS = tuple(key for key, _ in STEPS)
+# Steps whose result belongs to one condition fingerprint; a new fingerprint asks for them again.
+PER_CONDITION = ("handcalc", "theory", "simulation", "real", "compare", "report")
+
+
+@dataclass
+class Inputs:
+    """Everything the rules look at, for the current session and condition."""
+
+    has_session: bool = False
+    quiz_done: bool = False
+    condition_ok: bool = False
+    handcalc_remaining: Optional[int] = None     # items neither passed nor out of tries; None before the question
+    theory_done: bool = False
+    simulation_done: bool = False
+    simulation_collision: Optional[str] = None   # collision description when the simulation found one
+    robot_enabled: bool = True
+    robot_problems: Sequence[str] = ()           # red status items (stale 20004, faults, e-stop, layout); block arming
+    completed_runs: int = 0
+    runs_required: int = 1
+    analysis_done: bool = False
+    report_done: bool = False
+    moving: bool = False
+    maintenance: bool = False
+    # Per-condition steps finished for an earlier fingerprint (shown as 需重做 when not done now).
+    done_elsewhere: Sequence[str] = field(default_factory=tuple)
+
+
+def _done(inputs: Inputs) -> Dict[str, bool]:
+    return {
+        "prepare": inputs.quiz_done,
+        "condition": inputs.condition_ok,
+        "handcalc": inputs.handcalc_remaining == 0,
+        "theory": inputs.theory_done,
+        "simulation": inputs.simulation_done and inputs.simulation_collision is None,
+        "real": inputs.completed_runs >= inputs.runs_required,
+        "compare": inputs.analysis_done,
+        "report": inputs.report_done,
+    }
+
+
+def _specific_reason(key: str, inputs: Inputs) -> Optional[str]:
+    """The rule of a step beyond 'the previous step is done'."""
+    if key == "theory" and inputs.handcalc_remaining:
+        return f"还有 {inputs.handcalc_remaining} 项手算未完成"
+    if key == "real":
+        if not inputs.simulation_done:
+            return "请先完成本工况的仿真"
+        if inputs.simulation_collision:
+            return f"仿真发现碰撞：{inputs.simulation_collision}"
+        if not inputs.robot_enabled:
+            return "本机没有连接实机"
+    if key == "compare" and inputs.completed_runs < inputs.runs_required:
+        return f"还差 {inputs.runs_required - inputs.completed_runs} 次运行"
+    if key == "report" and not inputs.analysis_done:
+        return "请填写误差分析"
+    return None
+
+
+def evaluate(inputs: Inputs, current: Optional[str] = None) -> List[Dict[str, object]]:
+    """State and lock reason of every step; ``current`` is shown as active when it is not locked."""
+    done = _done(inputs)
+    result = []
+    previous_done = True
+    previous_title = ""
+    for index, (key, title) in enumerate(STEPS, start=1):
+        reason = ""
+        if not inputs.has_session:
+            reason = "请先开始实验（填写学号）"
+        elif inputs.maintenance:
+            reason = "维护模式中"
+        elif not previous_done:
+            reason = _specific_reason(key, inputs) if key in ("theory", "real", "compare", "report") else None
+            reason = reason or f"请先完成：{previous_title}"
+        else:
+            reason = _specific_reason(key, inputs) or ""
+        if reason:
+            state = "locked"
+        elif key == current:
+            state = "active"
+        elif done[key]:
+            state = "done"
+        elif key in PER_CONDITION and key in inputs.done_elsewhere:
+            state = "redo"
+        else:
+            state = "available"
+        result.append({"key": key, "index": index, "title": title, "state": state, "reason": reason,
+                       "done": done[key] and not reason})
+        previous_done = done[key] and not reason
+        previous_title = title
+    return result
+
+
+def arming_reason(inputs: Inputs) -> Optional[str]:
+    """Why the arm may not be armed although the real step is open: the red status items.
+
+    They do not lock the step itself, because "准备实机" on that step is what reconnects 20004.
+    """
+    return "；".join(inputs.robot_problems) or None
+
+
+def unlocked(steps: Sequence[Dict[str, object]], key: str) -> bool:
+    return any(item["key"] == key and item["state"] != "locked" for item in steps)
+
+
+def reason(steps: Sequence[Dict[str, object]], key: str) -> str:
+    for item in steps:
+        if item["key"] == key:
+            return str(item["reason"])
+    raise KeyError(key)
