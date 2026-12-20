@@ -150,19 +150,25 @@ def decode_frame(raw: bytes, pc_time_s: float) -> StateFrame:
 
 
 class StateReader:
-    """Reads 20004 in a background thread and keeps every frame it decodes.
+    """Reads 20004 in a background thread and keeps the frames it decodes.
 
     Use as a context manager. ``mark()`` returns the number of frames so far, so
-    ``frames(mark)`` later returns everything received after that point.
+    ``frames(mark)`` later returns everything received after that point. A frame costs
+    about 1.5 kB (0.54 GB per hour at 100 Hz), so a reader that stays open passes
+    ``keep_frames``: older frames are then dropped in chunks, marks stay absolute, and
+    asking for a dropped frame raises IndexError instead of returning a shorter record.
     """
 
-    def __init__(self, ip: Optional[str] = None, port: int = STATE_PORT, timeout_s: float = 3.0):
+    def __init__(self, ip: Optional[str] = None, port: int = STATE_PORT, timeout_s: float = 3.0,
+                 keep_frames: Optional[int] = None):
         self.address = (ip or robot_ip(), port)
         self.timeout_s = timeout_s
+        self.keep_frames = keep_frames
         self.parser = FrameParser()
         self.invalid_time_frames = 0
         self.error: Optional[str] = None
         self._frames: List[StateFrame] = []
+        self._dropped = 0
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._sock: Optional[socket.socket] = None
@@ -221,14 +227,33 @@ class StateReader:
                         self._frames.append(decode_frame(raw, received))
                     except ValueError:
                         self.invalid_time_frames += 1
+                self._trim()
+
+    def _trim(self) -> None:
+        """Drop the oldest frames beyond keep_frames, a tenth of it at a time; called under the lock."""
+        if self.keep_frames is None or len(self._frames) <= self.keep_frames + max(1, self.keep_frames // 10):
+            return
+        excess = len(self._frames) - self.keep_frames
+        del self._frames[:excess]
+        self._dropped += excess
 
     def mark(self) -> int:
         with self._lock:
-            return len(self._frames)
+            return self._dropped + len(self._frames)
 
-    def frames(self, start: int = 0, stop: Optional[int] = None) -> List[StateFrame]:
+    def frames(self, start: Optional[int] = None, stop: Optional[int] = None) -> List[StateFrame]:
+        """Frames with absolute indices start <= i < stop; start None means the oldest kept."""
         with self._lock:
-            return self._frames[start:stop]
+            if start is None:
+                start = self._dropped
+            if start < self._dropped:
+                raise IndexError(f"20004 帧 #{start} 已丢弃（只保留最近 {self.keep_frames} 帧，最早 #{self._dropped}）")
+            return self._frames[start - self._dropped:None if stop is None else max(0, stop - self._dropped)]
+
+    def recent(self, count: int) -> List[StateFrame]:
+        """The last ``count`` frames kept."""
+        with self._lock:
+            return self._frames[-count:] if count > 0 else []
 
     def latest(self) -> Optional[StateFrame]:
         with self._lock:

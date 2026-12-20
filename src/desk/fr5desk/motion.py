@@ -68,6 +68,9 @@ ENABLE_TIMEOUT_S = 3.0
 ARRIVAL_MIN_S = 0.1
 POLL_S = 0.01
 RATE_WINDOW_S = 1.0
+# The reader stays open while the student is on the real-arm step; keep about 10 min of 20004
+# at 100 Hz (90 MB) rather than every frame (0.54 GB per hour). A run records seconds.
+KEEP_FRAMES = 60_000
 # The desk's MoveJ (blendT=0) returns once the controller accepts it; the vendor transport would
 # wait 600 s for any Move* reply, during which a release could not reach StopMotion.
 MOVEJ_REPLY_TIMEOUT_S = 5.0
@@ -219,7 +222,7 @@ class Motion:
     def __init__(self, settings: MotionSettings, *, reader_factory: Optional[Callable[[str], object]] = None,
                  connect: Optional[Callable[[str], object]] = None):
         self.settings = settings
-        self._reader_factory = reader_factory or (lambda ip: StateReader(ip))
+        self._reader_factory = reader_factory or (lambda ip: StateReader(ip, keep_frames=KEEP_FRAMES))
         self._connect = connect or (lambda ip: robot_arm.connect(ip))
         self._lock = threading.Condition()  # guards the fields below; notified on press, release, abort
         self._rpc = threading.Lock()        # one XMLRPC call at a time
@@ -392,8 +395,7 @@ class Motion:
             error = (f"控制器 20004 帧长与 SDK 结构体不符：SDK 数据段 {PAYLOAD_BYTES} 字节，收到 {foreign}；"
                      "请用 scripts/install_robot_sdk.sh 安装仓库内的 SDK")
         age = now - frame.pc_time_s if frame is not None else None
-        recent = [item.pc_time_s for item in reader.frames(max(0, reader.mark() - 200))
-                  if now - item.pc_time_s <= RATE_WINDOW_S]
+        recent = [item.pc_time_s for item in reader.recent(200) if now - item.pc_time_s <= RATE_WINDOW_S]
         rate = (len(recent) - 1) / (recent[-1] - recent[0]) if len(recent) > 1 and recent[-1] > recent[0] else 0.0
         return {
             "ok": frame is not None and error is None and age <= robot_arm.FRESH_FRAME_S,
@@ -410,7 +412,13 @@ class Motion:
             reader, start, end = self._reader, self._live_next, self._live_end
         if reader is None or start is None:
             return empty
-        frames = reader.frames(start, end)
+        try:
+            frames = reader.frames(start, end)
+        except IndexError:  # not taken for ~10 min: the samples are gone and no longer live
+            with self._lock:
+                if self._live_next == start:
+                    self._live_next = None
+            return empty
         if not frames:
             return empty
         with self._lock:

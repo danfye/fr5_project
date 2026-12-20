@@ -32,6 +32,7 @@ from fr5lab.trajectory import (
 sys.path.insert(0, str(REPO_ROOT / "src" / "desk"))
 
 if RobotStatePkg is not None:
+    from fr5desk import motion as desk_motion
     from fr5desk.motion import Motion, MotionError, MotionSettings
     from fr5lab.robot.state import StateReader
 
@@ -139,13 +140,18 @@ class MotionTest(unittest.TestCase):
         self.records.append(record)
         self.finished.set()
 
-    def start_motion(self, q=None, shell_attached=False, **arm_options):
+    def start_motion(self, q=None, shell_attached=False, keep_frames=None, **arm_options):
         controller = VirtualController(q=START if q is None else q)
         self.addCleanup(controller.close)
         arm = VirtualArm(controller, **arm_options)
         settings = MotionSettings(robot_ip="127.0.0.1", robot_enabled=True, shell_attached=shell_attached)
-        motion = Motion(settings, reader_factory=lambda ip: StateReader(ip, controller.port, timeout_s=1.0),
-                        connect=lambda ip: arm)
+        self.readers = []
+
+        def reader_factory(ip):
+            self.readers.append(StateReader(ip, controller.port, timeout_s=1.0, keep_frames=keep_frames))
+            return self.readers[-1]
+
+        motion = Motion(settings, reader_factory=reader_factory, connect=lambda ip: arm)
         self.addCleanup(motion.close)
         motion.start()
         self.assertTrue(wait_until(lambda: motion.status()["reader"]["ok"]), motion.status())
@@ -314,6 +320,23 @@ class MotionTest(unittest.TestCase):
         self.assertGreater(len(live["t"]), points * 0.5)
         self.assertEqual(len(live["q_deg"][0]), 6)
         self.assertEqual(motion.take_live()["t"], [])
+
+    def test_an_open_reader_keeps_a_bounded_history(self):
+        """The reader stays open for the whole real-arm step, so old 20004 frames must be dropped."""
+        default = Motion(MotionSettings(robot_ip="127.0.0.1", robot_enabled=True))._reader_factory("127.0.0.1")
+        self.assertEqual(default.keep_frames, desk_motion.KEEP_FRAMES)
+        keep = 200
+        _, _, motion = self.start_motion(keep_frames=keep)
+        self.prepare_and_arm(motion)
+        self.press(motion)
+        self.assertEqual(self.record().outcome, "completed")
+        reader = self.readers[-1]
+        end = reader.mark()
+        self.assertTrue(wait_until(lambda: reader.mark() > end + keep * 1.25, timeout_s=10.0))
+        self.assertLessEqual(len(reader.frames()), keep + keep // 10)
+        # The run's live samples were never taken and are gone: the live view is empty, not an error.
+        self.assertEqual(motion.take_live()["t"], [])
+        self.assertTrue(motion.status()["reader"]["ok"])
 
     # (c) every stop cause: ramp, then ServoMoveEnd, then no ServoJ
 

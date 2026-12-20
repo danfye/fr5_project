@@ -127,6 +127,27 @@ class StateReaderTest(unittest.TestCase):
         self.assertEqual(stats["checksum_errors"], 0)
         self.assertEqual([frame.pkg.servoJCmdNum for frame in frames], list(range(len(steps) + 1)))
 
+    def test_reader_with_keep_frames_drops_old_frames_but_keeps_indices(self):
+        """A long desk session must not hold every frame: old ones go, marks stay absolute."""
+        steps = [6] * 59
+        server = _FrameServer(b"".join(ramp_frames(steps)))
+        try:
+            with StateReader("127.0.0.1", server.port, timeout_s=2.0, keep_frames=20) as reader:
+                reader.wait_for_frame(len(steps))
+                mark = reader.mark()
+                kept = reader.frames()
+                recent = reader.recent(5)
+                tail = reader.frames(mark - 3)
+                with self.assertRaises(IndexError):
+                    reader.frames(0)
+        finally:
+            server.close()
+        self.assertEqual(mark, len(steps) + 1)
+        self.assertTrue(20 <= len(kept) <= 22, len(kept))
+        self.assertEqual([frame.pkg.servoJCmdNum for frame in kept], list(range(mark - len(kept), mark)))
+        self.assertEqual([frame.pkg.servoJCmdNum for frame in recent], list(range(mark - 5, mark)))
+        self.assertEqual([frame.pkg.servoJCmdNum for frame in tail], list(range(mark - 3, mark)))
+
     def test_reader_raises_on_other_layout(self):
         server = _FrameServer(make_frame(1, T0, data_len=2666) * 3)
         try:
