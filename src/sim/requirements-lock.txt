@@ -1,25 +1,42 @@
 # Exact versions tested together; install with
 #   python3 -m pip install -r src/sim/requirements-lock.txt
-# Resolved from requirements.txt on 2026-12-17 in a clean CPython 3.12.2 venv
-# (Ubuntu 22.04 x86_64) and verified with the src/sim unit tests and the
-# docs/sim_render/本机运行与复现手册.md web smoke check (Chrono + theory-only).
+# Resolved from requirements.txt on 2026-12-20 in a clean CPython 3.12.2 venv
+# (Ubuntu 22.04 x86_64) and verified with the src/sim unit tests, the desk tests
+# (tests/test_desk_*.py) and the docs/sim_render/本机运行与复现手册.md web smoke check.
 # Regenerate after changing requirements.txt: create a clean 3.12 venv, run
 #   pip install -r src/sim/requirements.txt
 #   pip freeze --exclude pip --exclude setuptools --exclude wheel
 # re-run those checks, then replace the pins below.
 # pybullet has no CPython 3.12 wheel on PyPI and is built from source.
+aiohappyeyeballs==2.7.1
+aiohttp==3.14.5
+aiosignal==1.4.0
+attrs==26.1.0
 contourpy==1.4.0
 cycler==0.12.1
 fonttools==4.69.1
+frozenlist==1.8.0
+idna==3.22
 kiwisolver==1.5.1
 matplotlib==3.11.2
+multidict==7.3.0
 numpy==2.5.5
 packaging==26.4
 pillow==13.0.0
+propcache==0.5.4
 pybullet==3.2.7
 pyparsing==3.3.4
+PySide6==6.12.1
+PySide6_Addons==6.12.1
+PySide6_Essentials==6.12.1
+PySide6_Pdf==6.12.1.140
+PySide6_WebEngine==6.12.1.140
 python-dateutil==4.0.0
+shiboken6==6.12.1
+tomli_w==1.2.0
+typing_extensions==4.16.0
 tzdata==2026.6
+yarl==1.25.1
 # Vendored robot SDK akai_fr_xmlrpc (not on PyPI). Path is relative to the
 # repository root; run pip from there.
 ./src/robot/vendor/akai_fr_xmlrpc

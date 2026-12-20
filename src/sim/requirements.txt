@@ -9,6 +9,11 @@ numpy>=1.24
 matplotlib>=3.7
 Pillow>=10.0
 pybullet>=3.2.7
+# Desktop software (src/desk). PyPI's PySide6 wheels need glibc >= 2.34 from 6.10 on,
+# so Ubuntu 20.04 (glibc 2.31) must use environment.yml (conda-forge) instead.
+PySide6>=6.9
+aiohttp>=3.9
+tomli-w>=1.0
 # Vendored robot SDK (pure Python). pip resolves this path from the current
 # directory, so run pip from the repository root.
 ./src/robot/vendor/akai_fr_xmlrpc
