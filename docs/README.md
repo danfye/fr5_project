@@ -39,7 +39,7 @@
 
 ## 维护约定
 
-- 改了总纲 md 就重新生成正式 docx（`python3 docs/figures/build_formal_docx.py`）；改了图就重跑 `docs/figures/` 下对应的脚本。
+- 改了总纲 md 就重新生成正式 docx（`python3 docs/figures/build_formal_docx.py`）。总纲里的符号和公式一律写成行内 LaTeX `$...$`，生成时转成 Word 公式；改了图就重跑 `docs/figures/` 下对应的脚本。
 - 新的仿真/渲染工作记录追加到 [sim_render/工作日志.md](sim_render/工作日志.md)；现状与问题列表以 `sim_render/README.md` 为准。
 - 工作日志和审查报告属于历史记录，其中的路径保留当时的写法，不再回改。过时的文档直接删除，需要时从 git 历史查看。
 - 运行结果不放在 `docs/`，统一放在 `work/`（见 [work/README.md](../work/README.md)）。

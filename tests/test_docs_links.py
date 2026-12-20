@@ -50,14 +50,37 @@ class MarkdownLinkTest(unittest.TestCase):
 
 
 class FormalDocxTest(unittest.TestCase):
-    def test_docx_matches_outline(self):
-        """机械臂理论力学实验.docx is rebuilt whenever the md changes (docs/figures/build_formal_docx.py)."""
+    def setUp(self):
         if importlib.util.find_spec("docx") is None:
             self.skipTest("python-docx not installed")
         spec = importlib.util.spec_from_file_location("build_formal_docx", ROOT / "docs" / "figures" / "build_formal_docx.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        module.check()
+        self.builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.builder)
+
+    def test_docx_matches_outline(self):
+        """机械臂理论力学实验.docx is rebuilt whenever the md changes (docs/figures/build_formal_docx.py)."""
+        self.builder.check()
+
+    def test_latex_becomes_word_equations(self):
+        """Inline LaTeX turns into OMML: scripts, fonts, degree and prime signs, minus, operator spacing."""
+        builder = self.builder
+        self.assertEqual(builder.math_text(r"\mathbf{M}_{O^\prime}=\mathbf{M}_{O_s}+\overrightarrow{O^\prime O_s}\times\mathbf{F}_R"),
+                         "MO′=MOs+O′Os×FR")
+        self.assertEqual(builder.math_text(r"K_p=\tan^2(45^\circ+\varphi/2)"), "Kp=tan2(45°+φ/2)")
+        self.assertEqual(builder.math_text(r"x_C=-M_y/F_z"), "xC=\u2212My/Fz")
+        self.assertEqual(builder.math_text(r"\cot\alpha"), "cot\u2009α")
+        omml = builder._Latex(r"\mathbf{F}_R\,\mathrm{N}\,\boldsymbol{\omega}\,\frac{a}{b}\,\dot{q}").omml()
+        m = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+        styles = [(run.find(f"{m}t").text, run.find(f"{m}rPr/{m}sty").get(f"{m}val")) for run in omml.iter(f"{m}r")]
+        self.assertIn(("F", "b"), styles)
+        self.assertIn(("R", "i"), styles)
+        self.assertIn(("N", "p"), styles)
+        self.assertIn(("ω", "bi"), styles)
+        self.assertEqual(len(omml.findall(f".//{m}f")), 1)
+        self.assertEqual(omml.find(f".//{m}acc/{m}accPr/{m}chr").get(f"{m}val"), "\u0307")
+        for broken in (r"\unknown", "{a", "a}", "_i", r"\frac{a}"):
+            with self.subTest(broken=broken), self.assertRaises(ValueError):
+                builder.math_text(broken)
 
 
 if __name__ == "__main__":
