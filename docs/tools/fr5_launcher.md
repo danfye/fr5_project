@@ -1,6 +1,6 @@
 # FR5 Launcher
 
-8094 页面的启停入口。页面由 `src/web/app.py` 直接提供，没有 Docker、noVNC 或 VNC。启动器只是 `scripts/` 里两个脚本的薄封装，代码位于 `src/launcher/fr5_launcher.py`；详见[运行手册](../sim_render/本机运行与复现手册.md)。
+8094 页面的启停入口，也是桌面软件的启动入口。页面由 `src/web/app.py` 直接提供，没有 Docker、noVNC 或 VNC。启动器只是 `scripts/` 里几个脚本的薄封装，代码位于 `src/launcher/fr5_launcher.py`；详见[运行手册](../sim_render/本机运行与复现手册.md)。
 
 ## 用法
 
@@ -16,9 +16,10 @@ python3 src/launcher/fr5_launcher.py start [--foreground]
 python3 src/launcher/fr5_launcher.py stop
 python3 src/launcher/fr5_launcher.py status
 python3 src/launcher/fr5_launcher.py logs -n 120
+python3 src/launcher/fr5_launcher.py desk [参数]   # 前台打开桌面软件（scripts/start_desk.sh，参数原样传给 src/desk/app.py）
 ```
 
-- `check`：检查 Python 版本、仓库布局、`fr5lab` 能否导入、随仓库的 PyChrono 能否导入（并报告 `auto` 会选哪个引擎）、`akai_fr_xmlrpc` 来自哪里（应为 `src/robot/vendor` 的安装，而不是 `src/sim` 下的路径），以及端口空闲还是已在提供页面。
+- `check`：检查 Python 版本、仓库布局、`fr5lab` 能否导入、随仓库的 PyChrono 能否导入（并报告 `auto` 会选哪个引擎）、`akai_fr_xmlrpc` 来自哪里（应为 `src/robot/vendor` 的安装，而不是 `src/sim` 下的路径），桌面软件的依赖（PySide6 与 QtWebEngine、aiohttp、tomli-w，缺少时为 FAIL）、工位配置文件（不存在时为 `--`，软件只做理论和仿真），以及端口空闲还是已在提供页面。
 - `status`：查询 `/api/status` 与 `/api/kinematics/status`，打印是否运行、任务编号和引擎。
 - `logs`：打印 `work/logs/web_8094.log` 的末尾。
 

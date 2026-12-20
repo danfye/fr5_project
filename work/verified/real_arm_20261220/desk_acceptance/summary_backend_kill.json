@@ -1,0 +1,95 @@
+{
+ "started": "2026-12-20 16:30:14",
+ "results": [
+  {
+   "name": "backend_kill",
+   "killed_at": 1797755424.6660426,
+   "driver_error": "ClientConnectorError",
+   "before_stop": {
+    "robot_state": 1,
+    "mode": 0,
+    "enabled": 1,
+    "fault": [
+     0,
+     0
+    ],
+    "q_deg": [
+     6.545,
+     -60.774,
+     37.085,
+     -67.679,
+     -85.87,
+     -136.24
+    ],
+    "qd_deg_s": [
+     0.022,
+     -2.154,
+     2.132,
+     0.022,
+     -0.022,
+     0.022
+    ]
+   },
+   "emergency_stop": "ServoMoveEnd 返回 0；StopMotion 返回 0",
+   "emergency_stop_s_after_kill": 0.03,
+   "after_stop": {
+    "robot_state": 1,
+    "mode": 0,
+    "enabled": 1,
+    "fault": [
+     0,
+     0
+    ],
+    "q_deg": [
+     6.545,
+     -60.886,
+     37.195,
+     -67.68,
+     -85.87,
+     -136.24
+    ],
+    "qd_deg_s": [
+     0.0,
+     0.0,
+     0.0,
+     -0.022,
+     0.0,
+     0.0
+    ]
+   },
+   "restore": {
+    "Mode(1)": 0,
+    "RobotEnable(0)": 0
+   },
+   "restored": {
+    "robot_state": 1,
+    "mode": 1,
+    "enabled": 0,
+    "fault": [
+     0,
+     0
+    ],
+    "q_deg": [
+     6.545,
+     -60.883,
+     37.197,
+     -67.679,
+     -85.869,
+     -136.24
+    ],
+    "qd_deg_s": [
+     0.022,
+     -0.044,
+     0.022,
+     0.0,
+     0.0,
+     -0.022
+    ]
+   }
+  }
+ ],
+ "notes": [],
+ "backend_port": 43331,
+ "session": "/tmp/fr5_accept3/work/sessions/20261220/163014_sjtu01_1_e2",
+ "finished": "2026-12-20 16:30:28"
+}

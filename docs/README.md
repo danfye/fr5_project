@@ -21,7 +21,7 @@
 | `experiments/` | 正式文档之外：理论/仿真/实测可得物理量参考（含实机加速度、滞后与采样时刻偏差的分析图）、实验三推板推沙的理论与 SPH 方案、8094 页面操作录屏 | [理论仿真实测物理量参考](experiments/理论仿真实测物理量参考.md) · [推板推沙SPH方案](experiments/推板推沙SPH方案.md) |
 | `hardware/` | 实机接入依赖与安全检查、实机物理量手册（含原“机械臂相关参数”中仍有效的内容）、六维力传感器标定规程（两层标定）、实机联调报告、法奥 SDK 与课程要点、SDK 各章示例（`akai_fr_sdk_cases/`）、课程本地镜像（不入库）、关节中心标定（草稿说明/确认版 JSON/审核图）、教学工业机器人设备参数表 | [实机控制依赖与配置说明](hardware/实机控制依赖与配置说明.md) · [FR5实机物理量手册](hardware/FR5实机物理量手册.md) · [六维力传感器标定规程](hardware/六维力传感器标定规程.md) · [FR5实机联调报告](hardware/FR5实机联调报告_20261217.md) · [SDK与课程要点](hardware/法奥FR机械臂SDK与课程要点.md) |
 | `sim_render/` | 仿真与渲染方向：现状与问题列表、本机运行与复现手册、仿真模块说明、页面截图；工作日志和项目审查报告为历史记录 | [README](sim_render/README.md) · [运行手册](sim_render/本机运行与复现手册.md) |
-| `frontend/` | 桌面实验软件界面规格（待开发，取代 8094）；8094 页面说明：服务端 `fr5web` 模块、页面接口、实机开关、输出位置 | [桌面实验软件界面规格](frontend/桌面实验软件界面规格.md) · [8094 说明](frontend/kinematics_web_8094_README.md) |
+| `frontend/` | 桌面实验软件界面规格（M1 实验二已实现，现状见其 3.6 节；取代 8094）；8094 页面说明：服务端 `fr5web` 模块、页面接口、实机开关、输出位置 | [桌面实验软件界面规格](frontend/桌面实验软件界面规格.md) · [8094 说明](frontend/kinematics_web_8094_README.md) |
 | `planning/` | 实验设计与软件规划（当前计划：三个实验、标定、桌面软件、文档分工、分阶段路线）；正式研究准备与重构计划（已完成）；脚本功能说明（按目录列出代码入口、模块和脚本） | [实验设计与软件规划](planning/实验设计与软件规划.md) · [重构计划](planning/正式研究准备_重构计划.md) · [脚本功能说明](planning/脚本功能说明.md) |
 | `figures/` | 正式与内部文档的配图，以及生成它们的脚本（正式图、内部分析图、正式 docx） | [配图说明](figures/README.md) |
 | `tools/` | 启动器 | [fr5_launcher](tools/fr5_launcher.md) |
@@ -32,7 +32,7 @@
 2. [planning/实验设计与软件规划.md](planning/实验设计与软件规划.md)：三个实验、标定、桌面软件的全部决定和路线。
 3. [sim_render/README.md](sim_render/README.md)：当前状态、已知问题 P-1 至 P-9、后续路线。
 4. [sim_render/本机运行与复现手册.md](sim_render/本机运行与复现手册.md)：启动、逐步复现与基准值。
-5. 改网页或代码前读 [frontend/kinematics_web_8094_README.md](frontend/kinematics_web_8094_README.md)（8094 服务端与接口）和 [planning/脚本功能说明.md](planning/脚本功能说明.md)（各目录的入口和模块）。
+5. 改桌面软件前读 [frontend/桌面实验软件界面规格.md](frontend/桌面实验软件界面规格.md)（3.6 节为实现现状）；改网页或代码前读 [frontend/kinematics_web_8094_README.md](frontend/kinematics_web_8094_README.md)（8094 服务端与接口）和 [planning/脚本功能说明.md](planning/脚本功能说明.md)（各目录的入口和模块）。
 6. 需要接实机时再读 [hardware/实机控制依赖与配置说明.md](hardware/实机控制依赖与配置说明.md)，实测结果见 [hardware/FR5实机联调报告_20261217.md](hardware/FR5实机联调报告_20261217.md)。
 7. 做实验数据分析前读 [hardware/FR5实机物理量手册.md](hardware/FR5实机物理量手册.md)：每个量的含义、部位、单位和准确性。
 8. 设计实验或写新的分析代码前读 [experiments/理论仿真实测物理量参考.md](experiments/理论仿真实测物理量参考.md)：理论、仿真、实机各能给出哪些运动量和力、力矩，加速度怎样估计。

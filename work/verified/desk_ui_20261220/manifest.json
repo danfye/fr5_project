@@ -1,0 +1,57 @@
+{
+  "preset": "B",
+  "screenshots": [
+    "1920x1080/02_condition.png",
+    "1366x768/02_condition.png",
+    "1920x1080/04_theory.png",
+    "1366x768/04_theory.png",
+    "1920x1080/06_real_running.png",
+    "1920x1080/06_real_done.png",
+    "1366x768/06_real_done.png",
+    "1920x1080/07_compare.png",
+    "1366x768/07_compare.png"
+  ],
+  "pdf": "report_example.pdf",
+  "steps": [
+    [
+      "prepare",
+      "done",
+      true
+    ],
+    [
+      "condition",
+      "done",
+      true
+    ],
+    [
+      "handcalc",
+      "done",
+      true
+    ],
+    [
+      "theory",
+      "done",
+      true
+    ],
+    [
+      "simulation",
+      "done",
+      true
+    ],
+    [
+      "real",
+      "done",
+      true
+    ],
+    [
+      "compare",
+      "done",
+      true
+    ],
+    [
+      "report",
+      "active",
+      true
+    ]
+  ]
+}

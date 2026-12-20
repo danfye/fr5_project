@@ -1,0 +1,35 @@
+{
+  "reason": "外壳进程退出",
+  "phase": "trajectory",
+  "outcome": "interrupted",
+  "k": 194,
+  "t_s": 1.552,
+  "time": "2026-12-20 16:28:35.296",
+  "trajectory_points": 751,
+  "points_sent": 208,
+  "ramp_points": 14,
+  "ramp_duration_s": 0.104,
+  "peak_decel_deg_s2": 39.8,
+  "stop_deg": [
+    0.0,
+    -0.1371,
+    0.1371,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "release_to_ramp_ms": null,
+  "detect_to_ramp_ms": 0.0,
+  "final_q_deg": [
+    6.545023441314697,
+    -61.029380798339844,
+    37.34111404418945,
+    -67.67948150634766,
+    -85.87023162841797,
+    -136.2400360107422
+  ],
+  "stop_motion_used": false,
+  "servo_move_end": 0,
+  "robot_stopped_s": 0.0,
+  "ramp_error": null
+}

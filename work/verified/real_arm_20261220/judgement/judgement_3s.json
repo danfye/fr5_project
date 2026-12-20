@@ -1,0 +1,249 @@
+{
+ "preset": "B",
+ "duration_s": 3,
+ "fingerprint": "6333c1ac9958",
+ "runs": [
+  "cond_b_3s_r1",
+  "cond_b_3s_r2",
+  "cond_b_3s_r3"
+ ],
+ "quantities": [
+  {
+   "quantity": "position",
+   "unit": "mm",
+   "theory_peak": 110.94726338704389,
+   "simulation": {
+    "key": "simulation_position",
+    "label": "仿真位置",
+    "statistic": "max/peak",
+    "value": 2.7807761799089647e-05,
+    "threshold": 0.1,
+    "unit": "%",
+    "passed": true,
+    "note": "max 3.09e-05 mm，理论峰值 111 mm"
+   },
+   "measured": [
+    {
+     "key": "measured_position",
+     "label": "实测位置",
+     "statistic": "max",
+     "value": 0.24918180754653899,
+     "threshold": 0.5,
+     "unit": "mm",
+     "passed": true,
+     "note": ""
+    },
+    {
+     "key": "measured_position",
+     "label": "实测位置",
+     "statistic": "max",
+     "value": 0.23057488118763309,
+     "threshold": 0.5,
+     "unit": "mm",
+     "passed": true,
+     "note": ""
+    },
+    {
+     "key": "measured_position",
+     "label": "实测位置",
+     "statistic": "max",
+     "value": 0.22194282885641603,
+     "threshold": 0.5,
+     "unit": "mm",
+     "passed": true,
+     "note": ""
+    }
+   ],
+   "lag": [
+    {
+     "key": "lag",
+     "label": "实测滞后",
+     "statistic": "lag",
+     "value": 69.0,
+     "threshold": 150.0,
+     "unit": "ms",
+     "passed": true,
+     "note": ""
+    },
+    {
+     "key": "lag",
+     "label": "实测滞后",
+     "statistic": "lag",
+     "value": 71.0,
+     "threshold": 150.0,
+     "unit": "ms",
+     "passed": true,
+     "note": ""
+    },
+    {
+     "key": "lag",
+     "label": "实测滞后",
+     "statistic": "lag",
+     "value": 70.0,
+     "threshold": 150.0,
+     "unit": "ms",
+     "passed": true,
+     "note": ""
+    }
+   ]
+  },
+  {
+   "quantity": "velocity",
+   "unit": "mm/s",
+   "theory_peak": 74.1751917193375,
+   "simulation": {
+    "key": "simulation_velocity",
+    "label": "仿真速度",
+    "statistic": "max/peak",
+    "value": 7.65819603653912e-06,
+    "threshold": 0.1,
+    "unit": "%",
+    "passed": true,
+    "note": "max 5.68e-06 mm/s，理论峰值 74.2 mm/s"
+   },
+   "measured": [
+    {
+     "key": "measured_velocity",
+     "label": "实测速度",
+     "statistic": "rms/peak",
+     "value": 0.7196824394572071,
+     "threshold": 5.0,
+     "unit": "%",
+     "passed": true,
+     "note": "RMS 0.534 mm/s，理论峰值 74.2 mm/s"
+    },
+    {
+     "key": "measured_velocity",
+     "label": "实测速度",
+     "statistic": "rms/peak",
+     "value": 0.8142650942263376,
+     "threshold": 5.0,
+     "unit": "%",
+     "passed": true,
+     "note": "RMS 0.604 mm/s，理论峰值 74.2 mm/s"
+    },
+    {
+     "key": "measured_velocity",
+     "label": "实测速度",
+     "statistic": "rms/peak",
+     "value": 0.7896187046390418,
+     "threshold": 5.0,
+     "unit": "%",
+     "passed": true,
+     "note": "RMS 0.586 mm/s，理论峰值 74.2 mm/s"
+    }
+   ],
+   "lag": [
+    {
+     "key": "lag",
+     "label": "实测滞后",
+     "statistic": "lag",
+     "value": 69.0,
+     "threshold": 150.0,
+     "unit": "ms",
+     "passed": true,
+     "note": ""
+    },
+    {
+     "key": "lag",
+     "label": "实测滞后",
+     "statistic": "lag",
+     "value": 71.0,
+     "threshold": 150.0,
+     "unit": "ms",
+     "passed": true,
+     "note": ""
+    },
+    {
+     "key": "lag",
+     "label": "实测滞后",
+     "statistic": "lag",
+     "value": 70.0,
+     "threshold": 150.0,
+     "unit": "ms",
+     "passed": true,
+     "note": ""
+    }
+   ]
+  },
+  {
+   "quantity": "acceleration",
+   "unit": "mm/s²",
+   "theory_peak": 77.74529617304704,
+   "simulation": {
+    "key": "simulation_acceleration",
+    "label": "仿真加速度",
+    "statistic": "max/peak",
+    "value": 0.0002533462880076812,
+    "threshold": 0.1,
+    "unit": "%",
+    "passed": true,
+    "note": "max 0.000197 mm/s²，理论峰值 77.7 mm/s²"
+   },
+   "measured": [
+    {
+     "key": "measured_acceleration",
+     "label": "实测加速度",
+     "statistic": "rms/peak",
+     "value": 13.282012412136721,
+     "threshold": 10.0,
+     "unit": "%",
+     "passed": false,
+     "note": "RMS 10.3 mm/s²，理论峰值 77.7 mm/s²"
+    },
+    {
+     "key": "measured_acceleration",
+     "label": "实测加速度",
+     "statistic": "rms/peak",
+     "value": 14.756789646114854,
+     "threshold": 10.0,
+     "unit": "%",
+     "passed": false,
+     "note": "RMS 11.5 mm/s²，理论峰值 77.7 mm/s²"
+    },
+    {
+     "key": "measured_acceleration",
+     "label": "实测加速度",
+     "statistic": "rms/peak",
+     "value": 14.269977837181905,
+     "threshold": 10.0,
+     "unit": "%",
+     "passed": false,
+     "note": "RMS 11.1 mm/s²，理论峰值 77.7 mm/s²"
+    }
+   ],
+   "lag": [
+    {
+     "key": "lag",
+     "label": "实测滞后",
+     "statistic": "lag",
+     "value": 69.0,
+     "threshold": 150.0,
+     "unit": "ms",
+     "passed": true,
+     "note": ""
+    },
+    {
+     "key": "lag",
+     "label": "实测滞后",
+     "statistic": "lag",
+     "value": 71.0,
+     "threshold": 150.0,
+     "unit": "ms",
+     "passed": true,
+     "note": ""
+    },
+    {
+     "key": "lag",
+     "label": "实测滞后",
+     "statistic": "lag",
+     "value": 70.0,
+     "threshold": 150.0,
+     "unit": "ms",
+     "passed": true,
+     "note": ""
+    }
+   ]
+  }
+ ]
+}

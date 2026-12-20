@@ -1,0 +1,35 @@
+{
+  "reason": "外壳心跳超时（301 ms 未收到）",
+  "phase": "trajectory",
+  "outcome": "interrupted",
+  "k": 165,
+  "t_s": 1.32,
+  "time": "2026-12-20 16:19:49.769",
+  "trajectory_points": 251,
+  "points_sent": 179,
+  "ramp_points": 14,
+  "ramp_duration_s": 0.104,
+  "peak_decel_deg_s2": 174.0,
+  "stop_deg": [
+    0.0,
+    -0.599,
+    0.599,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "release_to_ramp_ms": null,
+  "detect_to_ramp_ms": 0.0,
+  "final_q_deg": [
+    6.545240879058838,
+    -71.80229187011719,
+    48.10619354248047,
+    -67.67991638183594,
+    -85.87001037597656,
+    -136.2400360107422
+  ],
+  "stop_motion_used": false,
+  "servo_move_end": 0,
+  "robot_stopped_s": 0.0,
+  "ramp_error": null
+}

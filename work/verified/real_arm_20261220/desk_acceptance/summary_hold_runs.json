@@ -1,0 +1,185 @@
+{
+ "started": "2026-12-20 16:18:12",
+ "results": [
+  {
+   "name": "runs_A_r1",
+   "outcome": "completed",
+   "reason": "轨迹执行完成",
+   "lag_ms": 75.0,
+   "points": 251,
+   "stop": null
+  },
+  {
+   "name": "runs_A_r2",
+   "outcome": "completed",
+   "reason": "轨迹执行完成",
+   "lag_ms": 75.0,
+   "points": 251,
+   "stop": null
+  },
+  {
+   "name": "runs_A_r3",
+   "outcome": "completed",
+   "reason": "轨迹执行完成",
+   "lag_ms": 65.0,
+   "points": 251,
+   "stop": null
+  },
+  {
+   "name": "runs_B_r1",
+   "outcome": "completed",
+   "reason": "轨迹执行完成",
+   "lag_ms": 74.0,
+   "points": 251,
+   "stop": null
+  },
+  {
+   "name": "runs_B_r2",
+   "outcome": "completed",
+   "reason": "轨迹执行完成",
+   "lag_ms": 70.0,
+   "points": 251,
+   "stop": null
+  },
+  {
+   "name": "runs_B_r3",
+   "outcome": "completed",
+   "reason": "轨迹执行完成",
+   "lag_ms": 72.0,
+   "points": 251,
+   "stop": null
+  },
+  {
+   "name": "stop_release",
+   "outcome": "interrupted",
+   "reason": "松开运行按钮",
+   "lag_ms": 69.0,
+   "points": 144,
+   "stop": {
+    "reason": "松开运行按钮",
+    "phase": "trajectory",
+    "outcome": "interrupted",
+    "k": 130,
+    "t_s": 1.04,
+    "time": "2026-12-20 16:19:35.401",
+    "trajectory_points": 251,
+    "points_sent": 144,
+    "ramp_points": 14,
+    "ramp_duration_s": 0.104,
+    "peak_decel_deg_s2": 225.7,
+    "stop_deg": [
+     0.0,
+     -0.7769,
+     0.7769,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "release_to_ramp_ms": 1.3,
+    "detect_to_ramp_ms": 0.0,
+    "final_q_deg": [
+     6.5454583168029785,
+     -68.15330505371094,
+     44.4546012878418,
+     -67.68035125732422,
+     -85.87001037597656,
+     -136.2398223876953
+    ],
+    "stop_motion_used": false,
+    "servo_move_end": 0,
+    "robot_stopped_s": 0.01,
+    "ramp_error": null
+   }
+  },
+  {
+   "name": "stop_page_beat",
+   "outcome": "interrupted",
+   "reason": "页面心跳超时（202 ms 未收到）",
+   "lag_ms": 77.0,
+   "points": 163,
+   "stop": {
+    "reason": "页面心跳超时（202 ms 未收到）",
+    "phase": "trajectory",
+    "outcome": "interrupted",
+    "k": 149,
+    "t_s": 1.192,
+    "time": "2026-12-20 16:19:41.889",
+    "trajectory_points": 251,
+    "points_sent": 163,
+    "ramp_points": 14,
+    "ramp_duration_s": 0.104,
+    "peak_decel_deg_s2": 206.6,
+    "stop_deg": [
+     0.0,
+     -0.7112,
+     0.7112,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "release_to_ramp_ms": null,
+    "detect_to_ramp_ms": 0.0,
+    "final_q_deg": [
+     6.545676231384277,
+     -70.30335998535156,
+     46.606178283691406,
+     -67.68013000488281,
+     -85.86979675292969,
+     -136.2398223876953
+    ],
+    "stop_motion_used": false,
+    "servo_move_end": 0,
+    "robot_stopped_s": 0.01,
+    "ramp_error": null
+   }
+  },
+  {
+   "name": "stop_shell_beat",
+   "outcome": "interrupted",
+   "reason": "外壳心跳超时（301 ms 未收到）",
+   "lag_ms": 75.0,
+   "points": 179,
+   "stop": {
+    "reason": "外壳心跳超时（301 ms 未收到）",
+    "phase": "trajectory",
+    "outcome": "interrupted",
+    "k": 165,
+    "t_s": 1.32,
+    "time": "2026-12-20 16:19:49.769",
+    "trajectory_points": 251,
+    "points_sent": 179,
+    "ramp_points": 14,
+    "ramp_duration_s": 0.104,
+    "peak_decel_deg_s2": 174.0,
+    "stop_deg": [
+     0.0,
+     -0.599,
+     0.599,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "release_to_ramp_ms": null,
+    "detect_to_ramp_ms": 0.0,
+    "final_q_deg": [
+     6.545240879058838,
+     -71.80229187011719,
+     48.10619354248047,
+     -67.67991638183594,
+     -85.87001037597656,
+     -136.2400360107422
+    ],
+    "stop_motion_used": false,
+    "servo_move_end": 0,
+    "robot_stopped_s": 0.0,
+    "ramp_error": null
+   }
+  }
+ ],
+ "notes": [
+  "shell_eof: driver saw ClientConnectorError after EOF (expected)"
+ ],
+ "backend_port": 36011,
+ "session": "/tmp/fr5_accept/work/sessions/20261220/161812_sjtu01_1_e2",
+ "finished": "2026-12-20 16:21:04"
+}

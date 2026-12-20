@@ -1,0 +1,72 @@
+运动学集合实验元数据
+
+状态: done
+创建时间: 2026-12-20 16:05:40
+实验名称: cond_b2s_cycloid_r3
+输出目录: /home/fengyeshan/why/fr5/work/运动学实验结果/cond_b2s_cycloid_r3_20261220_160540
+执行模式: full
+轨迹来源: generate
+轨迹类型: cycloidal
+运动学模型: fr5lab.model 已确认关节中心模型；关节中心为关节轴线与连杆中心线的交点。
+理论方法: 基点法（实验指导书 v14 式 4.2-1c、4.2-9），关节中心速度和加速度为解析值。
+理论关节角速度/角加速度: 解析
+力矩采集: 20004 原始数据中的 tau*_raw 列（未标定）
+
+轨迹参数
+轨迹文件: /home/fengyeshan/why/fr5/work/运动学实验结果/cond_b2s_cycloid_r3_20261220_160540/trajectory.txt
+已有轨迹原始路径: (无)
+关节角速度文件: /home/fengyeshan/why/fr5/work/运动学实验结果/cond_b2s_cycloid_r3_20261220_160540/trajectory_rates.csv
+关节角速度原始路径: (无)
+起点: [6.545, -59.43, 35.74, -67.68, -85.87, -136.24]
+终点: [6.545, -74.43, 50.74, -67.68, -85.87, -136.24]
+角度变化量: [0.0, -15.000000000000007, 15.0, 0.0, 0.0, 0.0]
+时间输入方式: total
+加速时间 s: None
+匀速时间 s: None
+减速时间 s: None
+总时间 s: 2.0
+采样周期 s: 0.008
+
+机械臂执行参数
+机械臂 IP: 192.168.58.2
+全局速度百分比: 10.0
+MoveJ 到起点速度: 10.0
+是否跳过 MoveJ 到起点: False
+是否跳过工具坐标系配置: False
+等待启动文件: (无)
+等待启动文件超时 s: 30.0
+ServoJ cmdT: 0.008（按固定截止时刻发送）
+平滑窗口: 15
+实测速度、加速度拟合半窗口 s: 0.144（局部二次拟合，写入 actual_joint_centers_filtered.csv）
+
+轨迹统计
+轨迹点数量: 251
+轨迹起点: [6.545, -59.43, 35.74, -67.68, -85.87, -136.24]
+轨迹终点: [6.545, -74.43, 50.74, -67.68, -85.87, -136.24]
+理论时长 s: 2.000000
+软限位检查: 已通过
+
+输出文件
+理想关节角图片: /home/fengyeshan/why/fr5/work/运动学实验结果/cond_b2s_cycloid_r3_20261220_160540/ideal_joint_angles.png
+理论运动学 CSV: /home/fengyeshan/why/fr5/work/运动学实验结果/cond_b2s_cycloid_r3_20261220_160540/theoretical_joint_centers.csv
+理论关节中心合速度图: /home/fengyeshan/why/fr5/work/运动学实验结果/cond_b2s_cycloid_r3_20261220_160540/theoretical_joint_center_speeds.png
+理论关节中心 XYZ 速度分量目录: /home/fengyeshan/why/fr5/work/运动学实验结果/cond_b2s_cycloid_r3_20261220_160540/theoretical_joint_center_velocity_components
+Chrono 求解: Chrono 求解 251 个采样点，用时 1.0 s
+Chrono 运动学 CSV: /home/fengyeshan/why/fr5/work/运动学实验结果/cond_b2s_cycloid_r3_20261220_160540/chrono_joint_centers.csv
+实际运动学 CSV: /home/fengyeshan/why/fr5/work/运动学实验结果/cond_b2s_cycloid_r3_20261220_160540/actual_joint_centers_and_velocities.csv
+对比目录（理论与 Chrono、实测中已有的平台）: /home/fengyeshan/why/fr5/work/运动学实验结果/cond_b2s_cycloid_r3_20261220_160540/comparison
+数据记录表（表 4.2-1 至 4.2-7，目标点 J4）: /home/fengyeshan/why/fr5/work/运动学实验结果/cond_b2s_cycloid_r3_20261220_160540/tables_4_2.md
+实测相对理论滞后 s: 0.074
+
+实机结果
+实测采样: 20004 实时状态，按控制器时间戳计时（零点为发出第一个 ServoJ 时收到的最新一帧）；关节角速度为控制器读数 actual_qd；关节角加速度、关节中心速度和加速度都是对控制器时间的中心差分（式 4.2-8、4.2-11b），该 CSV 不做滤波；另有对控制器时间做局部二次拟合（Savitzky–Golay）的 CSV，半窗口见“实测速度、加速度拟合半窗口”；图中平滑线只用于显示。
+20004 原始数据: /home/fengyeshan/why/fr5/work/运动学实验结果/cond_b2s_cycloid_r3_20261220_160540/actual_state_20004.csv
+20004 帧数（ServoMoveStart 起，含最后一个点之后 0.5 s）: 302
+20004 读取统计: {'checksum_errors': 0, 'discarded_bytes': 0, 'foreign_lengths': {}, 'invalid_time_frames': 0, 'reader_error': None, 'frames': 302, 'controller_span_s': 3.006, 'controller_step_ms': {6: 101, 12: 200}, 'frame_count_step': {1: 101, 2: 200}, 'pc_step_ms_mean': 10.003, 'pc_step_ms_max': 11.47}
+零点控制器时间: 2026-12-20 16:09:20.262000
+ServoJ 发送: 已发送 251 个点，间隔平均 8.001 ms、最大 9.363 ms，总用时 2.000 s；控制器的 ServoJ 编号 1629 → 1880（计入 251 个）
+最终实际关节角: [6.544805847772277, -74.4290010055693, 50.7381265470297, -67.6799147199876, -85.86979327815594, -136.240040996287]
+目标终点: [6.545, -74.43, 50.74, -67.68, -85.87, -136.24]
+终点误差 actual-target deg: [-0.00019415222772334317, 0.0009989944307022824, -0.0018734529703010594, 8.528001241359107e-05, 0.00020672184406578253, -4.09962869980518e-05]
+收尾错误: (无)
+运动/采集错误: (无)

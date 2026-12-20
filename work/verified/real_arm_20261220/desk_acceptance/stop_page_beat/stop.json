@@ -1,0 +1,35 @@
+{
+  "reason": "页面心跳超时（202 ms 未收到）",
+  "phase": "trajectory",
+  "outcome": "interrupted",
+  "k": 149,
+  "t_s": 1.192,
+  "time": "2026-12-20 16:19:41.889",
+  "trajectory_points": 251,
+  "points_sent": 163,
+  "ramp_points": 14,
+  "ramp_duration_s": 0.104,
+  "peak_decel_deg_s2": 206.6,
+  "stop_deg": [
+    0.0,
+    -0.7112,
+    0.7112,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "release_to_ramp_ms": null,
+  "detect_to_ramp_ms": 0.0,
+  "final_q_deg": [
+    6.545676231384277,
+    -70.30335998535156,
+    46.606178283691406,
+    -67.68013000488281,
+    -85.86979675292969,
+    -136.2398223876953
+  ],
+  "stop_motion_used": false,
+  "servo_move_end": 0,
+  "robot_stopped_s": 0.01,
+  "ramp_error": null
+}

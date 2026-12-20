@@ -1,0 +1,108 @@
+{
+ "started": "2026-12-20 16:28:25",
+ "results": [
+  {
+   "name": "stop_shell_eof",
+   "stop": {
+    "reason": "外壳进程退出",
+    "phase": "trajectory",
+    "outcome": "interrupted",
+    "k": 194,
+    "t_s": 1.552,
+    "time": "2026-12-20 16:28:35.296",
+    "trajectory_points": 751,
+    "points_sent": 208,
+    "ramp_points": 14,
+    "ramp_duration_s": 0.104,
+    "peak_decel_deg_s2": 39.8,
+    "stop_deg": [
+     0.0,
+     -0.1371,
+     0.1371,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "release_to_ramp_ms": null,
+    "detect_to_ramp_ms": 0.0,
+    "final_q_deg": [
+     6.545023441314697,
+     -61.029380798339844,
+     37.34111404418945,
+     -67.67948150634766,
+     -85.87023162841797,
+     -136.2400360107422
+    ],
+    "stop_motion_used": false,
+    "servo_move_end": 0,
+    "robot_stopped_s": 0.0,
+    "ramp_error": null
+   }
+  },
+  {
+   "name": "backend_kill",
+   "killed_at": 1797755326.8191195,
+   "driver_error": "ClientConnectorError",
+   "before_stop": {
+    "robot_state": 1,
+    "mode": 0,
+    "enabled": 1,
+    "fault": [
+     0,
+     0
+    ],
+    "q_deg": [
+     6.545,
+     -60.799,
+     37.11,
+     -67.679,
+     -85.87,
+     -136.24
+    ],
+    "qd_deg_s": [
+     -0.022,
+     -2.415,
+     2.458,
+     -0.022,
+     0.0,
+     0.044
+    ]
+   },
+   "emergency_stop": "ServoMoveEnd 返回 0；StopMotion 返回 0",
+   "emergency_stop_s_after_kill": 0.024,
+   "after_stop": {
+    "robot_state": 1,
+    "mode": 0,
+    "enabled": 1,
+    "fault": [
+     0,
+     0
+    ],
+    "q_deg": [
+     6.545,
+     -60.907,
+     37.216,
+     -67.68,
+     -85.87,
+     -136.24
+    ],
+    "qd_deg_s": [
+     0.0,
+     0.0,
+     -0.022,
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  }
+ ],
+ "notes": [
+  "shell_eof: driver saw ClientConnectorError after EOF (expected)"
+ ],
+ "backend_port": 32951,
+ "session": "/tmp/fr5_accept2/work/sessions/20261220/162825_sjtu01_1_e2",
+ "shell_eof_backend_exit": 0,
+ "shell_eof_exit_s": 1.235,
+ "finished": "2026-12-20 16:28:48"
+}
