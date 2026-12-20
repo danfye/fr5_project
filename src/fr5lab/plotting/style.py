@@ -28,9 +28,13 @@ from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.legend import Legend
+from matplotlib.legend_handler import HandlerTuple
 
 FIGSIZE = (8.0, 6.0)
 DPI = 300
+# Per-run diagnostic figures (fr5lab.plotting.diagnostics) keep the typography at half the
+# resolution: a full run writes about 30 of them.
+DIAGNOSTIC_DPI = 150
 AXIS_LABEL_SIZE = 21
 TICK_LABEL_SIZE = 19
 LEGEND_SIZE = 21
@@ -48,6 +52,8 @@ MARGIN_TOP_IN = 0.035 * FIGSIZE[1]
 PANEL_HEIGHT_IN = FIGSIZE[1] - MARGIN_BOTTOM_IN - MARGIN_TOP_IN
 AXIS_EDGE_PAD = 0.06
 Y_LOWER_PAD = 0.05
+NUMERIC_FLOOR = 1e-9   # relative spread below which a curve counts as constant
+FLAT_BAND = 1.0        # y range (data units) drawn around a constant curve
 COLORS = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#7F3C8D", "#11A579", "#666666"]
 MARKERS = ["o", "s", "^", "D", "v", "P", "X", "h", "*"]
 LINESTYLES = ["-", "--", "-.", ":", (0, (5, 2)), (0, (3, 1, 1, 1)), (0, (1, 1)), (0, (5, 1, 1, 1))]
@@ -61,6 +67,9 @@ MEASUREMENT = {"color": COLORS[1], "linestyle": (0, (5.0, 2.0)), "linewidth": LI
                "markersize": MARKER_SIZE * 0.75, "markerfacecolor": "white", "markeredgecolor": COLORS[1],
                "markeredgewidth": 1.6}
 BAND_ALPHA = 0.2
+MEASURED_THRESHOLD = {"color": "#000000", "linestyle": (0, (7.0, 3.0)), "linewidth": 1.8}
+SIMULATION_THRESHOLD = {"color": "#000000", "linestyle": (0, (1.2, 2.2)), "linewidth": 2.0}
+MEASURED_LEVEL = {"color": COLORS[1], "linestyle": "-", "linewidth": 1.4}    # the measured RMS (or max) itself
 
 _SERIF = ["Times New Roman", "Nimbus Roman", "Noto Serif CJK SC", "Noto Serif CJK JP", "Source Han Serif SC",
           "Noto Sans CJK SC", "Noto Sans CJK JP", "WenQuanYi Micro Hei", "DejaVu Serif"]
@@ -158,6 +167,23 @@ def new_curve_error_figure(error_height_in: float = 2.5, gap_in: float = 0.25) -
     return fig, curves, error
 
 
+def new_stack(rows: int, panel_height_in: float = 2.6, gap_in: float = 0.18) -> Tuple[Figure, List[Axes]]:
+    """``rows`` panels stacked top to bottom on a shared time axis; only the bottom one shows x tick labels."""
+    width = FIGSIZE[0]
+    height = MARGIN_BOTTOM_IN + rows * panel_height_in + (rows - 1) * gap_in + MARGIN_TOP_IN
+    fig = _figure(width, height)
+    panel_width = width - MARGIN_LEFT_IN - MARGIN_RIGHT_IN
+    axes: List[Axes] = []
+    for row in range(rows):
+        bottom = MARGIN_BOTTOM_IN + (rows - 1 - row) * (panel_height_in + gap_in)
+        ax = fig.add_axes(_axes_rect(width, height, MARGIN_LEFT_IN, bottom, panel_width, panel_height_in),
+                          sharex=axes[0] if axes else None)
+        if row < rows - 1:
+            ax.tick_params(labelbottom=False)
+        axes.append(ax)
+    return fig, axes
+
+
 def style_axes(ax: Axes) -> None:
     """Spines, bold ticks and the dotted grid of every panel."""
     ax.grid(True, **GRID_STYLE)
@@ -191,7 +217,13 @@ def set_padded_limits(ax: Axes, x_values=None, y_values=None, *, y_zero: bool = 
         if y.size:
             lo = min(0.0, float(y.min())) if y_zero else float(y.min())
             hi = float(y.max())
-            span = hi - lo if hi > lo else max(abs(hi), 1e-12)
+            if hi - lo <= NUMERIC_FLOOR * max(abs(lo), abs(hi), 1.0):
+                # Constant within rounding (a joint that does not move): a fixed band around the
+                # value instead of a span of rounding noise with a ×10⁻¹³ offset label.
+                centre = 0.0 if max(abs(lo), abs(hi)) < NUMERIC_FLOOR else 0.5 * (lo + hi)
+                ax.set_ylim(centre - 0.5 * FLAT_BAND, centre + (0.5 + y_headroom) * FLAT_BAND)
+                return
+            span = hi - lo
             ax.set_ylim(lo - Y_LOWER_PAD * span, hi + y_headroom * span)
 
 
@@ -207,10 +239,16 @@ def set_log_limits(ax: Axes, y_values, *, headroom_decades: float = 0.8) -> None
     ax.set_ylim(10 ** lo, 10 ** hi)
 
 
-def inside_legend(ax: Axes, *, loc: str = "upper left", ncol: int = 1, handlelength: float = 2.4) -> Optional[Legend]:
-    """Bold legend inside the axes, inset 0.02 from the chosen corner."""
-    handles, labels = ax.get_legend_handles_labels()
-    visible = [(h, label) for h, label in zip(handles, labels) if label and not label.startswith("_")]
+def inside_legend(ax: Axes, *, loc: str = "upper left", ncol: int = 1, handlelength: float = 2.4,
+                  entries: Optional[Sequence[Tuple[object, str]]] = None) -> Optional[Legend]:
+    """Bold legend inside the axes, inset 0.02 from the chosen corner.
+
+    ``entries`` replaces the labelled artists with (handle, label) pairs; a tuple of artists as
+    the handle draws them side by side (a statistic next to its threshold line).
+    """
+    if entries is None:
+        entries = list(zip(*ax.get_legend_handles_labels()))
+    visible = [(h, label) for h, label in entries if label and not label.startswith("_")]
     if not visible:
         return None
     handles, labels = zip(*visible)
@@ -220,8 +258,14 @@ def inside_legend(ax: Axes, *, loc: str = "upper left", ncol: int = 1, handlelen
                        borderaxespad=0.0, ncol=ncol, frameon=True, fancybox=False, edgecolor="0.35",
                        facecolor="white", framealpha=0.94, prop={"weight": "bold", "size": LEGEND_SIZE},
                        handlelength=handlelength, handletextpad=0.45, borderpad=0.35, labelspacing=0.25,
-                       columnspacing=0.8, markerscale=0.9)
+                       columnspacing=0.8, markerscale=0.9, handler_map={tuple: HandlerTuple(ndivide=None, pad=0.5)})
     legend.get_frame().set_linewidth(1.0)
+    if ncol > 1:
+        # Long labels in several columns can run past the right edge; use fewer columns then.
+        ax.figure.canvas.draw()
+        if legend.get_window_extent().x1 > ax.get_window_extent().x1:
+            legend.remove()
+            return inside_legend(ax, loc=loc, ncol=ncol - 1, handlelength=handlelength, entries=entries)
     return legend
 
 
@@ -270,8 +314,8 @@ def markevery(samples: int, index: int = 0, count: int = MARKERS_PER_CURVE) -> T
     return (index * step // 3) % step, step
 
 
-def save(fig: Figure, path: Path) -> Path:
+def save(fig: Figure, path: Path, dpi: int = DPI) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=DPI, facecolor="white")
+    fig.savefig(path, dpi=dpi, facecolor="white")
     return path

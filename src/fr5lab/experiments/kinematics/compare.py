@@ -15,19 +15,15 @@ from __future__ import annotations
 
 import argparse
 import csv
-from itertools import cycle
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Sequence
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 
 from fr5lab.data import KinematicsTable, estimate_lag, interpolate, read_kinematics_csv, smooth_series, vector_errors
 from fr5lab.model import JOINT_NAMES, NUM_JOINTS
 from fr5lab.plotting import kinematics as three_way_plots
+from fr5lab.plotting.diagnostics import PLATFORM_LABELS, Panel, Series, save_stack
 
 COMPARISON_DIR = "comparison"
 ERRORS_CSV = "errors.csv"
@@ -40,7 +36,6 @@ ERROR_HEADER = ["platform", "alignment", "shift_s", "quantity", "unit", "rms", "
 # Platform keys written by run.generate_comparison_results; the fitted measurement is preferred.
 SIMULATION_KEYS = ("chrono", "sim")
 MEASUREMENT_KEYS = ("actual_fit", "actual")
-_COLORS = ("#d62728", "#2ca02c", "#9467bd")
 
 
 def comparison_errors(theory: KinematicsTable, platform: KinematicsTable, label: str, point: str = "J4") -> List[Dict]:
@@ -93,58 +88,56 @@ def write_errors(output_dir: Path, rows: List[Dict]) -> None:
     (output_dir / ERRORS_MARKDOWN).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _plot_series(axis, theory_time, theory_values, platforms, platform_values, smooth_window, label_suffix=""):
-    axis.plot(theory_time, theory_values, color="#1f77b4", linewidth=1.6, label="theoretical" + label_suffix)
-    for (label, table), values, color in zip(platforms.items(), platform_values, cycle(_COLORS)):
-        axis.plot(table.time_s, values, color=color, linewidth=0.8, alpha=0.35, label=f"{label} raw")
-        axis.plot(table.time_s, smooth_series(values, smooth_window), color=color, linewidth=1.5,
-                  label=f"{label} smooth")
+def _panel_series(theory_time: np.ndarray, theory_values: np.ndarray, platforms: Mapping[str, KinematicsTable],
+                  platform_values: Mapping[str, np.ndarray], smooth_window: Optional[int], labelled: bool) -> List[Series]:
+    """Theory plus each platform in its role; a measurement without a fitted table is smoothed here.
+
+    With ``smooth_window`` None the platforms are drawn as recorded (no extra smoothing).
+    """
+    def name(text: str) -> str:
+        return text if labelled else ""
+
+    series = [Series(theory_time, theory_values, "theory", name("理论（基点法）"))]
+    fitted = "actual_fit" in platforms
+    for label, table in platforms.items():
+        values = platform_values[label]
+        if label in SIMULATION_KEYS:
+            series.append(Series(table.time_s, values, "simulation", name(PLATFORM_LABELS.get(label, label))))
+        elif label == "actual" and (fitted or smooth_window is None):
+            series.append(Series(table.time_s, values, "raw", name("实测原始值")))
+        elif label == "actual":
+            series.append(Series(table.time_s, values, "raw", name("实测原始值")))
+            series.append(Series(table.time_s, smooth_series(values, smooth_window), "measured",
+                                 name(f"实测（{smooth_window} 点滑动平均）")))
+        else:
+            series.append(Series(table.time_s, values, "measured", name(PLATFORM_LABELS.get(label, label))))
+    return series
 
 
-def _save_grid(path: Path, theory: KinematicsTable, platforms: Mapping[str, KinematicsTable], extract, labels,
-               title: str, smooth_window: int) -> None:
-    fig, axes = plt.subplots(len(labels), 1, figsize=(10, 12), sharex=True)
-    for index, axis in enumerate(axes):
-        _plot_series(axis, theory.time_s, extract(theory)[:, index], platforms,
-                     [extract(table)[:, index] for table in platforms.values()], smooth_window)
-        axis.set_ylabel(labels[index])
-        axis.grid()
-        if index == 0:
-            axis.legend()
-    axes[-1].set_xlabel("Time (s)")
-    fig.suptitle(title)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+def _save_grid(path: Path, theory: KinematicsTable, platforms: Mapping[str, KinematicsTable], extract,
+               labels: Sequence[str], smooth_window: Optional[int]) -> None:
+    panels = [Panel(ylabel, _panel_series(theory.time_s, extract(theory)[:, index], platforms,
+                                          {label: extract(table)[:, index] for label, table in platforms.items()},
+                                          smooth_window, labelled=index == 0))
+              for index, ylabel in enumerate(labels)]
+    save_stack(path, panels)
 
 
 def save_comparison_plots(output_dir: Path, theory: KinematicsTable, platforms: Mapping[str, KinematicsTable],
                           smooth_window: int) -> None:
-    joint_labels = [f"J{index}" for index in range(1, NUM_JOINTS + 1)]
     _save_grid(output_dir / "joint_angle_compare.png", theory, platforms, lambda t: t.q_deg,
-               [f"{name} (deg)" for name in joint_labels], "Theoretical vs Platform Joint Angles", smooth_window)
+               [f"{name} 关节角 (°)" for name in JOINT_NAMES], smooth_window)
     _save_grid(output_dir / "joint_angle_velocity_compare.png", theory, platforms, lambda t: t.qd_deg_s,
-               [f"{name} (deg/s)" for name in joint_labels], "Theoretical vs Platform Joint Angular Velocities",
-               smooth_window)
+               [f"{name} 角速度 (°/s)" for name in JOINT_NAMES], smooth_window)
     _save_grid(output_dir / "joint_center_speed_compare.png", theory, platforms,
-               lambda t: np.linalg.norm(t.velocities_mm_s, axis=2), [f"{name} mm/s" for name in JOINT_NAMES],
-               "Theoretical vs Platform Joint Center Speeds", smooth_window)
+               lambda t: np.linalg.norm(t.velocities_mm_s, axis=2), [f"{name} |v| (mm/s)" for name in JOINT_NAMES],
+               smooth_window)
     component_dir = output_dir / "joint_center_velocity_components_compare"
     component_dir.mkdir(parents=True, exist_ok=True)
     for joint, name in enumerate(JOINT_NAMES):
-        fig, axes = plt.subplots(3, 1, figsize=(10, 9), sharex=True)
-        for component, axis in enumerate(axes):
-            _plot_series(axis, theory.time_s, theory.velocities_mm_s[:, joint, component], platforms,
-                         [table.velocities_mm_s[:, joint, component] for table in platforms.values()],
-                         smooth_window, f" v{'xyz'[component]}")
-            axis.set_ylabel(f"v{'xyz'[component]} mm/s")
-            axis.grid()
-            axis.legend()
-        axes[-1].set_xlabel("Time (s)")
-        fig.suptitle(f"{name} Theoretical vs Platform Velocity Components")
-        fig.tight_layout()
-        fig.savefig(component_dir / f"{name}_velocity_components_compare.png", dpi=150)
-        plt.close(fig)
+        _save_grid(component_dir / f"{name}_velocity_components_compare.png", theory, platforms,
+                   lambda t, j=joint: t.velocities_mm_s[:, j, :], [f"{name} v{axis} (mm/s)" for axis in "xyz"],
+                   smooth_window)
 
 
 def save_acceleration_plot(path: Path, theory: KinematicsTable, platforms: Mapping[str, KinematicsTable],
@@ -154,24 +147,13 @@ def save_acceleration_plot(path: Path, theory: KinematicsTable, platforms: Mappi
     tables = {label: table for label, table in platforms.items() if table.has_acceleration}
     if not theory.has_acceleration:
         return
-    fig, axes = plt.subplots(4, 1, figsize=(10, 11), sharex=True)
-    extracts = [(f"a{axis} (mm/s²)", lambda table, k=k: table.accelerations_mm_s2[:, joint, k])
-                for k, axis in enumerate("xyz")]
-    extracts.append(("|a| (mm/s²)", lambda table: np.linalg.norm(table.accelerations_mm_s2[:, joint], axis=1)))
-    for axis, (ylabel, extract) in zip(axes, extracts):
-        for (label, table), color in zip(tables.items(), cycle(_COLORS)):
-            raw = f"{label}_fit" in tables  # drawn faintly under its fitted version
-            axis.plot(table.time_s, extract(table), color=color, linewidth=0.8 if raw else 1.5,
-                      alpha=0.35 if raw else 1.0, label=label)
-        axis.plot(theory.time_s, extract(theory), color="#1f77b4", linewidth=1.6, label="theoretical")
-        axis.set_ylabel(ylabel)
-        axis.grid()
-    axes[0].legend()
-    axes[-1].set_xlabel("Time (s)")
-    fig.suptitle(f"{point} Acceleration: Theory vs Platforms")
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+
+    def extract(table: KinematicsTable) -> np.ndarray:
+        values = table.accelerations_mm_s2[:, joint]
+        return np.column_stack([values, np.linalg.norm(values, axis=1)])
+
+    _save_grid(path, theory, tables, extract, [f"{point} a{axis} (mm/s²)" for axis in "xyz"] + [f"{point} |a| (mm/s²)"],
+               None)
 
 
 def save_three_way_figures(output_dir: Path, theory: KinematicsTable, platforms: Mapping[str, KinematicsTable],

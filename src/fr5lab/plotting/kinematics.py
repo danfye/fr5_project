@@ -6,8 +6,15 @@ the theory (black dashed), the simulation (solid, filled markers) and the measur
 (dashed, open markers; with several runs the run mean and a band from the smallest to the
 largest run). The displacement Δr = r(t) − r_theory(0). Below, on a logarithmic axis: the
 error against the theory, |Q − Q_theory| of the vectors (for several runs, their mean), so the
-simulation's 1e-5-level error and the measurement's percent-level error are both readable;
-the legend gives the RMS of each (for several runs, the smallest to the largest).
+simulation's 1e-5-level error and the measurement's percent-level error are both readable.
+The thresholds are horizontal black lines: the measured one dashed (position: largest error
+0.5 mm; velocity and acceleration: an RMS of 5 % and 10 % of the theory peak), the simulation
+one dotted (largest error 0.1 % of the peak). An RMS threshold is compared with the RMS, not
+with each instant, so the measured statistic is drawn too: a thin line in the measurement
+colour (a band from the smallest to the largest run for several runs). Each legend entry of
+the error panel pairs a statistic with its threshold line and reads "statistic ≤ threshold
+judgement" (units on the axis), the judgement by :mod:`fr5lab.tolerance`; the threshold lines,
+reference lines, have no entries of their own.
 
 Measured runs are compared at the theory times shifted by their lag behind the theory,
 estimated from the joint angles (:func:`fr5lab.data.estimate_lag`); the simulation shares
@@ -16,6 +23,7 @@ fits (:func:`fr5lab.data.filtered_kinematics`), as the run pipeline writes them.
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
@@ -23,6 +31,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 import numpy as np
 from matplotlib.figure import Figure
 
+from fr5lab import tolerance
 from fr5lab.data import KinematicsTable, estimate_lag, interpolate
 from fr5lab.model import JOINT_NAMES
 from fr5lab.plotting import style
@@ -69,30 +78,38 @@ class ThreeWay:
     def error(self, vectors: np.ndarray) -> np.ndarray:
         return np.linalg.norm(vectors - self.theory, axis=-1)
 
-    @staticmethod
-    def rms(values: np.ndarray) -> float:
-        values = values[np.isfinite(values)]
-        return float(np.sqrt(np.mean(values ** 2))) if values.size else float("nan")
+    @property
+    def theory_peak(self) -> float:
+        return float(np.nanmax(self.magnitude(self.theory)))
 
-    @staticmethod
-    def largest(values: np.ndarray) -> float:
-        values = values[np.isfinite(values)]
-        return float(values.max()) if values.size else float("nan")
+    def judgements(self) -> Dict[str, object]:
+        """fr5lab.tolerance judgements: the simulation, each measured run and its lag."""
+        key, peak = self.quantity.key, self.theory_peak
+        return {
+            "simulation": (None if self.simulation is None
+                           else tolerance.judge_simulation(key, self.error(self.simulation), peak)),
+            "measured": [tolerance.judge_measured(key, self.error(run), peak) for run in self.measured],
+            "lag": [tolerance.judge_lag(lag) for lag in self.lags_s],
+        }
 
     def summary(self) -> Dict[str, object]:
-        """Theory peak and the RMS and maximum errors of the simulation and of each measured run."""
+        """Theory peak, RMS and maximum errors of the simulation and of each measured run, and their judgements."""
         simulation = self.error(self.simulation) if self.simulation is not None else None
         runs = [self.error(run) for run in self.measured]
+        judged = self.judgements()
         return {
             "quantity": self.quantity.key,
             "point": self.point,
             "unit": self.quantity.unit,
-            "theory_peak": float(np.nanmax(self.magnitude(self.theory))),
-            "simulation_rms": None if simulation is None else self.rms(simulation),
-            "simulation_max": None if simulation is None else self.largest(simulation),
-            "measured_rms": [self.rms(values) for values in runs],
-            "measured_max": [self.largest(values) for values in runs],
+            "theory_peak": self.theory_peak,
+            "simulation_rms": None if simulation is None else tolerance.rms(simulation),
+            "simulation_max": None if simulation is None else tolerance.largest(simulation),
+            "measured_rms": [tolerance.rms(values) for values in runs],
+            "measured_max": [tolerance.largest(values) for values in runs],
             "lags_s": list(self.lags_s),
+            "simulation_judgement": None if judged["simulation"] is None else judged["simulation"].as_dict(),
+            "measured_judgements": [item.as_dict() for item in judged["measured"]],
+            "lag_judgements": [item.as_dict() for item in judged["lag"]],
         }
 
 
@@ -132,37 +149,78 @@ def format_value(value: float) -> str:
     return f"{value:.3g}"
 
 
+def verdict(judgements) -> str:
+    """合格 / 超差, or k/n 合格 for several runs."""
+    judgements = [item for item in judgements if item is not None]
+    if not judgements:
+        return ""
+    passed = sum(item.passed for item in judgements)
+    if len(judgements) == 1:
+        return "合格" if passed else "超差"
+    return f"{passed}/{len(judgements)} 合格"
+
+
+_STATISTIC_NAMES = {"max": "max", "rms": "RMS"}
+
+
+def _statistic(threshold: tolerance.Threshold, errors: np.ndarray) -> float:
+    """The error statistic a criterion judges, so the legend quotes the number compared with the line."""
+    return tolerance.largest(errors) if threshold.statistic == "max" else tolerance.rms(errors)
+
+
+def _column_reduce(reduce: Callable[..., np.ndarray], runs: np.ndarray) -> np.ndarray:
+    """Per-sample statistic over runs; samples where every run is NaN (outside a fit window) stay NaN quietly."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return reduce(runs, axis=0)
+
+
 def figure(data: ThreeWay, *, time_label: str = "时间 t (s)") -> Figure:
     """The curve-over-error figure of one quantity."""
     spec = data.quantity
-    fig, curves, errors = style.new_curve_error_figure(error_height_in=3.4)
+    fig, curves, errors = style.new_curve_error_figure(error_height_in=4.2)
     samples = len(data.time_s)
     time_s = data.time_s
     curve_values = [data.magnitude(data.theory)]
     error_values = []
+    entries = []        # error panel: ((statistic artist, threshold line), label)
+    judged = data.judgements()
 
     if data.measured:
         runs = np.array([data.magnitude(run) for run in data.measured])
-        mean = np.nanmean(runs, axis=0)
+        mean = _column_reduce(np.nanmean, runs)
         label = "实测" if len(runs) == 1 else f"实测（{len(runs)} 次均值，阴影为范围）"
         if len(runs) > 1:
-            curves.fill_between(time_s, np.nanmin(runs, axis=0), np.nanmax(runs, axis=0),
+            curves.fill_between(time_s, _column_reduce(np.nanmin, runs), _column_reduce(np.nanmax, runs),
                                 color=style.MEASUREMENT["color"], alpha=style.BAND_ALPHA, linewidth=0, zorder=1)
         curves.plot(time_s, mean, label=label, zorder=3, markevery=style.markevery(samples, 2), **style.MEASUREMENT)
         curve_values += [runs.ravel()]
         run_errors = np.array([data.error(run) for run in data.measured])
-        rms = [data.rms(values) for values in run_errors]
-        rms_text = format_value(rms[0]) if len(rms) == 1 else f"{format_value(min(rms))}–{format_value(max(rms))}"
-        errors.plot(time_s, np.nanmean(run_errors, axis=0), zorder=3, markevery=style.markevery(samples, 2),
-                    label=f"实测 RMS {rms_text} {spec.unit}", **style.MEASUREMENT)
-        error_values.append(run_errors.ravel())
+        threshold = tolerance.measured_threshold(spec.key, data.theory_peak)
+        values = [_statistic(threshold, run_error) for run_error in run_errors]
+        text = format_value(values[0]) if len(values) == 1 else f"{format_value(min(values))}–{format_value(max(values))}"
+        errors.plot(time_s, _column_reduce(np.nanmean, run_errors), zorder=3, markevery=style.markevery(samples, 2),
+                    **style.MEASUREMENT)
+        if len(values) == 1:
+            level = errors.axhline(values[0], zorder=2, **style.MEASURED_LEVEL)
+        else:
+            level = errors.axhspan(min(values), max(values), zorder=2, color=style.MEASURED_LEVEL["color"],
+                                   alpha=0.35, linewidth=0)
+        line = errors.axhline(threshold.value, zorder=2, **style.MEASURED_THRESHOLD)
+        entries.append(((level, line), f"实测 {_STATISTIC_NAMES[threshold.statistic]} {text} "
+                                       f"≤ {format_value(threshold.value)} {verdict(judged['measured'])}"))
+        error_values += [run_errors.ravel(), np.array([threshold.value])]
     if data.simulation is not None:
-        curves.plot(time_s, data.magnitude(data.simulation), label="仿真（Chrono）", zorder=4,
+        curves.plot(time_s, data.magnitude(data.simulation), label="仿真", zorder=4,
                     markevery=style.markevery(samples, 1), **style.SIMULATION)
         sim_error = data.error(data.simulation)
-        errors.plot(time_s, sim_error, zorder=4, markevery=style.markevery(samples, 1),
-                    label=f"仿真 RMS {format_value(data.rms(sim_error))} {spec.unit}", **style.SIMULATION)
-        error_values.append(sim_error)
+        threshold = tolerance.simulation_threshold(spec.key, data.theory_peak)
+        curve, = errors.plot(time_s, sim_error, zorder=4, markevery=style.markevery(samples, 1), **style.SIMULATION)
+        line = errors.axhline(threshold.value, zorder=2, **style.SIMULATION_THRESHOLD)
+        entries.append(((curve, line), f"仿真 {_STATISTIC_NAMES[threshold.statistic]} "
+                                       f"{format_value(_statistic(threshold, sim_error))} "
+                                       f"≤ {format_value(threshold.value)} {verdict([judged['simulation']])}"))
+        error_values += [sim_error, np.array([threshold.value])]
     curves.plot(time_s, data.magnitude(data.theory), label="理论（基点法）", zorder=5, **style.THEORY)
 
     style.label_axes(curves, None, f"{data.point} {spec.name} {spec.symbol} ({spec.unit})")
@@ -176,8 +234,11 @@ def figure(data: ThreeWay, *, time_label: str = "时间 t (s)") -> Figure:
                     fontsize=style.LEGEND_SIZE)
         errors.set_yticks([])
     fig.align_ylabels([curves, errors])
-    style.legend_clear_of_data(fig, curves, style.inside_legend(curves, loc="upper left"))
-    style.legend_clear_of_data(fig, errors, style.inside_legend(errors, loc="upper left"))
+    # Theory is drawn last (on top) but listed first, as in the desktop software: theory, simulation, measured.
+    curve_entries = list(zip(*curves.get_legend_handles_labels()))[::-1]
+    style.legend_clear_of_data(fig, curves, style.inside_legend(curves, loc="upper left", entries=curve_entries))
+    style.legend_clear_of_data(fig, errors, style.inside_legend(errors, loc="upper left", handlelength=3.6,
+                                                                entries=entries))
     return fig
 
 

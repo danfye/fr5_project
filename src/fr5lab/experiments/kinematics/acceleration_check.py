@@ -24,10 +24,6 @@ import math
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 
 from fr5lab.data import (
@@ -40,6 +36,7 @@ from fr5lab.data import (
     read_kinematics_csv,
 )
 from fr5lab.model import JOINT_NAMES, NUM_JOINTS
+from fr5lab.plotting.diagnostics import THEORY_TIME_LABEL, Series, save_single
 
 THEORY_CSV = "theoretical_joint_centers.csv"
 MEASURED_CSV = "actual_joint_centers_and_velocities.csv"  # measured.KINEMATICS_CSV
@@ -174,32 +171,24 @@ def save_plots(out: Path, results: Sequence[Dict], windows_s: Sequence[float], p
     joint = JOINT_NAMES.index(point)
     theory = results[0]["theory"]
     exact = np.linalg.norm(theory.accelerations_mm_s2[:, joint], axis=1)
-    fig, axis = plt.subplots(figsize=(10, 4.5))
-    for result in results:
-        axis.plot(theory.time_s, np.linalg.norm(result["aligned"][shown_s], axis=1), linewidth=1.0,
-                  label=f"{result['rows'][0]['run']} (lag {result['lag']:.3f} s)")
-    axis.plot(theory.time_s, exact, color="black", linewidth=1.6, label="theory")
-    axis.set(xlabel="Theory time (s)", ylabel=f"|a| {point} (mm/s²)",
-             title=f"{point} acceleration, fit ±{shown_s * 1e3:.0f} ms, each run lag-aligned")
-    axis.grid()
-    axis.legend(fontsize=8)
-    fig.tight_layout()
-    fig.savefig(out / "acceleration_runs.png", dpi=150)
-    plt.close(fig)
+    ylabel = f"{point} 加速度 |a| (mm/s²)"
+    runs = [Series(theory.time_s, np.linalg.norm(result["aligned"][shown_s], axis=1), "series",
+                   f"{result['rows'][0]['run']}（滞后 {result['lag'] * 1e3:.0f} ms）", index)
+            for index, result in enumerate(results)]
+    runs.append(Series(theory.time_s, exact, "theory", "理论"))
+    save_single(out / "acceleration_runs.png", ylabel, runs, xlabel=THEORY_TIME_LABEL,
+                legend_ncol=2 if len(results) > 3 else 1, y_zero=True)
 
-    fig, axis = plt.subplots(figsize=(10, 4.5))
-    for window in windows_s:
-        label = "double central difference" if window <= 0 else f"fit ±{window * 1e3:.0f} ms"
-        axis.plot(theory.time_s, np.linalg.norm(results[0]["aligned"][window], axis=1), linewidth=0.9,
-                  alpha=0.4 if window <= 0 else 1.0, label=label)
-    axis.plot(theory.time_s, exact, color="black", linewidth=1.6, label="theory")
-    axis.set(xlabel="Theory time (s)", ylabel=f"|a| {point} (mm/s²)",
-             title=f"{point} acceleration of {results[0]['rows'][0]['run']} by estimator")
-    axis.grid()
-    axis.legend(fontsize=8)
-    fig.tight_layout()
-    fig.savefig(out / "acceleration_windows.png", dpi=150)
-    plt.close(fig)
+    estimators = []
+    for index, window in enumerate(windows_s):
+        values = np.linalg.norm(results[0]["aligned"][window], axis=1)
+        if window <= 0:
+            estimators.append(Series(theory.time_s, values, "raw", "二次中心差分"))
+        else:
+            estimators.append(Series(theory.time_s, values, "series", f"拟合 ±{window * 1e3:.0f} ms", index))
+    estimators.append(Series(theory.time_s, exact, "theory", "理论"))
+    save_single(out / "acceleration_windows.png", ylabel, estimators, xlabel=THEORY_TIME_LABEL,
+                legend_ncol=2, y_zero=True)
 
 
 def write_report(out: Path, results: Sequence[Dict], spread: List[Dict], point: str) -> None:

@@ -4,8 +4,8 @@
 joint angles (the renderer's pose). With ``driven=True`` each joint is a rotation motor
 whose angle follows a :class:`JointMotion`, and ``chrono_solve`` solves the assembly.
 
-Frames: the fr5lab base frame (mm) maps to the CAD assembly frame (m) with the base
-origin at the arm mount ``ARM_ORIGIN`` and base x, y, z along CAD -z, -x, +y. The
+Frames: the fr5lab base frame (mm) maps to the CAD assembly frame (m) as in
+:mod:`fr5lab.frames` (base origin at the arm mount, base x, y, z along CAD -z, -x, +y). The
 confirmed joint centres then lie on the CAD joint axes to within 3e-5 mm.
 """
 
@@ -13,8 +13,9 @@ import math
 
 import numpy as np
 import pychrono as chrono
+from fr5lab import frames
 
-from kinematics import ARM_ORIGIN, BASE_QUAT, CAD_POINTS, matrix_quaternion, poses, rotation_matrix
+from kinematics import BASE_QUAT, CAD_POINTS, matrix_quaternion, poses, rotation_matrix
 
 
 HALF = math.sqrt(0.5)
@@ -42,20 +43,17 @@ def orientation(rotation):
 
 def base_point_to_cad(point_mm):
     """A base-frame point (mm) in the CAD frame (m)."""
-    x, y, z = np.asarray(point_mm, dtype=float) / 1000.0
-    return np.array([ARM_ORIGIN[0] - y, ARM_ORIGIN[1] + z, ARM_ORIGIN[2] - x])
+    return frames.base_point_to_cad(point_mm)
 
 
 def cad_point_to_base(point_m):
     """A CAD-frame point (m, ChVectorD or sequence) in the base frame (mm)."""
-    x, y, z = _components(point_m)
-    return 1000.0 * np.array([ARM_ORIGIN[2] - z, ARM_ORIGIN[0] - x, y - ARM_ORIGIN[1]])
+    return frames.cad_point_to_base(_components(point_m))
 
 
 def cad_vector_to_base(vector_cad):
     """A CAD-frame vector in base-frame axes, same units."""
-    x, y, z = _components(vector_cad)
-    return np.array([-z, -x, y])
+    return frames.cad_vector_to_base(_components(vector_cad))
 
 
 def _components(value):

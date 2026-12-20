@@ -32,7 +32,7 @@ python3 docs/figures/build_formal_docx.py       # 由总纲 md 重新生成正�
 
 | 图 | 内容 | 数据 |
 |---|---|---|
-| `kinematics_j4_position_three_way.png`、`kinematics_j4_velocity_three_way.png`、`kinematics_j4_acceleration_three_way.png` | J1 摆线 +15°/2 s 时 J4 中心的位移 \|Δr\|、速度 \|v\|、加速度 \|a\|，每个量一张图：上栏理论（基点法）、Chrono、实测 r1–r6 的均值与范围（±144 ms 局部二次拟合、按滞后对齐），下栏为对理论的误差（对数坐标），图例给 RMS | `accel_j1_cycloid_r1..r6/actual_state_20004.csv`；Chrono 用 `src/sim/chrono_solve.py` 现算，不可用时省略 |
+| `kinematics_j4_position_three_way.png`、`kinematics_j4_velocity_three_way.png`、`kinematics_j4_acceleration_three_way.png` | J1 摆线 +15°/2 s 时 J4 中心的位移 \|Δr\|、速度 \|v\|、加速度 \|a\|，每个量一张图：上栏理论（基点法）、Chrono、实测 r1–r6 的均值与范围（±144 ms 局部二次拟合、按滞后对齐），下栏为对理论的误差（对数坐标）与判据线，实测统计量（RMS，位置为最大误差）画成细线或范围带，图例把统计量与判据配对 | `accel_j1_cycloid_r1..r6/actual_state_20004.csv`；Chrono 用 `src/sim/chrono_solve.py` 现算，不可用时省略 |
 | `accel_fit_window_sweep.png` | 拟合半窗 0–240 ms 的误差 RMS：对理论（偏差 + 噪声）与对同样滤波的理论（只含噪声） | `accel_j1_cycloid_check_r1-6/acceleration_check.csv` |
 | `sampling_time_jitter.png` | 关节角对 ±48 ms 局部二次拟合的残差随角速度线性增大，折算的采样时刻偏差分布 | r1–r6 状态 CSV |
 | `lag_model.png` | 指令到实测 q<sub>1</sub> 的滞后：纯延时与“延时 + 一阶低通”两种模型的残差 | r1–r6 的 `trajectory.txt` 与状态 CSV |

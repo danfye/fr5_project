@@ -23,6 +23,7 @@ from pathlib import Path
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.shared import Inches, Pt
 from PIL import Image
 
@@ -132,6 +133,11 @@ def build() -> None:
     for child in list(body):
         if not child.tag.endswith("sectPr"):
             body.remove(child)
+    # The cleared body no longer uses the template's figures; drop them or every rebuild keeps
+    # the previous images as unreferenced parts and the file grows.
+    for rel_id, rel in list(document.part.rels.items()):
+        if rel.reltype == RT.IMAGE:
+            document.part.drop_rel(rel_id)
     for kind, payload in blocks(SOURCE.read_text(encoding="utf-8")):
         if kind == "title":
             paragraph = document.add_paragraph()
@@ -178,6 +184,8 @@ def check() -> str:
         f"段落数 {len(paragraphs)} != {len(expected_paragraphs)}")
     assert tables == expected_tables, "表格内容与 md 不一致"
     assert len(document.inline_shapes) == images, f"图片数 {len(document.inline_shapes)} != {images}"
+    stored = sum(rel.reltype == RT.IMAGE for rel in document.part.rels.values())
+    assert stored <= images, f"文件里存了 {stored} 幅图片，正文只用 {images} 幅"
     headings = [text for text in paragraphs if text.startswith(("实验一", "实验二", "实验三", "实验平台"))]
     return f"{len(paragraphs)} 段、{len(tables)} 个表、{images} 幅图；标题：{headings}"
 

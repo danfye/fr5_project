@@ -21,10 +21,6 @@ import time
 from pathlib import Path
 from typing import List, Optional, Sequence
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 
 from fr5lab.data import (
@@ -37,6 +33,8 @@ from fr5lab.data import (
 )
 from fr5lab.experiments.kinematics.compare import FILTERED_KINEMATICS_CSV
 from fr5lab.model import JOINT_NAMES, NUM_JOINTS, forward_kinematics
+from fr5lab.plotting import style
+from fr5lab.plotting.diagnostics import Panel, Series, save_single, save_stack
 from fr5lab.rigid_body import link_angular_velocities, point_motion
 from fr5lab.robot.state import StateFrame, StateReader, controller_seconds, increasing_in_time, write_state_csv
 
@@ -133,38 +131,25 @@ def save_joint_series_csv(path: Path, time_s: np.ndarray, values: np.ndarray, su
 
 
 def _save_series_figure(path: Path, time_s: np.ndarray, series: np.ndarray, labels: Sequence[str],
-                        title: str, color: str, smooth_window: int) -> None:
-    fig, axes = plt.subplots(len(labels), 1, figsize=(10, 12), sharex=True)
-    for index, axis in enumerate(axes):
-        axis.plot(time_s, series[:, index], color="#C9C9C9", linewidth=0.8, alpha=0.35)
-        axis.plot(time_s, smooth_series(series[:, index], smooth_window), color=color, linewidth=1.8)
-        axis.set_ylabel(labels[index])
-        axis.grid()
-    axes[-1].set_xlabel("Time (s)")
-    fig.suptitle(title)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+                        smooth_window: int) -> None:
+    """One panel per joint: the measured values pale, their moving average on top."""
+    save_stack(path, [
+        Panel(label, [Series(time_s, series[:, index], "raw", "实测原始值" if index == 0 else ""),
+                      Series(time_s, smooth_series(series[:, index], smooth_window), "measured",
+                             f"实测（{smooth_window} 点滑动平均）" if index == 0 else "")])
+        for index, label in enumerate(labels)])
 
 
 def save_center_velocity_component_plots(output_dir: Path, table: KinematicsTable, smooth_window: int) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
-    colors = (("#C9D8F0", "#1f77b4"), ("#F6D3B3", "#ff7f0e"), ("#C9E6C9", "#2ca02c"))
     for joint, name in enumerate(JOINT_NAMES):
-        fig, axis = plt.subplots(1, 1, figsize=(10, 4))
-        for component, (raw_color, smooth_color) in enumerate(colors):
-            values = table.velocities_mm_s[:, joint, component]
-            axis.plot(table.time_s, values, color=raw_color, linewidth=0.8, alpha=0.45)
-            axis.plot(table.time_s, smooth_series(values, smooth_window),
-                      label="v" + "xyz"[component], color=smooth_color, linewidth=1.6)
-        axis.set_xlabel("Time (s)")
-        axis.set_ylabel("Velocity (mm/s)")
-        axis.set_title(f"{name} Actual Velocity Components")
-        axis.grid()
-        axis.legend()
-        fig.tight_layout()
-        fig.savefig(output_dir / f"{name}_velocity_components.png", dpi=150)
-        plt.close(fig)
+        series = []
+        for k, axis in enumerate("xyz"):
+            values = table.velocities_mm_s[:, joint, k]
+            series.append(Series(table.time_s, values, "raw", color=style.COLORS[k]))
+            series.append(Series(table.time_s, smooth_series(values, smooth_window), "series", f"{axis} 分量", k))
+        save_single(output_dir / f"{name}_velocity_components.png", f"{name} 实测速度分量 (mm/s)", series,
+                    legend_ncol=3)
 
 
 def write_measured_outputs(
@@ -196,14 +181,12 @@ def write_measured_outputs(
         write_kinematics_csv(output_dir / FILTERED_KINEMATICS_CSV, filtered_kinematics(table, accel_window_s))
     except ValueError as error:
         print(f"警告：没有写出拟合后的实测 CSV：{error}", flush=True)
-    joint_labels = [f"J{index} " for index in range(1, NUM_JOINTS + 1)]
     _save_series_figure(output_dir / "actual_joint_angles.png", table.time_s, table.q_deg,
-                        [label + "(deg)" for label in joint_labels], "Actual Joint Angles", "#1f77b4", smooth_window)
+                        [f"{name} 关节角 (°)" for name in JOINT_NAMES], smooth_window)
     _save_series_figure(output_dir / "actual_joint_angle_velocities.png", table.time_s, table.qd_deg_s,
-                        [label + "(deg/s)" for label in joint_labels], "Actual Joint Angular Velocities",
-                        "#1f77b4", smooth_window)
+                        [f"{name} 角速度 (°/s)" for name in JOINT_NAMES], smooth_window)
     _save_series_figure(output_dir / "actual_joint_center_speeds.png", table.time_s,
-                        np.linalg.norm(table.velocities_mm_s, axis=2), [f"{name} mm/s" for name in JOINT_NAMES],
-                        "Actual Joint Center Speeds", "#2ca02c", smooth_window)
+                        np.linalg.norm(table.velocities_mm_s, axis=2), [f"{name} |v| (mm/s)" for name in JOINT_NAMES],
+                        smooth_window)
     save_center_velocity_component_plots(output_dir / COMPONENT_PLOT_DIR, table, smooth_window)
     return output_dir / KINEMATICS_CSV

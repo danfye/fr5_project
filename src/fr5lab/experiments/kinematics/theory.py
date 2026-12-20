@@ -9,16 +9,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import matplotlib
+import numpy as np
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-
-from fr5lab.data import KinematicsTable, write_kinematics_csv  # noqa: E402
-from fr5lab.model import JOINT_NAMES, NUM_JOINTS, forward_kinematics  # noqa: E402
-from fr5lab.rigid_body import link_angular_velocities, point_motion  # noqa: E402
-from fr5lab.trajectory import JointTrajectory  # noqa: E402
+from fr5lab.data import KinematicsTable, write_kinematics_csv
+from fr5lab.model import JOINT_NAMES, NUM_JOINTS, forward_kinematics
+from fr5lab.plotting.diagnostics import Panel, Series, save_single, save_stack
+from fr5lab.rigid_body import link_angular_velocities, point_motion
+from fr5lab.trajectory import JointTrajectory
 
 THEORY_CSV = "theoretical_joint_centers.csv"
 SPEED_PLOT = "theoretical_joint_center_speeds.png"
@@ -53,47 +50,24 @@ def joint_center_table(trajectory: JointTrajectory) -> KinematicsTable:
 
 
 def save_joint_angle_plot(path: Path, trajectory: JointTrajectory) -> None:
-    fig, axes = plt.subplots(NUM_JOINTS, 1, figsize=(10, 12), sharex=True)
-    for joint, axis in enumerate(axes):
-        axis.plot(trajectory.time_s, trajectory.q_deg[:, joint], color="#1f77b4", linewidth=1.8)
-        axis.set_ylabel(f"J{joint + 1} (deg)")
-        axis.grid()
-    axes[-1].set_xlabel("Time (s)")
-    fig.suptitle("Planned Joint Trajectory")
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+    save_stack(path, [Panel(f"{name} 关节角 (°)", [Series(trajectory.time_s, trajectory.q_deg[:, joint], "theory",
+                                                      "规划关节角" if joint == 0 else "")])
+                      for joint, name in enumerate(JOINT_NAMES)])
 
 
 def save_speed_plot(path: Path, table: KinematicsTable) -> None:
     speeds = np.linalg.norm(table.velocities_mm_s, axis=2)
-    fig, axes = plt.subplots(NUM_JOINTS, 1, figsize=(10, 12), sharex=True)
-    for joint, axis in enumerate(axes):
-        axis.plot(table.time_s, speeds[:, joint], color="#1f77b4", linewidth=1.5)
-        axis.set_ylabel(f"{JOINT_NAMES[joint]} mm/s")
-        axis.grid()
-    axes[-1].set_xlabel("Time (s)")
-    fig.suptitle("Theoretical Joint Center Speeds")
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+    save_stack(path, [Panel(f"{name} |v| (mm/s)", [Series(table.time_s, speeds[:, joint], "theory",
+                                                           "理论（基点法）" if joint == 0 else "")])
+                      for joint, name in enumerate(JOINT_NAMES)])
 
 
 def save_velocity_component_plots(directory: Path, table: KinematicsTable) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     for joint, name in enumerate(JOINT_NAMES):
-        fig, axis = plt.subplots(1, 1, figsize=(10, 4))
-        for component, color in zip(range(3), ("#1f77b4", "#ff7f0e", "#2ca02c")):
-            axis.plot(table.time_s, table.velocities_mm_s[:, joint, component],
-                      label="v" + "xyz"[component], color=color, linewidth=1.5)
-        axis.set_xlabel("Time (s)")
-        axis.set_ylabel("Velocity (mm/s)")
-        axis.set_title(f"{name} Theoretical Joint Center Velocity Components")
-        axis.grid()
-        axis.legend()
-        fig.tight_layout()
-        fig.savefig(directory / f"{name}_velocity_components.png", dpi=150)
-        plt.close(fig)
+        save_single(directory / f"{name}_velocity_components.png", f"{name} 理论速度分量 (mm/s)",
+                    [Series(table.time_s, table.velocities_mm_s[:, joint, k], "series", f"{axis} 分量", k)
+                     for k, axis in enumerate("xyz")], legend_ncol=3)
 
 
 def write_theory_outputs(output_dir: Path, trajectory: JointTrajectory) -> Path:

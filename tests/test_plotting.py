@@ -90,6 +90,21 @@ class ThreeWayTest(unittest.TestCase):
             self.assertAlmostEqual(summaries[0]["lags_s"][0], LAG_S, places=3)
             self.assertEqual(compare.save_three_way_figures(Path(tmp), self.theory, {}, "J4"), [])
 
+    def test_legend_quotes_the_statistic_each_criterion_judges(self):
+        for quantity, measured in (("position", "实测 max"), ("velocity", "实测 RMS")):
+            with style.paper_rc():
+                data = kinematics.three_way(self.theory, quantity, "J4", self.simulation, [self.measured])
+                fig = kinematics.figure(data)
+                errors = next(ax for ax in fig.axes if ax.get_yscale() == "log")
+                labels = [text.get_text() for text in errors.get_legend().get_texts()]
+                self.assertEqual(len(labels), 2, labels)          # statistic and threshold share an entry
+                self.assertTrue(labels[0].startswith(measured), labels)
+                self.assertTrue(labels[1].startswith("仿真 max"), labels)
+                self.assertTrue(all(" ≤ " in label for label in labels), labels)
+                self.assertNotIn("mm", "".join(labels))         # units are on the axis
+                # The threshold lines count as data: the legend may not hide them.
+                self.assertFalse(style.legend_overlaps_data(fig, errors, errors.get_legend()))
+
     def test_format_value(self):
         self.assertEqual(kinematics.format_value(5.6e-5), "5.6×10⁻⁵")
         self.assertEqual(kinematics.format_value(6.873), "6.87")
@@ -113,6 +128,29 @@ class StyleTest(unittest.TestCase):
             legend = style.inside_legend(ax)
             style.legend_clear_of_data(fig, ax, legend)
             self.assertFalse(style.legend_overlaps_data(fig, ax, legend))
+
+    def test_constant_curve_gets_a_fixed_band(self):
+        time_s = np.linspace(0, 2, 50)
+        for values, centre in ((1e-14 * np.sin(time_s), 0.0), (6.545 + 1e-14 * np.sin(time_s), 6.545)):
+            with style.paper_rc():
+                fig, ax = style.new_figure()
+                ax.plot(time_s, values)
+                style.set_padded_limits(ax, time_s, values, y_headroom=0.12)
+                fig.canvas.draw()
+                low, high = ax.get_ylim()
+                self.assertAlmostEqual(high - low, style.FLAT_BAND * 1.12)
+                self.assertAlmostEqual(low, centre - 0.5 * style.FLAT_BAND)
+                self.assertEqual(ax.yaxis.get_major_formatter().get_offset(), "")
+
+    def test_wide_legend_drops_columns(self):
+        with style.paper_rc():
+            fig, ax = style.new_figure()
+            time_s = np.linspace(0, 2, 50)
+            ax.plot(time_s, time_s, label="理论（基点法）很长的图例文字")
+            ax.plot(time_s, 2 * time_s, label="实测（5 点滑动平均）很长的图例文字")
+            legend = style.inside_legend(ax, ncol=2)
+            fig.canvas.draw()
+            self.assertLessEqual(legend.get_window_extent().x1, ax.get_window_extent().x1)
 
 
 if __name__ == "__main__":
