@@ -33,7 +33,7 @@ class Field:
 
 
 FIELDS: Tuple[Field, ...] = (
-    Field("station.id", "工位号", "text", "", help="状态栏、文件名和报告封面使用；只用字母、数字、连字符"),
+    Field("station.id", "工位号", "text", "", help="会话记录的目录名使用，学生界面不显示；只用字母、数字、连字符"),
     Field("station.name", "显示名", "text", ""),
     Field("station.institution", "报告单位行", "text", "", help="报告封面的单位，留空则不印"),
     Field("robot.enabled", "接实机", "bool", False, help="关闭时实机步骤锁住（备课电脑）"),

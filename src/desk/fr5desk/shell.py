@@ -121,7 +121,7 @@ class Window(QMainWindow):
         self.base_url: Optional[str] = None
         self.closing = False
         self.station = station_module.load(args.station)
-        self.setWindowTitle(f"{config.APP_NAME} — {self.station.name}")
+        self.setWindowTitle(config.APP_NAME)
         if ICON.is_file():
             self.setWindowIcon(QIcon(str(ICON)))
         self.setMinimumSize(*MIN_SIZE)
