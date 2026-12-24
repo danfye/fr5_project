@@ -101,7 +101,8 @@ export class Link {
     ws.addEventListener("open", () => {
       this.connected = true;
       this.retry = 0;
-      this.raw({ type: "auth", token });
+      // Beside another window this one only watches: without the token it is a read-only viewer.
+      this.raw({ type: "auth", token: this.rejected ? "" : token });
       this.handlers.open?.();
     });
     ws.addEventListener("message", (event) => {
@@ -119,7 +120,6 @@ export class Link {
       this.control = false;
       if (this.ws === ws) this.ws = null;
       this.handlers.close?.({ code: event.code, wasConnected, rejected: this.rejected });
-      if (event.code === 4001 || this.rejected) return; // a second window: stay read-only
       this.schedule();
     });
     ws.addEventListener("error", () => {

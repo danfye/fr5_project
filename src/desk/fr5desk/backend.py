@@ -29,7 +29,7 @@ from typing import Dict, Optional
 from aiohttp import web
 
 from fr5desk import api, config, report, station as station_module
-from fr5desk.motion import Motion, MotionSettings
+from fr5desk.motion import SHELL_EVENTS, Motion, MotionSettings
 from fr5desk.station import Station
 
 SHELL_PREFIX = "FR5DESK-SHELL "
@@ -78,7 +78,7 @@ def _read_shell(desk: api.DeskApp, loop: asyncio.AbstractEventLoop, stop: asynci
         elif kind == "event":
             name = str(message.get("name", ""))
             desk.motion.shell_event(name)
-            desk.note(f"外壳事件：{name}", "warn")
+            desk.note(SHELL_EVENTS.get(name, name), "warn")
         elif kind == "pdf_done":
             asyncio.run_coroutine_threadsafe(_pdf_done(desk, message), loop)
     desk.motion.shell_event("eof")
@@ -90,9 +90,10 @@ async def _pdf_done(desk: api.DeskApp, message: Dict[str, object]) -> None:
         return
     if message.get("ok"):
         report.pdf_written(desk.session, Path(str(message.get("path"))))
-        desk.note("报告 PDF 已生成")
+        desk.note("PDF 报告已生成")
     else:
-        desk.note(f"报告 PDF 生成失败：{message.get('error') or '未知原因'}", "error")
+        desk.note(f"PDF 报告没有生成：{message.get('error') or '未知原因'}", "warn")
+        await desk.push("toast", {"level": "warn", "text": "PDF 报告没有生成，请重新导出。"})
     await desk.push_state()
 
 

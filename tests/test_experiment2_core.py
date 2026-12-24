@@ -84,16 +84,23 @@ class PresetTest(unittest.TestCase):
         fast = presets.check(presets.condition("A", amplitudes_deg=[30], duration_s=0.5))
         self.assertFalse(fast.ok)
         self.assertIn("伺服步进", [check.name for check in fast.checks if not check.ok])
+        self.assertIn("请加长时长或减小转角", fast.checks[-1].message)
         start = list(presets.START_DEG)
         start[0] = 170.0
         outside = presets.check(presets.condition("A", start_deg=start))
         self.assertFalse(outside.ok)
         self.assertIn("软限位", [check.name for check in outside.checks if not check.ok])
+        self.assertIn("J1 终止角度 185°，机械臂只能到", outside.checks[-1].message)
+        self.assertEqual(presets.check(presets.condition("A", duration_s=0)).checks[-1].message, "时长必须大于 0")
 
     def test_ranges_are_hints_only(self):
         planned = presets.check(presets.condition("A", amplitudes_deg=[3.0]))
         self.assertTrue(planned.ok)
-        self.assertFalse([c for c in planned.checks if c.name == "幅度范围"][0].ok)
+        self.assertEqual([c.message for c in planned.checks if not c.ok], ["J1 转角 3°，建议 5°～30°"])
+        start = [value + 25 * (joint == 1) for joint, value in enumerate(presets.START_DEG)]
+        planned = presets.check(presets.condition("B", amplitudes_deg=[40.0, 15.0], duration_s=8.0, start_deg=start))
+        self.assertEqual([c.message for c in planned.checks if not c.ok],
+                         ["J2 转角 40°，建议 5°～30°", "时长 8 s，建议 1.5～6 s", "J2 起始角度 −34.43°，建议 −79.4°～−39.4°"])
 
 
 class FramesTest(unittest.TestCase):

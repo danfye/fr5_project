@@ -6,6 +6,7 @@
   <title>机械臂理论力学实验平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/assets/icon.svg">
   <link rel="stylesheet" href="/static/vendor/uplot/uPlot.min.css">
+  <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/app.css">
   <script type="importmap">
@@ -13,7 +14,8 @@
       "imports": {
         "three": "/static/vendor/three/three.module.js",
         "three/addons/": "/static/vendor/three/addons/",
-        "uplot": "/static/vendor/uplot/uPlot.esm.js"
+        "uplot": "/static/vendor/uplot/uPlot.esm.js",
+        "katex": "/static/vendor/katex/katex.mjs"
       }
     }
   </script>
@@ -23,7 +25,7 @@
   <div id="app" class="app" data-mode="boot">
     <header class="hdr" id="hdr"></header>
     <div class="maint-bar" id="maint-bar" hidden></div>
-    <div class="statusbar" id="statusbar" role="status" aria-live="off"></div>
+    <div class="statusbar" id="statusbar" role="status" aria-live="off" hidden></div>
     <div class="workspace" id="workspace">
       <nav class="rail" id="rail" aria-label="实验步骤"></nav>
       <main class="center" id="center">
@@ -33,8 +35,6 @@
       </main>
       <aside class="panel" id="panel" aria-label="参数与说明"></aside>
     </div>
-    <footer class="msgbar" id="msgbar"></footer>
-    <div class="log-drawer" id="log-drawer" hidden></div>
     <div class="toasts" id="toasts" aria-live="polite"></div>
     <div class="modal-root" id="modal-root"></div>
     <div class="boot" id="boot">

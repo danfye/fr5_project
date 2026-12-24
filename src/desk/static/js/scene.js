@@ -9,14 +9,14 @@ import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
-import { h, icon, clear, segmented, mathText } from "./ui.js";
+import { h, icon, clear, segmented } from "./ui.js";
 
 const J6_TO_FLANGE_M = 0.100; // fr5lab.model.J6_TO_FLANGE_MM
 const TRACE_STYLE = {
   theory: { color: 0x18212f, width: 2.2, dashed: true, dash: 0.010, gap: 0.007, label: "理论" },
   simulation: { color: 0x0072b2, width: 3.0, dashed: false, label: "仿真" },
   measured: { color: 0xd55e00, width: 3.0, dashed: true, dash: 0.018, gap: 0.008, label: "实测" },
-  ghost: { color: 0x1f3a5f, width: 2.4, dashed: true, dash: 0.012, gap: 0.008, label: "工况路径" },
+  ghost: { color: 0x1f3a5f, width: 2.4, dashed: true, dash: 0.012, gap: 0.008, label: "J4 路径" },
 };
 const AXIS_COLORS = { x: 0xc8483e, y: 0x2e8b57, z: 0x2f62b3 };
 const JOINT_AXIS = 0x5b6b82;
@@ -53,7 +53,7 @@ export class Scene3D {
     this.labels = [];
     this.traces = {};
     this.traceVisible = { theory: true, simulation: true, measured: true, ghost: true };
-    this.layerVisible = { frame: true, axes: true, j4: true };
+    this.layerVisible = { frame: true, axes: true };
     this.activeJoints = new Set();
     this.view = "iso";
     this.follow = false;
@@ -81,8 +81,7 @@ export class Scene3D {
     this.layers = h("div.vp-layers");
     this.foot = h("div.vp-foot", { hidden: true });
     this.note = h("div.vp-note", { hidden: true });
-    this.caption = h("div.vp-caption");
-    this.stage.append(this.canvasHost, this.labelLayer, this.toolbar, this.layers, this.caption, this.note);
+    this.stage.append(this.canvasHost, this.labelLayer, this.toolbar, this.layers, this.note);
     c.append(this.stage, this.foot);
     this.renderToolbar();
     this.renderLayers();
@@ -94,8 +93,8 @@ export class Scene3D {
       segmented(VIEWS, this.follow ? null : this.view, (value) => this.setView(value), { size: "sm" }),
       h("button.vp-toggle", {
         type: "button", "aria-pressed": String(this.follow), class: this.follow ? "is-on" : "",
-        title: "相机跟随 J4 点", on: { click: () => this.setFollow(!this.follow) },
-      }, icon("target", 15), h("span", "跟随 J4")),
+        on: { click: () => this.setFollow(!this.follow) },
+      }, "跟随 J4"),
     );
   }
 
@@ -113,10 +112,7 @@ export class Scene3D {
     const parts = [
       toggle("frame", "坐标系", h("span.sw.sw-frame", icon("axes", 13)), "layer"),
       toggle("axes", "关节轴", line("sw-axis"), "layer"),
-      toggle("j4", "J4", h("span.sw.sw-j4"), "layer"),
     ];
-    const traces = Object.keys(this.traces).filter((k) => this.traces[k]);
-    if (traces.length) parts.push(h("span.vp-sep"));
     for (const key of ["ghost", "theory", "simulation", "measured"]) {
       if (this.traces[key]) parts.push(toggle(key, TRACE_STYLE[key].label, line(`sw-${key}`), "trace"));
     }
@@ -146,11 +142,6 @@ export class Scene3D {
     else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     this.dirty = true;
-  }
-
-  setCaption(text) {
-    clear(this.caption).append(mathText(text || ""));
-    this.caption.hidden = !text;
   }
 
   // ------------------------------------------------------------------ scene graph
@@ -187,7 +178,7 @@ export class Scene3D {
       this.note.hidden = false;
       this.note.append(h("div.vp-note-card", icon("cube", 22),
         h("div", h("div.vp-note-title", "三维视图不可用"),
-          h("div.vp-note-text", "此电脑的图形环境不支持 WebGL 2。模型数据已载入，其余功能不受影响。"))));
+          h("div.vp-note-text", "这台电脑的显卡不支持三维显示，其他功能不受影响。"))));
     }
 
     this.controls = new OrbitControls(this.camera, this.renderer ? this.renderer.domElement : this.canvasHost);
@@ -357,7 +348,7 @@ export class Scene3D {
       this.note.hidden = false;
       clear(this.note);
       this.note.append(h("div.vp-note-card", icon("warning", 20),
-        h("div", h("div.vp-note-title", "部分模型未能载入"), h("div.vp-note-text", `${failures} 个网格文件读取失败。`))));
+        h("div", h("div.vp-note-title", "机械臂模型没有完整载入"), h("div.vp-note-text", "请重新打开软件。"))));
     }
     this.start();
   }
@@ -409,6 +400,7 @@ export class Scene3D {
       link.add(line);
       this.axisLines.push(line);
       // J1 is labelled at the base (its upper end would sit on the upper arm), the others at the axis tip.
+      if (i === 3) return;    // J4 carries the 给定点 label below
       const tip = i === 0 ? o.clone().addScaledVector(d, -0.09) : o.clone().addScaledVector(d, 0.145);
       this.addLabel(axis.joint, () => tip.clone().applyMatrix4(link.matrixWorld), "lbl-joint", () => this.layerVisible.axes,
         { joint: i, offset: i === 0 ? [-30, 0] : [0, 0] });
@@ -429,7 +421,7 @@ export class Scene3D {
       marker.position.copy(local);
       this.links[3].add(marker);
       this.j4Marker = marker;
-      this.addLabel("给定点 J4", () => this.j4World(), "lbl-j4", () => this.layerVisible.j4, { priority: 0, offset: [50, -22], leader: true });
+      this.addLabel("给定点 J4", () => this.j4World(), "lbl-j4", null, { priority: 0, offset: [50, -22], leader: true });
     }
 
     // Force sensor D82 × 28 mm on the flange (child7), as in docs/figures/make_formal_figures.py.
@@ -774,7 +766,6 @@ export class Scene3D {
     this.layerVisible[key] = on;
     if (key === "frame" && this.frameGroup) this.frameGroup.visible = on;
     if (key === "axes") for (const line of this.axisLines || []) line.visible = on;
-    if (key === "j4" && this.j4Marker) this.j4Marker.visible = on;
     this.renderLayers();
     this.dirty = true;
   }

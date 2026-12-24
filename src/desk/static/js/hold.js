@@ -17,8 +17,9 @@ export class HoldButton {
     this.send = send;
     this.onChange = onChange;
     this.label = label;
-    this.subText = "请先上膛";
+    this.subText = "";
     this.armed = false;
+    this.stopping = false;
     this.held = false;
     this.pointerId = null;
     this.timer = null;
@@ -36,7 +37,6 @@ export class HoldButton {
     this.sub = h("span.hold-sub", this.subText);
     this.node = h("button.hold", {
       type: "button", disabled: true, "aria-disabled": "true",
-      title: "按住时机械臂运动，松开即减速停止（不支持键盘）",
     }, this.ring, h("span.hold-text", this.title, this.sub));
 
     this.node.addEventListener("pointerdown", (e) => this.down(e));
@@ -56,8 +56,10 @@ export class HoldButton {
     document.addEventListener("visibilitychange", this.onVisibility);
   }
 
-  setArmed(armed, subText) {
+  /** `stopping` only chooses the words while the button is held: the arm is still slowing down. */
+  setArmed(armed, subText, stopping = false) {
     this.armed = !!armed;
+    this.stopping = !!stopping;
     this.node.disabled = !this.armed && !this.held;
     this.node.setAttribute("aria-disabled", String(!this.armed));
     this.node.classList.toggle("is-armed", this.armed);
@@ -69,8 +71,10 @@ export class HoldButton {
   }
 
   renderHeld() {
-    this.title.textContent = this.armed ? "正在运行" : "本段已结束";
-    this.sub.textContent = this.armed ? "松开即减速停止" : "可以松开按钮";
+    const [title, sub] = this.stopping ? ["正在停止", "请等机械臂停稳"]
+      : this.armed ? ["正在运行", "松开就停止"] : ["已结束", "可以松开按钮"];
+    this.title.textContent = title;
+    this.sub.textContent = sub;
   }
 
   /** fraction in [0, 1] for a known duration; null for an indeterminate phase (MoveJ). */

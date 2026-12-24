@@ -40,22 +40,22 @@ class GatingTest(unittest.TestCase):
 
     def test_real_needs_the_simulation_of_this_condition(self):
         inputs = gating.Inputs(**{**ALL_BEFORE_REAL, "simulation_done": False})
-        self.assertEqual(states(inputs)["real"], ("locked", "请先完成本工况的仿真"))
+        self.assertEqual(states(inputs)["real"], ("locked", "请先完成仿真"))
         inputs = gating.Inputs(**ALL_BEFORE_REAL, simulation_collision="child3 与 base")
         self.assertEqual(states(inputs)["real"], ("locked", "仿真发现碰撞：child3 与 base"))
         inputs = gating.Inputs(**ALL_BEFORE_REAL, robot_enabled=False)
-        self.assertEqual(states(inputs)["real"], ("locked", "本机没有连接实机"))
+        self.assertEqual(states(inputs)["real"], ("locked", "这台电脑没有连接机械臂"))
         self.assertEqual(states(gating.Inputs(**ALL_BEFORE_REAL))["real"], ("available", ""))
 
     def test_red_status_blocks_arming_not_the_step(self):
-        inputs = gating.Inputs(**ALL_BEFORE_REAL, robot_problems=("实时数据中断（150 ms）", "急停已按下"))
+        inputs = gating.Inputs(**ALL_BEFORE_REAL, robot_problems=("实时数据中断", "急停已按下"))
         self.assertEqual(states(inputs)["real"], ("available", ""))
-        self.assertEqual(gating.arming_reason(inputs), "实时数据中断（150 ms）；急停已按下")
+        self.assertEqual(gating.arming_reason(inputs), "实时数据中断；急停已按下")
         self.assertIsNone(gating.arming_reason(gating.Inputs(**ALL_BEFORE_REAL)))
 
     def test_compare_and_report(self):
         inputs = gating.Inputs(**ALL_BEFORE_REAL)
-        self.assertEqual(states(inputs)["compare"], ("locked", "还差 1 次运行"))
+        self.assertEqual(states(inputs)["compare"], ("locked", "还差 1 次完整的实机运行"))
         inputs = gating.Inputs(**ALL_BEFORE_REAL, completed_runs=1)
         self.assertEqual(states(inputs)["compare"][0], "available")
         self.assertEqual(states(inputs)["report"], ("locked", "请填写误差分析"))

@@ -99,11 +99,12 @@ def series(session: Session) -> Dict[str, object]:
         raise ValueError("请先生成对照")
     run = _run(session, stored["run"])
     theory = kinematics.theory_table(session)
-    others = []
+    others, numbers = [], []
     for other in session.real_runs():
         if other["outcome"] == "completed" and other["index"] != run["index"]:
             table = kinematics.measured_table(session.directory / other["dir"])
             if table is not None:
                 others.append(table)
+                numbers.append(other["index"])
     measured = kinematics.measured_table(session.directory / run["dir"])
-    return kinematics.curves(theory, kinematics.simulation_table(session), [measured], others)
+    return {**kinematics.curves(theory, kinematics.simulation_table(session), [measured], others), "other_runs": numbers}

@@ -33,20 +33,21 @@ class Field:
 
 
 FIELDS: Tuple[Field, ...] = (
-    Field("station.id", "工位号", "text", "", help="会话记录的目录名使用，学生界面不显示；只用字母、数字、连字符"),
-    Field("station.name", "显示名", "text", ""),
-    Field("station.institution", "报告单位行", "text", "", help="报告封面的单位，留空则不印"),
-    Field("robot.enabled", "接实机", "bool", False, help="关闭时实机步骤锁住（备课电脑）"),
-    Field("robot.ip", "控制器地址", "text", "", help="接实机时必填；环境变量 FR5_ROBOT_IP 优先"),
+    Field("station.id", "实验台编号", "text", "", help="实验数据文件夹的名称，只用字母、数字和连字符"),
+    Field("station.institution", "单位名称", "text", "", help="印在报告标题下方，留空则不印"),
+    Field("robot.enabled", "连接机械臂", "bool", False, help="没有机械臂的电脑不要启用"),
+    Field("robot.ip", "控制器地址", "text", "", help="启用机械臂时必填"),
     Field("robot.global_speed", "全局速度", "number", 30, "%", minimum=1, maximum=100),
-    Field("robot.move_speed", "MoveJ 速度上限", "number", 20, "%", minimum=1, maximum=100),
-    Field("robot.restore_manual_on_exit", "退出时切回手动并去使能", "bool", True),
-    Field("motion.beat_timeout_ms", "页面心跳超时", "number", 200, "ms", minimum=100, maximum=1000),
-    Field("motion.shell_timeout_ms", "外壳心跳超时", "number", 300, "ms", minimum=150, maximum=2000),
-    Field("motion.stop_accel_deg_s2", "受控停止减速度", "number", 500, "°/s²", minimum=100,
+    Field("robot.move_speed", "移到起点的速度上限", "number", 20, "%", minimum=1, maximum=100),
+    Field("robot.restore_manual_on_exit", "退出时切回手动模式并去使能", "bool", True),
+    Field("motion.beat_timeout_ms", "界面无响应的停止时间", "number", 200, "ms", minimum=100, maximum=1000,
+          help="运行时软件界面超过这段时间没有响应，机械臂就停止"),
+    Field("motion.shell_timeout_ms", "窗口无响应的停止时间", "number", 300, "ms", minimum=150, maximum=2000,
+          help="运行时软件窗口超过这段时间没有响应，机械臂就停止"),
+    Field("motion.stop_accel_deg_s2", "停止时的减速度", "number", 500, "°/s²", minimum=100,
           maximum=robot_config.MAX_SERVO_ACCEL_DEG_S2),
-    Field("motion.stop_ramp_min_s", "最短停止斜坡", "number", 0.1, "s", minimum=0.05, maximum=1.0),
-    Field("server.control_port", "控制站点端口", "number", config.DEFAULT_CONTROL_PORT, minimum=1024, maximum=65535),
+    Field("motion.stop_ramp_min_s", "停止时的最短减速时间", "number", 0.1, "s", minimum=0.05, maximum=1.0),
+    Field("server.control_port", "软件端口", "number", config.DEFAULT_CONTROL_PORT, minimum=1024, maximum=65535),
 )
 FIELD_BY_KEY = {item.key: item for item in FIELDS}
 
@@ -67,10 +68,6 @@ class Station:
         return str(self.get("station.id")) or "未配置"
 
     @property
-    def name(self) -> str:
-        return str(self.get("station.name")) or "未配置工位"
-
-    @property
     def robot_enabled(self) -> bool:
         """Real-arm steps are allowed only with a valid file that enables the robot."""
         return self.exists and not self.problems and bool(self.get("robot.enabled"))
@@ -84,7 +81,7 @@ class Station:
         return int(self.get("server.control_port"))
 
     def summary(self) -> Dict[str, object]:
-        return {"id": self.id, "name": self.name, "robot_enabled": self.robot_enabled,
+        return {"id": self.id, "robot_enabled": self.robot_enabled,
                 "problems": list(self.problems), "config_path": str(self.path), "exists": self.exists,
                 "institution": str(self.get("station.institution") or "")}
 
@@ -121,12 +118,12 @@ def validate(values: Dict[str, object]) -> Tuple[Dict[str, object], List[str]]:
         cleaned[item.key] = value
     station_id = str(cleaned.get("station.id", ""))
     if not station_id:
-        problems.append("缺少工位号（station.id）")
+        problems.append("缺少实验台编号（station.id）")
     elif not all(ch.isalnum() or ch == "-" for ch in station_id):
-        problems.append("工位号（station.id）只能用字母、数字和连字符")
+        problems.append("实验台编号（station.id）只能用字母、数字和连字符")
     ip = str(cleaned.get("robot.ip", ""))
     if cleaned.get("robot.enabled") and (not ip or ip.startswith("<")):
-        problems.append("接实机时必须填写控制器地址（robot.ip）")
+        problems.append("启用机械臂时必须填写控制器地址（robot.ip）")
     return cleaned, problems
 
 
@@ -134,13 +131,13 @@ def load(path: Optional[Path] = None) -> Station:
     path = Path(path) if path is not None else config.station_path()
     if not path.is_file():
         return Station({}, path, exists=False,
-                       problems=[f"没有工位配置文件 {path}，请在维护模式中填写（模板 src/desk/station.example.toml）"])
+                       problems=[f"还没有参数文件 {path}，请填写后保存"])
     raw = path.read_bytes()
     try:
         data = tomllib.loads(raw.decode("utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         return Station({}, path, exists=True, sha256=hashlib.sha256(raw).hexdigest(),
-                       problems=[f"工位配置无法解析：{error}"])
+                       problems=[f"参数文件无法读取：{error}"])
     values, problems = validate(_flatten(data))
     return Station(values, path, exists=True, sha256=hashlib.sha256(raw).hexdigest(), problems=problems)
 

@@ -67,13 +67,13 @@ def _specific_reason(key: str, inputs: Inputs) -> Optional[str]:
         return f"还有 {inputs.handcalc_remaining} 项手算未完成"
     if key == "real":
         if not inputs.simulation_done:
-            return "请先完成本工况的仿真"
+            return "请先完成仿真"
         if inputs.simulation_collision:
             return f"仿真发现碰撞：{inputs.simulation_collision}"
         if not inputs.robot_enabled:
-            return "本机没有连接实机"
+            return "这台电脑没有连接机械臂"
     if key == "compare" and inputs.completed_runs < inputs.runs_required:
-        return f"还差 {inputs.runs_required - inputs.completed_runs} 次运行"
+        return f"还差 {inputs.runs_required - inputs.completed_runs} 次完整的实机运行"
     if key == "report" and not inputs.analysis_done:
         return "请填写误差分析"
     return None
@@ -116,7 +116,7 @@ def evaluate(inputs: Inputs, current: Optional[str] = None) -> List[Dict[str, ob
 def arming_reason(inputs: Inputs) -> Optional[str]:
     """Why the arm may not be armed although the real step is open: the red status items.
 
-    They do not lock the step itself, because "准备实机" on that step is what reconnects 20004.
+    They do not lock the step itself, because 「连接机械臂」 on that step is what reconnects 20004.
     """
     return "；".join(inputs.robot_problems) or None
 

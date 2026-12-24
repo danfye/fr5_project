@@ -4,10 +4,13 @@
 // dotted); error panels on a log axis.
 
 import uPlot from "uplot";
-import { h, clear, num, sci, mathText } from "./ui.js";
+import { h, clear, num, sci } from "./ui.js";
 
-const FONT = '12px "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif';
-const LABEL_FONT = '500 12px "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif';
+/** Axis text follows the caption size of the stylesheet (larger on large screens). */
+function axisFont(weight = "") {
+  const css = getComputedStyle(document.documentElement);
+  return `${weight} ${css.getPropertyValue("--fs-caption").trim() || "12px"} ${css.getPropertyValue("--font").trim() || "sans-serif"}`.trim();
+}
 // Joint hues kept apart from the status colours (navy primary, green ok, amber warning, red
 // danger) and from the theory/simulation/measured encoding; joints that do not move are grey.
 export const JOINT_COLORS = ["#7B3FA0", "#0E7C86", "#B03A7A", "#4E5BB8", "#7A6A1E", "#6D4C41"];
@@ -24,7 +27,7 @@ export const STYLES = {
   measured: { stroke: "#D55E00", width: 1.8, dash: [10, 5], marker: "square", phase: 0.75 },
   live: { stroke: "#D55E00", width: 2, dash: [12, 5], marker: null },
   raw: { stroke: "rgba(213,94,0,0.35)", width: 1, dash: null, marker: null },
-  other: { stroke: "rgba(213,94,0,0.28)", width: 1.2, dash: [10, 5], marker: null },
+  other: { stroke: "rgba(213,94,0,0.5)", width: 1.2, dash: [10, 5], marker: null },
   ghost: { stroke: "#1F3A5F", width: 1.6, dash: [6, 4], marker: null },
 };
 
@@ -202,8 +205,8 @@ function axisValues(u, splits) {
 function baseAxis(label, extra = {}) {
   return {
     stroke: "#4A5566",
-    font: FONT,
-    labelFont: LABEL_FONT,
+    font: axisFont(),
+    labelFont: axisFont("500"),
     label,
     labelGap: 2,
     grid: { stroke: "#E3E8EE", width: 1, dash: [2, 3] },
@@ -217,7 +220,7 @@ function baseAxis(label, extra = {}) {
 /**
  * lineChart(id, container, {x, series:[{label, values, style, color, unit}], yLabel,
  *   xLabel, log, thresholds:[{value, kind:"meas"|"sim", label}], sync, markers,
- *   legendExtra, onPick(t), empty})
+ *   onPick(t), empty})
  */
 export function lineChart(id, container, opts) {
   registry.get(id)?.destroy();
@@ -275,11 +278,12 @@ export function lineChart(id, container, opts) {
     ? s.values.map((v) => (v == null || !Number.isFinite(v) ? null : v > 0 ? v : floor))
     : s.values))];
   handle.raw = series.map((s) => s.values);
+  const minWidth = opts.yWidth ?? 48;    // panels one above the other pass the same width to line up
   const yAxis = baseAxis(opts.yLabel, {
     size: (u, values) => {
       if (!values) return 56;
       const longest = values.reduce((m, v) => Math.max(m, v ? String(v).length : 0), 0);
-      return Math.max(48, longest * 7.5 + 22);
+      return Math.max(minWidth, longest * 7.5 + 22);
     },
     labelSize: 18,
   });
@@ -444,7 +448,6 @@ function buildLegend(node, series, opts, handle, thresholds = []) {
     items.append(h("span.lg-item.lg-static", thresholdSwatch(t.kind), h("span.lg-label", t.label || "判据")));
   }
   node.append(items);
-  if (opts.legendExtra) node.append(h("div.lg-extra", mathText(opts.legendExtra)));
 }
 
 function updateLegendValues(u, handle) {

@@ -16,11 +16,11 @@ import sys
 import time
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from fr5desk import config
+from fr5desk import config, words
 from fr5desk.records import Session
 from fr5lab import frames, tolerance
 from fr5lab.data import KinematicsTable, read_kinematics_csv
@@ -56,26 +56,31 @@ MAX_POINTS = 400
 POSE_STRIDE = 4
 POINT = "J4"
 _MINUS = re.compile(r"(?<![\w.])-(?=\d)")    # hyphen before a number -> U+2212 for display
+BLANK = {"", "—", "-"}               # empty cells of the guide tables
 MESH_COLORS = {"base": "#7d8794", "child7": "#9aa3ad"}
 MESH_COLOR = "#c9ced5"
 
+# Shown on step 1. $…$ is an inline LaTeX formula, a paragraph in $$…$$ a formula on its own line;
+# symbols as in the guide §4.2 (k_i is the unit vector of joint axis i).
 INTRO = [
-    "本实验以机械臂上的给定点 J4（第 4 关节中心）为研究对象：先确定 J4 在基坐标系中的位置，"
-    "再用刚体运动的矢量分析法（基点法）计算单关节转动和多关节同步转动时 J4 的速度与加速度。",
-    "第 i 个关节以角速度 q̇ᵢ 绕单位轴 eᵢ 转动时，对 J4 的速度贡献为 q̇ᵢ eᵢ × (p_J4 − p_Ji)，J4 的速度等于各关节贡献的矢量和。"
-    "单关节转动时加速度分为切向项 ε × r 与法向项 ω × (ω × r)；多关节同步转动时还含耦合项。",
-    "理论结果再与仿真和实机测量对照。实机只在按住「运行」时运动，松开即受控停止；急停按钮始终有效。",
+    "机械臂上的给定点 J4 是第 4 关节的中心。J1、J2、J3 转动时 J4 随之运动，它的速度和加速度可以用基点法求出。",
+    r"第 $i$ 个关节以角速度 $\dot q_i$ 绕单位轴 $\mathbf k_i$ 转动，使 J4 获得速度",
+    r"$$\mathbf v_i=\dot q_i\,\mathbf k_i\times\mathbf r_i,\qquad \mathbf r_i=\mathbf p_{J_4}-\mathbf p_{J_i}$$",
+    "J4 的速度等于各关节产生的速度的矢量和。只有一个关节转动时，加速度由切向和法向两项组成：",
+    r"$$\mathbf a=\boldsymbol\varepsilon\times\mathbf r+\boldsymbol\omega\times(\boldsymbol\omega\times\mathbf r)$$",
+    "几个关节同时转动时，还要加上各关节相互影响产生的加速度。",
 ]
 QUIZ = [
-    {"key": "q1", "text": "关节 i 以角速度 q̇ᵢ 绕单位轴 eᵢ 转动，它对 J4 的速度贡献是：",
-     "options": [{"key": "a", "text": "q̇ᵢ eᵢ × (p_J4 − p_Ji)"}, {"key": "b", "text": "q̇ᵢ (p_J4 − p_Ji) × eᵢ"},
-                 {"key": "c", "text": "q̇ᵢ |p_J4 − p_Ji|，方向沿 eᵢ"}], "answer": "a"},
-    {"key": "q2", "text": "单关节匀速转动（角加速度为零）时，J4 的加速度：",
-     "options": [{"key": "a", "text": "为零"}, {"key": "b", "text": "只有法向项 ω × (ω × r)，指向转轴"},
-                 {"key": "c", "text": "只有切向项 ε × r"}], "answer": "b"},
-    {"key": "q3", "text": "实测曲线与理论曲线对照前要先做什么？",
-     "options": [{"key": "a", "text": "按估计的滞后（约 70 ms）对齐时间"}, {"key": "b", "text": "把实测曲线放大到与理论同峰值"},
-                 {"key": "c", "text": "什么都不用做"}], "answer": "a"},
+    {"key": "q1", "text": r"关节 $i$ 以角速度 $\dot q_i$ 绕单位轴 $\mathbf k_i$ 转动，J4 因此获得的速度是",
+     "options": [{"key": "a", "text": r"$\dot q_i\,\mathbf k_i\times(\mathbf p_{J_4}-\mathbf p_{J_i})$"},
+                 {"key": "b", "text": r"$\dot q_i\,(\mathbf p_{J_4}-\mathbf p_{J_i})\times\mathbf k_i$"},
+                 {"key": "c", "text": r"$\dot q_i\,|\mathbf p_{J_4}-\mathbf p_{J_i}|$，方向沿 $\mathbf k_i$"}], "answer": "a"},
+    {"key": "q2", "text": "只有一个关节匀速转动时，J4 的加速度",
+     "options": [{"key": "a", "text": "为零"}, {"key": "b", "text": "只有法向项，指向转轴"},
+                 {"key": "c", "text": "只有切向项"}], "answer": "b"},
+    {"key": "q3", "text": "实测曲线比理论曲线晚一小段时间，计算误差之前应当",
+     "options": [{"key": "a", "text": "先按滞后时间把两条曲线对齐"}, {"key": "b", "text": "把实测曲线放大到与理论曲线峰值相同"},
+                 {"key": "c", "text": "不作处理，直接相减"}], "answer": "a"},
 ]
 
 
@@ -182,6 +187,7 @@ def prepare_payload(session: Optional[Session]) -> Dict[str, object]:
     stored = session.data.get("quiz") if session else None
     public = [{key: value for key, value in item.items() if key != "answer"} for item in QUIZ]
     return {"intro": INTRO, "questions": public, "answers": stored["answers"] if stored else None,
+            "solutions": {item["key"]: item["answer"] for item in QUIZ} if stored else None,
             "correct": stored["correct"] if stored else None}
 
 
@@ -206,9 +212,9 @@ def collision_screen(trajectory: JointTrajectory) -> Dict[str, object]:
     for index in range(0, len(trajectory.q_deg), COLLISION_STRIDE):
         hit = checker.check(list(trajectory.q_deg[index]))
         if hit:
-            return {"ok": False, "message": f"t = {trajectory.time_s[index]:.2f} s 时 {hit[0]} 与 {hit[1]} 的包围盒重叠",
-                    "time_s": float(trajectory.time_s[index])}
-    return {"ok": True, "message": f"包围盒碰撞筛查通过（间隙 {COLLISION_CLEARANCE_M * 1000:g} mm）"}
+            return {"ok": False, "message": f"运动到 {trajectory.time_s[index]:.2f} s 时机械臂会发生碰撞",
+                    "time_s": float(trajectory.time_s[index]), "parts": [str(hit[0]), str(hit[1])]}
+    return {"ok": True, "message": "没有碰撞"}
 
 
 def planned(session: Session, fingerprint: Optional[str] = None) -> Optional[presets.Planned]:
@@ -367,6 +373,25 @@ def run_theory(session: Session) -> None:
     session.complete_step("theory", fingerprint)
 
 
+# Rows and notes of the guide tables that only say something once platform values stand beside the theory.
+PLATFORM_ROW = "坐标系与单位核对"
+PLATFORM_NOTE = "误差 = 平台值"
+
+
+def _filled(columns: List[str], rows: List[List[str]]) -> Tuple[List[str], List[List[str]]]:
+    """Drop the guide-table columns the platform leaves empty, and rows with nothing but a label
+    (and unit); a lone "-" becomes "—"."""
+    rows = [["—" if str(cell).strip() == "-" else str(cell) for cell in row] for row in rows]
+    keep = [index for index in range(len(columns))
+            if index == 0 or any(row[index].strip() not in BLANK for row in rows)]
+    label_columns = {0} | {index for index in keep if columns[index] == "单位"}
+    rows = [[row[index] for index in keep] for row in rows]
+    columns = [columns[index] for index in keep]
+    rows = [row for row in rows if any(cell.strip() not in BLANK
+                                       for position, cell in enumerate(row) if keep[position] not in label_columns)]
+    return columns, rows
+
+
 def theory_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
     if session is None or session.fingerprint is None:
         return None
@@ -378,10 +403,13 @@ def theory_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
     index = question.index if question else None
     tables = build_tables(item.trajectory, index if index is not None else 0, POINT) if item and item.ok else []
     markdown = theory_dir(session) / TABLES_MARKDOWN
-    return {**stored,
-            "tables": [{"title": f"表 {table.number} {table.title}", "columns": table.header,
-                        "rows": [[_MINUS.sub("−", str(cell)) for cell in row] for row in table.rows],
-                        "notes": table.notes} for table in tables],
+    shown = []
+    for table in tables:
+        columns, rows = _filled(table.header, [row for row in table.rows if row[0] != PLATFORM_ROW])
+        shown.append({"title": f"表 {table.number} {table.title}", "columns": columns,
+                      "rows": [[_MINUS.sub("−", cell) for cell in row] for row in rows],
+                      "notes": [note for note in table.notes if not note.startswith(PLATFORM_NOTE)]})
+    return {**stored, "tables": shown, "tables_time_s": question.time_s if question else None,
             "tables_md": markdown.read_text(encoding="utf-8") if markdown.is_file() else ""}
 
 
@@ -423,11 +451,12 @@ def run_simulation(session: Session, fingerprint: str, progress: Callable[[Dict[
     except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as error:
         log.warning("Chrono 不可用（%s），改用基点法预览", error)
         engine = "基点法预览"
-        message = "仿真暂不可用，下面是理论预览，不参与判定"
+        message = "仿真暂时不能用，没有与理论结果比较"
         simulation = joint_center_table(item.trajectory)
     theory = theory_table(session, fingerprint)
+    preview = engine != "Chrono 8"
     judgements = []
-    for quantity in ("position", "velocity", "acceleration"):
+    for quantity in () if preview else ("position", "velocity", "acceleration"):    # theory against itself says nothing
         data = three_way_plots.three_way(theory, quantity, POINT, simulation)
         if data is not None and data.simulation is not None:
             judgements.append(data.judgements()["simulation"].as_dict())
@@ -436,9 +465,9 @@ def run_simulation(session: Session, fingerprint: str, progress: Callable[[Dict[
     session.update_progress(fingerprint=fingerprint,
                             simulation={"state": "done", "engine": engine, "progress": 1.0, "elapsed_s": elapsed,
                                         "message": message, "judgements": judgements, "collision": collision,
-                                        "preview": engine != "Chrono 8"})
+                                        "preview": preview})
     session.event("simulation", engine=engine, elapsed_s=round(elapsed, 2), collision=collision["ok"],
-                  passed=all(j["passed"] for j in judgements))
+                  passed=None if preview else all(j["passed"] for j in judgements))
     if collision["ok"]:
         session.complete_step("simulation", fingerprint)
     progress({"task": "simulation", "fraction": 1.0, "message": message})
@@ -551,7 +580,7 @@ def finish_run(session: Session, fingerprint: str, record) -> Dict[str, object]:
         "index": len(session.real_runs(fingerprint)) + 1,
         "dir": session.relative(run_dir),
         "outcome": record.outcome if not message else "failed",
-        "reason": record.reason + (f"；{message}" if message else ""),
+        "reason": words.plain(record.reason + (f"；{message}" if message else "")),
         "started_at": stop.get("started_at") or time.strftime("%H:%M:%S"),
         "duration_s": duration,
         "points": len(record.send_times),
@@ -560,7 +589,7 @@ def finish_run(session: Session, fingerprint: str, record) -> Dict[str, object]:
     }
     session.add_run(summary, fingerprint)
     session.event("run_finished", condition=fingerprint, index=summary["index"], outcome=summary["outcome"],
-                  reason=summary["reason"], lag_ms=lag_ms)
+                  reason=record.reason + (f"；{message}" if message else ""), lag_ms=lag_ms)
     if completed_runs(session, fingerprint) >= 1:
         session.complete_step("real", fingerprint)
     return summary

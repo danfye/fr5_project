@@ -14,6 +14,7 @@ import hmac
 import importlib.metadata
 import itertools
 import json
+import logging
 import platform
 import subprocess
 import sys
@@ -25,7 +26,7 @@ from typing import Callable, Dict, List, Optional
 import numpy as np
 from aiohttp import WSMsgType, web
 
-from fr5desk import compare, config, gating, kinematics, report, station as station_module
+from fr5desk import compare, config, gating, kinematics, report, station as station_module, words
 from fr5desk.records import Session
 from fr5desk.station import Station
 from fr5lab import frames
@@ -40,8 +41,9 @@ REJECTED_CODE = 4001
 ZERO_RATES = (0.0,) * 6
 # The tables of fr5lab.robot.arm, which needs the vendor SDK; the backend also runs without it.
 MODE_NAMES = {0: "自动", 1: "手动"}
-ROBOT_STATE_NAMES = {1: "停止", 2: "运行", 3: "暂停", 4: "拖动"}
 REAL_IDLE = {"connected": False, "reasons": [], "needs_enable": None, "needs_auto": None, "start_reached": False}
+
+log = logging.getLogger(__name__)
 
 
 def _chrono_available() -> bool:
@@ -113,15 +115,12 @@ class DeskApp:
         reader = raw.get("reader") or {}
         problems = []
         if reader.get("layout_mismatch"):
-            problems.append("实时数据格式与控制器版本不符，请联系教师")
+            problems.append("实时数据格式与控制器版本不符，请告诉老师")
         elif reader.get("age_ms") is not None and not reader.get("ok"):
-            problems.append(f"实时数据中断（{reader['age_ms']:.0f} ms）")
+            problems.append(words.STREAM_LOST)
         elif not reader.get("ok"):
-            problems.append("没有实时数据，请检查控制器是否开机")
-        problems += [str(item) for item in raw.get("faults") or []]
-        if raw.get("estop"):
-            problems.append("急停已按下")
-        return problems
+            problems.append(words.NO_STREAM)
+        return problems + [words.plain(item) for item in raw.get("faults") or []]    # the pressed e-stop is one of them
 
     def status(self) -> Dict[str, object]:
         raw = self.raw_status()
@@ -129,38 +128,53 @@ class DeskApp:
         problems = self.robot_problems(raw)
         moving = bool(raw.get("moving"))
         needs_real = self.current_step == "real"
-        rate = reader.get("rate_hz")
-        # The student sees 正常 / 中断 / 无; the 20004 detail goes to the tooltip.
+        # The student sees one word; the 20004 detail is in the maintenance diagnostics.
         if reader.get("layout_mismatch"):
-            state20004 = ("异常", "error", "20004 帧长与 SDK 不符（SDK 与控制器版本不符）")
+            controller = ("数据异常", "error")
         elif reader.get("age_ms") is not None and not reader.get("ok"):
-            state20004 = ("中断", "error", f"20004 帧龄 {reader['age_ms']:.0f} ms")
+            controller = ("中断", "error")
         elif not reader.get("ok"):
-            state20004 = ("无", "error" if self.station.robot_enabled else "idle", str(reader.get("error") or ""))
+            controller = ("离线", "error" if self.station.robot_enabled else "idle")
         else:
-            state20004 = ("正常", "ok", f"20004 {rate or 0:.0f} Hz，帧龄 {reader['age_ms']:.0f} ms")
+            controller = ("在线", "ok")
         mode = MODE_NAMES.get(raw.get("mode"))
         enabled = raw.get("enabled")
-        faults = raw.get("faults") or []
+        faults = [words.plain(item).removeprefix("故障") for item in raw.get("faults") or [] if item != config.ESTOP_PRESSED]
         items = [
-            {"key": "state20004", "label": "实时数据", "value": state20004[0], "level": state20004[1],
-             "title": state20004[2]},
-            {"key": "command", "label": "实机", "value": "已连接" if raw.get("connected") else "未连接",
+            {"key": "state20004", "label": "控制器", "value": controller[0], "level": controller[1]},
+            {"key": "command", "label": "机械臂", "value": "已连接" if raw.get("connected") else "未连接",
              "level": "ok" if raw.get("connected") else "idle"},
             {"key": "mode", "label": "模式", "value": mode or "—",
              "level": "warn" if needs_real and mode == "手动" else ("idle" if mode is None else "ok")},
             {"key": "enable", "label": "使能", "value": "—" if enabled is None else ("已使能" if enabled else "未使能"),
              "level": "warn" if needs_real and enabled is False else ("idle" if enabled is None else "ok")},
-            {"key": "motion", "label": "运动", "value": ROBOT_STATE_NAMES.get(raw.get("robot_state"), "—"),
-             "level": "warn" if moving else "idle"},
-            {"key": "fault", "label": "故障", "value": "、".join(map(str, faults)) if faults else "无",
+            {"key": "fault", "label": "故障", "value": "、".join(faults) if faults else "无",
              "level": "error" if faults else ("ok" if reader.get("ok") else "idle")},
-            {"key": "estop", "label": "急停", "value": "是" if raw.get("estop") else ("否" if reader.get("ok") else "—"),
+            {"key": "estop", "label": "急停", "value": "已按下" if raw.get("estop") else ("未按下" if reader.get("ok") else "—"),
              "level": "error" if raw.get("estop") else ("ok" if reader.get("ok") else "idle")},
         ]
         return {"items": items, "moving": moving, "red": any(item["level"] == "error" for item in items),
                 "q_deg": raw.get("q_deg"), "phase": raw.get("phase"), "armed": raw.get("armed"),
-                "problems": problems}
+                "problems": problems, "enabled": enabled, "auto": None if raw.get("mode") is None else raw["mode"] == 0,
+                "blocking": [words.plain(item) for item in raw.get("blocking") or []] if reader.get("ok") else None}
+
+    def _readiness(self, status: Dict[str, object]) -> Dict[str, object]:
+        """The last 「连接机械臂」 result, with enable and mode as the controller reports them now."""
+        connected = bool(self.real.get("connected"))
+        reasons = dict.fromkeys(words.plain(text) for text in self.real.get("reasons") or [])
+        preflight = [text for text in reasons if text not in status["problems"]]
+        live = connected and status["enabled"] is not None and status["auto"] is not None
+        return {"connected": connected, "preflight": preflight,
+                "needs_enable": not status["enabled"] if live else self.real.get("needs_enable"),
+                "needs_auto": not status["auto"] if live else self.real.get("needs_auto")}
+
+    def _drop_settled(self, status: Dict[str, object]) -> bool:
+        """Forget what the last 「连接机械臂」 found once the live stream no longer shows it; whether anything went."""
+        found = self.real.get("reasons") or []
+        if not self.real.get("connected") or status["blocking"] is None:
+            return False
+        self.real["reasons"] = [text for text in found if words.plain(text) in status["blocking"]]
+        return len(self.real["reasons"]) < len(found)
 
     async def release_arm(self) -> None:
         """Leaving the real step, a new session or maintenance: disarm and disconnect.
@@ -251,7 +265,7 @@ class DeskApp:
         result = compare.payload(session)
         return {
             "revision": next(self._revision),
-            "app": {"name": config.APP_NAME, "subtitle": config.APP_SUBTITLE, "commit": self.commit},
+            "app": {"name": config.APP_NAME, "subtitle": config.APP_SUBTITLE},
             "station": self.station.summary(),
             "status": status,
             "maintenance": self.maintenance,
@@ -266,9 +280,8 @@ class DeskApp:
             "theory": theory,
             "simulation": simulation,
             "real": {"available": real_unlocked,
-                     "reasons": ([arming] if arming else []) if real_unlocked else [gating.reason(steps, "real")],
-                     "connected": bool(self.real.get("connected")), "preflight": list(self.real.get("reasons") or []),
-                     "needs_enable": self.real.get("needs_enable"), "needs_auto": self.real.get("needs_auto"),
+                     "reasons": (arming.split("；") if arming else []) if real_unlocked else [gating.reason(steps, "real")],
+                     **self._readiness(status),
                      "armed": status.get("armed"), "phase": phase, "runs": runs,
                      "shell_attached": self.shell_attached},
             "compare": result,
@@ -293,14 +306,17 @@ class DeskApp:
         await asyncio.to_thread(self.motion.close)
 
     async def _status_loop(self) -> None:
-        armed = None
+        shown = None
         while True:
             await asyncio.sleep(STATUS_PERIOD_S)
             if self.control_ws is not None or self.viewers:
                 status = self.status()
                 await self.push("status", status)
-                if status.get("armed") != armed:    # a job also ends without a run record (disarm, reconnect)
-                    armed = status.get("armed")
+                # What the real step shows besides the status bar. A job also ends without a run record
+                # (disarm, reconnect), and a fault, the e-stop or the pendant can change the rest at any time.
+                now = [status[key] for key in ("armed", "problems", "enabled", "auto")]
+                if self._drop_settled(status) or now != shown:
+                    shown = now
                     await self.push_state()
 
     async def _live_loop(self) -> None:
@@ -335,12 +351,15 @@ class DeskApp:
 
     async def _finish_run(self, session: Session, fingerprint: str, record) -> None:
         current = session is self.session and fingerprint == session.fingerprint
+        reason = words.plain(record.reason)
+        if reason != record.reason:
+            log.warning("%s：%s", reason, record.reason)
         if record.phase == "start":
             if current:
                 self.real["start_reached"] = record.outcome == "completed"
             session.event("start_finished", condition=fingerprint, outcome=record.outcome, reason=record.reason,
                           stop=record.stop)
-            self.note("已到达起始位形" if record.outcome == "completed" else f"移到起点中断：{record.reason}",
+            self.note("已移到起点" if record.outcome == "completed" else f"移到起点中断：{reason}",
                       "info" if record.outcome == "completed" else "warn")
         else:
             if current:
@@ -348,9 +367,9 @@ class DeskApp:
             if record.run_dir is not None:
                 summary = await asyncio.to_thread(kinematics.finish_run, session, fingerprint, record)
                 level = "info" if summary["outcome"] == "completed" else "warn"
-                self.note(f"第 {summary['index']} 次运行{'完成' if level == 'info' else '中断'}：{summary['reason']}", level)
+                self.note(f"第 {summary['index']} 次运行" + ("完成" if level == "info" else f"中断：{summary['reason']}"), level)
         if record.outcome != "completed":
-            await self.push("stopped", {"reason": record.reason, "phase": record.phase,
+            await self.push("stopped", {"reason": reason, "phase": record.phase,
                                         "k": (record.stop or {}).get("k"), "time": datetime.now().strftime("%H:%M:%S.%f")[:-3]})
         await self.push_state()
 
@@ -383,14 +402,17 @@ async def guard(request: web.Request, handler):
     if request.method == "POST":
         supplied = request.headers.get("X-FR5-Token", "")
         if not hmac.compare_digest(supplied, desk.token):
-            return _json_error(403, "缺少控制令牌（只读连接）")
+            return _json_error(403, "这个窗口只能查看，不能操作")
     try:
         response = await handler(request)
     except web.HTTPException:
         raise
     except (ValueError, KeyError, RuntimeError) as error:
-        desk.note(str(error), "warn")
-        response = _json_error(400, str(error))
+        text = words.plain(error)
+        if text != str(error):
+            log.warning("%s：%s", text, error)
+        desk.note(text, "warn")
+        response = _json_error(400, text)
     if request.method == "POST":
         await desk.push_state()
     return response
@@ -410,7 +432,7 @@ async def _body(request: web.Request) -> Dict[str, object]:
 
 def _need_session(desk: DeskApp) -> Session:
     if desk.session is None:
-        raise ValueError("请先开始会话")
+        raise ValueError("请先开始实验")
     if desk.maintenance:
         raise ValueError("维护模式中，不能进行实验")
     return desk.session
@@ -420,6 +442,12 @@ def _not_moving(desk: DeskApp) -> None:
     if desk.status()["moving"]:
         raise web.HTTPConflict(text=json.dumps({"error": "运动中不能进行此操作"}, ensure_ascii=False),
                                content_type="application/json")
+
+
+async def _compare_run(desk: DeskApp, session: Session, index: int) -> None:
+    """Theory, simulation and measured run ``index`` side by side; the comparison step opens with it."""
+    async with desk.busy_with("生成对照"):
+        await asyncio.to_thread(compare.build, session, index)
 
 
 # --- routes ------------------------------------------------------------------------------------
@@ -467,7 +495,7 @@ async def start_session(request: web.Request) -> web.Response:
     desk = _desk(request)
     _not_moving(desk)
     if desk.maintenance:
-        raise ValueError("维护模式中，不能开始会话")
+        raise ValueError("维护模式中，不能开始实验")
     body = await _body(request)
     students = [str(item).strip() for item in body.get("students", []) if str(item).strip()]
     if not students:
@@ -494,6 +522,8 @@ async def set_step(request: web.Request) -> web.Response:
     desk.require(key)
     if desk.current_step == "real" and key != "real":
         await desk.release_arm()
+    if key == "compare" and compare.payload(session) is None:
+        await _compare_run(desk, session, compare.default_run(session))
     desk.current_step = key
     session.event("step", step=key)
     return _ok(desk)
@@ -520,7 +550,7 @@ async def condition(request: web.Request) -> web.Response:
     if changed:
         await desk.release_arm()
     stored = kinematics.condition_payload(session)
-    desk.note(f"工况 {stored['preset']}：{'可用' if stored['ok'] else '不可用'}",
+    desk.note(f"已确定工况 {stored['preset']}" if stored["ok"] else f"工况 {stored['preset']} 的参数不能用",
               "info" if stored["ok"] else "warn")
     return _ok(desk)
 
@@ -564,7 +594,8 @@ async def simulation(request: web.Request) -> web.Response:
             desk.note(stored.get("message") or "仿真完成", "warn" if stored.get("preview") else "info")
         except Exception as error:
             session.update_progress(fingerprint=fingerprint, simulation={"state": "failed", "message": str(error)})
-            desk.note(f"仿真失败：{error}", "error")
+            log.exception("仿真失败")
+            desk.note("仿真没有完成", "warn")
         finally:
             desk.busy = None
             await desk.push_state()
@@ -606,7 +637,7 @@ async def real_arm(request: web.Request) -> web.Response:
     if phase not in ("start", "trajectory"):
         raise ValueError("phase 只能是 start 或 trajectory")
     if not desk.real.get("connected"):
-        raise ValueError("请先点“准备实机”")
+        raise ValueError("机械臂未连接，请先点「连接机械臂」")
     blocked = gating.arming_reason(desk.gate_inputs())
     if blocked:
         raise web.HTTPConflict(text=json.dumps({"error": blocked}, ensure_ascii=False), content_type="application/json")
@@ -616,7 +647,7 @@ async def real_arm(request: web.Request) -> web.Response:
     await asyncio.to_thread(desk.motion.arm, phase, item.trajectory, run_dir,
                             desk.run_finished_callback(session, fingerprint), epoch)
     session.event("armed", phase=phase)
-    desk.note("已上膛：按住「运行」" + ("移到起点" if phase == "start" else "执行轨迹"))
+    desk.note("准备" + ("移到起点" if phase == "start" else "执行轨迹"))
     return _ok(desk)
 
 
@@ -634,9 +665,7 @@ async def compare_select(request: web.Request) -> web.Response:
     desk = _desk(request)
     session = _need_session(desk)
     desk.require("compare")
-    index = int((await _body(request)).get("run") or compare.default_run(session) or 0)
-    async with desk.busy_with("生成对照"):
-        await asyncio.to_thread(compare.build, session, index)
+    await _compare_run(desk, session, int((await _body(request)).get("run") or compare.default_run(session) or 0))
     return _ok(desk)
 
 
@@ -649,6 +678,16 @@ async def compare_analysis(request: web.Request) -> web.Response:
     return _ok(desk)
 
 
+@routes.get("/api/e2/report/preview")
+async def report_preview(request: web.Request) -> web.Response:
+    """The report as an export would write it now, for the report step."""
+    desk = _desk(request)
+    session = _need_session(desk)
+    desk.require("report")
+    page = await asyncio.to_thread(report.render, session, desk.station)
+    return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
+
+
 @routes.post("/api/e2/report/export")
 async def report_export(request: web.Request) -> web.Response:
     desk = _desk(request)
@@ -658,9 +697,9 @@ async def report_export(request: web.Request) -> web.Response:
         stored = await asyncio.to_thread(report.export, session, desk.station)
     if desk.shell_send is not None:
         desk.shell_send({"type": "print_pdf", "url": stored["files"]["html"], "path": stored["pdf_path"]})
-        desk.note("报告已导出（HTML、数据包），PDF 生成中")
+        desk.note("报告已导出")
     else:
-        desk.note("报告已导出（HTML、数据包）；无界面运行，未生成 PDF", "warn")
+        desk.note("报告已导出，没有软件窗口时不生成 PDF", "warn")
     return _ok(desk)
 
 
@@ -709,7 +748,7 @@ async def maintenance_exit(request: web.Request) -> web.Response:
     desk.maintenance = False
     if desk.session is not None:
         desk.session.event("maintenance_exit")
-    desk.note("退出维护模式，已重新读取工位配置")
+    desk.note("退出维护模式")
     return _ok(desk)
 
 
@@ -729,8 +768,8 @@ async def maintenance_station_save(request: web.Request) -> web.Response:
     try:
         saved, backup = station_module.save(values, desk.station.path)
     except ValueError as error:
-        return _json_error(400, "工位配置未保存", problems=str(error).split("；"))
-    desk.note(f"工位配置已保存{'，旧文件备份为 ' + backup.name if backup else ''}")
+        return _json_error(400, "参数没有保存", problems=str(error).split("；"))
+    desk.note(f"参数已保存{'，旧文件备份为 ' + backup.name if backup else ''}")
     return web.json_response(station_module.form(saved), dumps=lambda d: json.dumps(d, ensure_ascii=False))
 
 
@@ -742,14 +781,13 @@ async def maintenance_station_test(request: web.Request) -> web.Response:
     reader = raw.get("reader") or {}
     lines = []
     if reader.get("layout_mismatch"):
-        lines.append("20004：帧长与 SDK 不符（SDK 与控制器版本不符）")
+        lines.append("实时数据：格式不符，SDK 与控制器的版本不一致")
     elif reader.get("ok"):
-        lines.append(f"20004：在线，约 {reader.get('rate_hz') or 0:.0f} Hz，帧龄 {reader.get('age_ms') or 0:.0f} ms，帧长一致")
+        lines.append(f"实时数据：正常，每秒 {reader.get('rate_hz') or 0:.0f} 帧，延迟 {reader.get('age_ms') or 0:.0f} ms")
     else:
-        lines.append(f"20004：无数据（{reader.get('error') or '控制器未响应'}）")
+        lines.append(f"实时数据：没有收到（{reader.get('error') or '控制器没有响应'}）")
     problems = desk.robot_problems(raw)
-    lines.append("控制器故障：无" if not raw.get("faults") else "控制器故障：" + "、".join(map(str, raw["faults"])))
-    lines.append("六维力传感器配置读取（FT_GetConfig）在实验一（M2）中加入")
+    lines.append("机械臂故障：无" if not raw.get("faults") else "机械臂故障：" + "、".join(map(str, raw["faults"])))
     return web.json_response({"ok": not problems, "lines": lines}, dumps=lambda d: json.dumps(d, ensure_ascii=False))
 
 
@@ -779,17 +817,17 @@ async def maintenance_diagnostics(request: web.Request) -> web.Response:
         {"label": "Python", "value": f"{platform.python_version()}（{sys.executable}）"},
         {"label": "aiohttp", "value": _version("aiohttp")},
         {"label": "PySide6", "value": _version("PySide6")},
-        {"label": "工位配置", "value": str(desk.station.path)},
-        {"label": "工作目录", "value": str(desk.sessions_root.parent)},
-        {"label": "控制器地址", "value": desk.station.robot_ip if desk.station.robot_enabled else "未接实机"},
-        {"label": "外壳", "value": "已连接（心跳看门狗生效）" if desk.shell_attached else "无界面运行"},
+        {"label": "参数文件", "value": str(desk.station.path)},
+        {"label": "数据文件夹", "value": str(desk.sessions_root.parent)},
+        {"label": "控制器地址", "value": desk.station.robot_ip if desk.station.robot_enabled else "未启用"},
+        {"label": "软件窗口", "value": "已连接" if desk.shell_attached else "没有窗口"},
     ]
     checks = [
         {"label": "中文字体", "ok": bool(font), "detail": font or "未找到（fc-list :lang=zh）"},
-        {"label": "Chrono 8", "ok": desk.chrono, "detail": "可用" if desk.chrono else "不可用，仿真改用基点法预览"},
-        {"label": "STL 模型", "ok": all((config.STL_DIR / f"{name}.stl").is_file() for name in STL_NAMES),
+        {"label": "仿真计算", "ok": desk.chrono, "detail": "Chrono 8 可用" if desk.chrono else "Chrono 8 不可用，仿真一步只显示理论结果"},
+        {"label": "三维模型", "ok": all((config.STL_DIR / f"{name}.stl").is_file() for name in STL_NAMES),
          "detail": str(config.STL_DIR)},
-        {"label": "工位配置", "ok": not desk.station.problems, "detail": "；".join(desk.station.problems) or "有效"},
+        {"label": "参数设置", "ok": not desk.station.problems, "detail": "；".join(desk.station.problems) or "完整"},
     ]
     return web.json_response({"rows": rows, "checks": checks}, dumps=lambda d: json.dumps(d, ensure_ascii=False))
 
@@ -815,7 +853,7 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
         supplied = str(message.get("token", "")) if message.get("type") == "auth" else ""
         if supplied and hmac.compare_digest(supplied, desk.token):
             if desk.control_ws is not None and not desk.control_ws.closed:
-                await ws.send_str(json.dumps({"type": "rejected", "data": {"reason": "已有一个控制连接（另一个窗口）"}},
+                await ws.send_str(json.dumps({"type": "rejected", "data": {"reason": "软件已在另一个窗口中打开，这里只能查看。"}},
                                              ensure_ascii=False))
                 await ws.close(code=REJECTED_CODE)
                 return ws

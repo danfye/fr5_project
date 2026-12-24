@@ -29,7 +29,6 @@ TOKEN = "test-token"
 STATION_TOML = """
 [station]
 id = "T1"
-name = "测试工位"
 institution = "测试单位"
 
 [robot]
@@ -120,11 +119,64 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         finally:
             await ws.send_json({"type": "hold", "data": {"down": False}})
 
+    async def next_state(self, ws, predicate, timeout_s=3.0):
+        """The next pushed state for which predicate(state) holds: what the page sees without asking."""
+        async def wait():
+            while True:
+                message = await ws.receive_json()
+                if message["type"] == "state" and predicate(message["data"]):
+                    return message["data"]
+        return await asyncio.wait_for(wait(), timeout_s)
+
+    async def next_status(self, ws, predicate, timeout_s=3.0):
+        async def wait():
+            while True:
+                message = await ws.receive_json()
+                if message["type"] == "status" and predicate(message["data"]):
+                    return
+        await asyncio.wait_for(wait(), timeout_s)
+
+    async def check_live_problems(self, ws):
+        """Fault, e-stop and a switch to manual reach the ready arm's page at once and block it."""
+        item = lambda state, key: next(i for i in state["status"]["items"] if i["key"] == key)
+        self.controller.main_code, self.controller.sub_code = 1, 149
+        state = await self.next_state(ws, lambda s: s["real"]["reasons"])
+        self.assertEqual(state["real"]["reasons"], ["故障代码 1-149"])
+        self.assertEqual((item(state, "fault")["value"], item(state, "fault")["level"]), ("代码 1-149", "error"))
+        self.assertEqual((await self.post("/api/e2/real/arm", {"phase": "start"}, expect=409))["error"], "故障代码 1-149")
+        self.controller.main_code = self.controller.sub_code = 0
+        self.controller.estop = 1
+        state = await self.next_state(ws, lambda s: s["real"]["reasons"] == ["急停已按下"])
+        self.assertEqual((item(state, "fault")["value"], item(state, "estop")["value"]), ("无", "已按下"))
+        self.controller.estop, self.controller.robot_mode = 0, 1
+        state = await self.next_state(ws, lambda s: s["real"]["needs_auto"])
+        self.assertEqual((state["real"]["reasons"], state["real"]["needs_enable"]), ([], False))
+        self.controller.robot_mode = 0
+        await self.next_state(ws, lambda s: not s["real"]["needs_auto"] and not s["real"]["reasons"])
+        # A connection made while the arm still moves says so, and forgets it once the arm has stopped.
+        self.controller.robot_state = 2
+        await self.next_status(ws, lambda s: s["blocking"])
+        state = await self.post("/api/e2/real/prepare")
+        self.assertEqual(state["real"]["preflight"], ["机械臂还没有停稳"])
+        self.controller.robot_state = 1
+        await self.next_state(ws, lambda s: s["real"]["connected"] and not s["real"]["preflight"])
+
+    async def check_failed_connection(self):
+        """「连接机械臂」 without a controller says what to check, not which call failed."""
+        def refuse(ip):
+            raise ConnectionRefusedError(111, "Connection refused")
+
+        connect, self.desk.motion._connect = self.desk.motion._connect, refuse
+        state = await self.post("/api/e2/real/prepare")
+        self.desk.motion._connect = connect
+        self.assertFalse(state["real"]["connected"])
+        self.assertEqual(state["real"]["preflight"], ["连不上控制器，请检查控制器是否开机、网线是否插好"])
+
     # --- tests -----------------------------------------------------------------------------------
 
     async def test_posts_need_the_token(self):
         data = await self.post("/api/session", {"group": "1", "students": ["a"]}, token="wrong", expect=403)
-        self.assertIn("令牌", data["error"])
+        self.assertEqual(data["error"], "这个窗口只能查看，不能操作")
         await self.post("/api/session", {"group": "1", "students": ["a"]}, token=None, expect=403)
         self.assertIsNone((await self.state())["session"])
 
@@ -146,9 +198,9 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.desk.motion._held)        # a viewer cannot press the run button
         await self.post("/api/session", {"group": "7", "students": ["2026001"]})
         pushed = await viewer.receive_json(timeout=5)
-        while pushed["type"] != "state":                # status pushes run at 10 Hz alongside
+        while pushed["type"] != "state" or pushed["data"]["session"] is None:   # status and arm changes come alongside
             pushed = await viewer.receive_json(timeout=5)
-        self.assertIsNotNone(pushed["data"]["session"])  # another client's POST reaches the viewer
+        self.assertEqual(pushed["data"]["session"]["students"], ["2026001"])    # another client's POST reaches the viewer
         self.assertGreater(pushed["data"]["revision"], initial["data"]["revision"])   # pages drop older snapshots
         await first.close()
         await viewer.close()
@@ -174,6 +226,7 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(data["error"])
         data = await self.post("/api/e2/condition", {"preset": "B"}, expect=409)
         self.assertEqual(data["error"], "请先完成：准备与概念")
+        self.assertEqual((await self.client.get("/api/e2/report/preview")).status, 409)
 
     async def test_files_stay_inside_the_session(self):
         await self.post("/api/session", {"group": "3", "students": ["s1"]})
@@ -183,13 +236,34 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
             response = await self.client.get(path)
             self.assertEqual(response.status, 404, path)
 
+    async def test_a_preview_instead_of_the_simulation_is_not_judged(self):
+        """Without Chrono the page shows the theory again; calling that 合格 would be wrong."""
+        from pathlib import Path
+        from unittest import mock
+        from fr5desk import kinematics, report
+
+        await self.post("/api/session", {"group": "5", "students": ["2026001"]})
+        await self.post("/api/e2/quiz", {"answers": {"q1": "a", "q2": "b", "q3": "a"}})
+        await self.post("/api/e2/condition", {"preset": "A"})
+        session = self.desk.session
+        kinematics.run_theory(session)
+        with mock.patch.object(kinematics, "CHRONO_SOLVER", Path(self.tmp.name) / "missing.py"):
+            kinematics.run_simulation(session, session.fingerprint, lambda data: None)
+        simulation = (await self.state())["simulation"]
+        self.assertEqual((simulation["state"], simulation["preview"], simulation["judgements"]), ("done", True, []))
+        section = report.render(session, self.desk.station).split("<h2>5 仿真</h2>")[1].split("<h2>")[0]
+        self.assertIn("没有与理论结果比较", section)
+        self.assertNotIn("<table", section)
+
     async def test_full_experiment_two_walk(self):
         from fr5desk import kinematics
         from fr5lab.experiments.kinematics import handcalc
 
         state = await self.post("/api/session", {"group": "5", "students": ["2026001", "2026002"]})
         self.assertEqual(self.step(state, "prepare")["state"], "active")
-        await self.post("/api/e2/quiz", {"answers": {"q1": "a", "q2": "b", "q3": "a"}})
+        self.assertIsNone(state["prepare"]["solutions"])        # the page gets the answers only once the student submitted
+        state = await self.post("/api/e2/quiz", {"answers": {"q1": "a", "q2": "b", "q3": "a"}})
+        self.assertEqual(state["prepare"]["solutions"], {"q1": "a", "q2": "b", "q3": "a"})
         state = await self.post("/api/e2/condition", {"preset": "B"})
         self.assertTrue(state["condition"]["ok"], state["condition"])
         self.assertEqual(self.step(state, "condition")["state"], "done")
@@ -211,6 +285,11 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         state = await self.post("/api/e2/theory")
         self.assertEqual(self.step(state, "theory")["state"], "done")
         self.assertEqual(len(state["theory"]["tables"]), 7)
+        self.assertEqual(state["theory"]["tables_time_s"], question["time_s"])
+        position = state["theory"]["tables"][0]         # no columns, rows or notes about values that do not exist yet
+        self.assertEqual(position["columns"], ["项目", "理论/计算值", "单位"])
+        self.assertEqual([row[0] for row in position["rows"]], ["x_J4", "y_J4", "z_J4"])
+        self.assertEqual(position["notes"], [])
 
         await self.post("/api/e2/simulation", expect=202)
         state = await self.wait_for(lambda s: (s["simulation"] or {}).get("state") in ("done", "failed"))
@@ -222,10 +301,12 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
 
         # Real step on the virtual arm.
         await self.post("/api/step", {"step": "real"})
+        await self.check_failed_connection()
         state = await self.post("/api/e2/real/prepare")
         self.assertTrue(state["real"]["connected"])
         self.assertEqual(state["real"]["preflight"], [])
         ws = await self.control_socket()
+        await self.check_live_problems(ws)
         await self.post("/api/e2/real/arm", {"phase": "start"})
         await self.hold_until(ws, lambda s: s["real"]["phase"] == "at_start")
         await self.post("/api/e2/real/arm", {"phase": "trajectory"})
@@ -248,17 +329,23 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("正在仿真", data["error"])
         self.desk.busy = None
 
-        # Compare and report.
-        state = await self.post("/api/e2/compare/select", {"run": 1})
+        # Compare and report. Entering the step has compared the only run: the page offers no choice of runs then.
+        self.assertEqual(state["compare"]["run"], 1)
         self.assertTrue(state["compare"]["judgements"])
+        curves = await (await self.client.get("/api/e2/series/compare")).json()
+        self.assertEqual((curves["other_runs"], curves["curves"]["velocity"]["others"]), ([], []))
         state = await self.post("/api/e2/compare/analysis", {"text": "位置误差主要来自伺服跟踪滞后，约 30 ms。"})
         self.assertTrue(self.step(state, "compare")["done"])     # the current step shows as active
+        preview = await self.client.get("/api/e2/report/preview")
+        self.assertEqual((preview.status, preview.headers["Cache-Control"]), (200, "no-store"))
+        shown = await preview.text()
         state = await self.post("/api/e2/report/export")
         report = state["report"]
         self.assertTrue(report["files"]["html"].startswith("/files/"))
         html = await self.client.get(report["files"]["html"])
         self.assertEqual(html.status, 200)
         text = await html.text()
+        self.assertEqual(text, shown)                   # the report step shows exactly what the export writes
         self.assertIn("测试单位", text)
         self.assertIn("2026001", text)
         # The app's report step and the exported report list the same sections.
@@ -268,7 +355,6 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(item["ok"] for item in outline), outline)
         for number, item in enumerate(outline, start=1):
             self.assertIn(f"<h2>{number} {item['name']}</h2>", text)
-            self.assertIn(item["detail"], text)
         for hidden in ("指纹", "Chrono", "sha256", "工位"):
             self.assertNotIn(hidden, text)
         self.assertEqual(self.step(state, "report")["state"], "done")

@@ -1,25 +1,24 @@
-# 工位配置模板（docs/frontend/桌面实验软件界面规格.md 第 10 节）
+# 参数文件模板（docs/frontend/桌面实验软件界面规格.md 第 10 节）
 #
-# 复制到 ~/.config/fr5/station.toml（或用环境变量 FR5_STATION_CONFIG 指定路径）后按本工位修改。
+# 复制到 ~/.config/fr5/station.toml（或用环境变量 FR5_STATION_CONFIG 指定路径）后按本机情况修改。
 # 真实配置不要放进仓库：.gitignore 已忽略 station.toml。
 # 维护模式保存时用 tomli-w 写回，会丢掉注释；各字段说明集中写在本模板里。
 # 控制器地址的优先级：环境变量 FR5_ROBOT_IP > robot.ip > fr5lab.robot.config 的默认值。
 
 [station]
-id = "03"                       # 工位号：会话记录的目录名使用，学生界面和报告不显示
-name = "理论力学实验室 工位 03"    # 维护模式中显示
-institution = ""                # 报告封面的单位行，留空则不印
+id = "03"                       # 实验台编号：会话记录的目录名使用，学生界面和报告不显示
+institution = ""                # 单位名称：印在报告标题下方，留空则不印
 
 [robot]
-enabled = false                 # 本工位是否接实机；false 时实机步骤锁住（备课电脑）
+enabled = false                 # 是否连接机械臂；false 时实机步骤锁住（备课电脑）
 ip = "<控制器地址>"              # enabled = true 时必填
 global_speed = 30               # 全局速度（%）
 move_speed = 20                 # MoveJ 速度上限（%），移到起点时使用
 restore_manual_on_exit = true   # 离开实机步骤、结束会话或退出时切回手动并去使能
 
 [motion]
-beat_timeout_ms = 200           # 页面按住心跳超时
-shell_timeout_ms = 300          # 外壳心跳超时
+beat_timeout_ms = 200           # 软件界面无响应的停止时间
+shell_timeout_ms = 300          # 软件窗口无响应的停止时间
 stop_accel_deg_s2 = 500         # 受控停止的减速度 a_stop
 stop_ramp_min_s = 0.1           # 受控停止的最短斜坡
 

@@ -33,6 +33,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+from fr5desk import config
 from fr5lab.robot import config as robot_config
 from fr5lab.trajectory import (
     JointTrajectory,
@@ -77,15 +78,15 @@ MOVEJ_REPLY_TIMEOUT_S = 5.0
 
 RELEASED = "松开运行按钮"
 CONTROL_CLOSED = "控制连接断开"
-DISARMED = "取消上膛"
+DISARMED = "已取消运行"
 DISCONNECTING = "断开实机连接"
 CLOSING = "软件退出"
 SHELL_EVENTS = {
     "blur": "窗口失去焦点",
     "minimized": "窗口被最小化",
     "hidden": "窗口被隐藏",
-    "render-crash": "页面渲染进程崩溃",
-    "eof": "外壳进程退出",
+    "render-crash": "软件界面出错",
+    "eof": "软件窗口异常关闭",
 }
 # Shell events after which the run cannot go on without arming again; the others act as a release.
 ENDING_SHELL_EVENTS = ("render-crash", "eof")
@@ -107,29 +108,31 @@ def _blocking_reply_timeout(seconds: float):
         connection.XMLRPC_BLOCKING_TIMEOUT_S = saved
 
 
-def emergency_stop(robot_ip: str) -> str:
-    """ServoMoveEnd then StopMotion over a new XMLRPC connection; returns what happened (Chinese).
+def emergency_stop(robot_ip: str) -> Tuple[bool, str]:
+    """ServoMoveEnd then StopMotion over a new XMLRPC connection: whether the controller took StopMotion, and the log text.
 
     The shell calls this when the backend process dies, possibly in the middle of a ServoJ stream.
     """
     if robot_arm is None:
-        return SDK_ERROR or "未安装厂商 SDK"
+        return False, SDK_ERROR or "未安装厂商 SDK"
     try:
         connection = robot_arm.connect(robot_ip)
     except Exception as error:
-        return f"无法连接控制器发停止指令：{error}"
-    results = []
+        return False, f"无法连接控制器发停止指令：{error}"
+    results, stopped = [], False
     for label, call in (("ServoMoveEnd", lambda: robot_arm.end_servo(connection)),
                         ("StopMotion", lambda: robot_arm.stop_motion(connection))):
         try:
-            results.append(f"{label} 返回 {call()}")
+            code = call()
+            results.append(f"{label} 返回 {code}")
+            stopped = stopped or (label == "StopMotion" and code == 0)
         except Exception as error:
             results.append(f"{label} 失败：{error}")
     try:
         connection.CloseRPC()
     except Exception:
         pass
-    return "；".join(results)
+    return stopped, "；".join(results)
 
 
 class MotionError(RuntimeError):
@@ -196,9 +199,9 @@ def _faults(pkg) -> List[str]:
     """Controller conditions that are faults: fault code, emergency stop, collision, safety stop."""
     faults = []
     if pkg.main_code or pkg.sub_code:
-        faults.append(f"控制器有主/子故障码({pkg.main_code},{pkg.sub_code})")
+        faults.append(f"故障代码 {pkg.main_code}-{pkg.sub_code}")
     if pkg.EmergencyStop:
-        faults.append("急停被按下")
+        faults.append(config.ESTOP_PRESSED)
     if pkg.collisionState:
         faults.append("碰撞检测被触发")
     if pkg.safety_stop0_state or pkg.safety_stop1_state:
@@ -260,7 +263,7 @@ class Motion:
 
     def _unavailable(self) -> Optional[str]:
         if not self.settings.robot_enabled:
-            return "本工位未配置实机"
+            return "这台电脑没有连接机械臂"
         return SDK_ERROR
 
     def _ensure_reader(self) -> Optional[str]:
@@ -291,7 +294,7 @@ class Motion:
 
     def prepare(self) -> dict:
         """Connect XMLRPC (and reopen a dead 20004 reader); report what still blocks motion."""
-        self._require_no_job("准备实机")
+        self._require_no_job("连接机械臂")
         problem = self._unavailable() or self._ensure_reader()
         if problem:
             return self._readiness_failed(problem)
@@ -301,7 +304,7 @@ class Motion:
             try:
                 arm = self._connect(self.settings.robot_ip)
             except Exception as exc:
-                return self._readiness_failed(f"连接实机失败：{type(exc).__name__}: {exc}")
+                return self._readiness_failed(f"连接机械臂失败：{type(exc).__name__}: {exc}")
             with self._lock:
                 self._arm, self._configured = arm, False
         return self._readiness()
@@ -458,7 +461,7 @@ class Motion:
         with self._lock:
             shell_age = _now() - self._shell_beat
         if self.settings.shell_attached and shell_age > self.settings.shell_timeout_s:
-            raise MotionError(f"外壳心跳超时（{_age_text(shell_age)}），不能上膛")
+            raise MotionError(f"软件窗口没有响应（{_age_text(shell_age)}），不能运行")
         ramps: List[StopRamp] = []
         try:
             validate_pose("轨迹起点", trajectory.q_deg[0])
@@ -471,7 +474,7 @@ class Motion:
                 ramps = plan_stop_ramps(trajectory, self.settings.stop_accel_deg_s2, self.settings.stop_ramp_min_s,
                                         robot_config.MAX_SERVO_RATE_DEG_S, robot_config.MAX_SERVO_ACCEL_DEG_S2)
         except ValueError as exc:
-            raise MotionError(f"上膛预检未通过：{exc}") from exc
+            raise MotionError(f"轨迹检查没有通过：{exc}") from exc
         except RuntimeError as exc:  # check_start_pose
             raise MotionError(str(exc)) from exc
         self._configure(arm)
@@ -479,9 +482,9 @@ class Motion:
             if self._closed:
                 raise MotionError("软件正在退出")
             if self._arm_epoch != epoch:
-                raise MotionError(f"上膛已被取消（{self._abort_reason or DISARMED}），请重新上膛")
+                raise MotionError(f"操作已取消（{self._abort_reason or DISARMED}），请重新选择")
             if self._job is not None:
-                raise MotionError("已经上膛")
+                raise MotionError("已经选择了要执行的动作")
             job = _Job(phase, trajectory, Path(run_dir) if run_dir is not None else None, on_finished, ramps,
                        presses_seen=self._presses)
             job.thread = threading.Thread(target=self._run_job, args=(job,), name=f"fr5desk-motion-{phase}",
@@ -518,7 +521,7 @@ class Motion:
 
     def shell_event(self, name: str) -> None:
         """Window focus lost, minimised or hidden act as a release; a render crash or EOF also ends the job."""
-        reason = SHELL_EVENTS.get(name, f"外壳事件 {name}")
+        reason = SHELL_EVENTS.get(name, f"窗口事件 {name}")
         now = _now()
         with self._lock:
             if self._held:
@@ -545,7 +548,7 @@ class Motion:
             if self._closed:
                 raise MotionError("软件正在退出")
             if self._job is not None:
-                raise MotionError(f"已上膛或正在运动，不能{action}；请先取消上膛")
+                raise MotionError(f"已选择动作或正在运动，不能{action}；请先点「取消」")
 
     def _require_connection(self):
         problem = self._unavailable()
@@ -554,7 +557,7 @@ class Motion:
         with self._lock:
             arm, reader = self._arm, self._reader
         if arm is None or reader is None:
-            raise MotionError("实机未连接，请先点击“准备实机”")
+            raise MotionError("机械臂未连接，请先点「连接机械臂」")
         return arm, reader
 
     def _fresh_frame(self):
@@ -651,7 +654,7 @@ class Motion:
             if job is None:
                 return
             if self._moving:
-                raise MotionError("正在运动，不能重新上膛")
+                raise MotionError("机械臂正在运动")
         self._abort_and_join(DISARMED)
         with self._lock:
             if self._job is not None:
@@ -678,9 +681,9 @@ class Motion:
                 return self._release_reason, self._released_at
             page_age, shell_age, reader = now - self._page_beat, now - self._shell_beat, self._reader
         if page_age > settings.beat_timeout_s:
-            return f"页面心跳超时（{_age_text(page_age)}）", None
+            return f"软件界面没有响应（{_age_text(page_age)}）", None
         if settings.shell_attached and shell_age > settings.shell_timeout_s:
-            return f"外壳心跳超时（{_age_text(shell_age)}）", None
+            return f"软件窗口没有响应（{_age_text(shell_age)}）", None
         if reader is None or reader.error:
             return f"实时数据中断：{reader.error if reader is not None else '未连接'}", None
         frame = reader.latest()

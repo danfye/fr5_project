@@ -3,9 +3,8 @@
     QT_QPA_PLATFORM=offscreen python tests/desk_screenshots.py OUT_DIR [--preset B]
 
 Runs the backend in-process on the virtual controller (tests/_desk_harness.py), walks experiment 2
-and grabs step ② 选工况, ④ 理论计算, ⑥ 实机 (while the trajectory runs under a held run
-button) and ⑦ 三方对照 at 1920×1080 and 1366×768, then exports the report and prints it to PDF
-the way the shell does. Writes OUT_DIR/<size>/<nn>_<step>.png, the report files and
+and grabs every step at 1920×1080 and 1366×768 (⑥ 实机 also while the trajectory runs under a held
+run button), then exports the report and prints it to PDF the way the shell does. Writes OUT_DIR/<size>/<nn>_<step>.png, the report files and
 OUT_DIR/manifest.json.
 """
 
@@ -19,7 +18,6 @@ from _desk_harness import DeskHarness
 from _desk_qt import Page, app, pump
 
 SIZES = ((1920, 1080), (1366, 768))
-SHOTS = (("02_condition", "condition"), ("04_theory", "theory"), ("06_real_running", "real"), ("07_compare", "compare"))
 
 
 def grab_sizes(page: Page, out: Path, name: str, manifest: dict) -> None:
@@ -66,16 +64,32 @@ def main() -> int:
     page = Page(*SIZES[0])
     manifest = {"preset": args.preset, "screenshots": []}
     try:
-        harness.walk("condition", preset=args.preset)
+        harness.walk("prepare", preset=args.preset)
+        open_step(page, harness, "prepare")
+        grab_sizes(page, out, "01_prepare", manifest)
+        page.unload()
+
+        harness.walk_on("condition")
         harness.post("/api/e2/condition", {"preset": args.preset})
         open_step(page, harness, "condition")
         grab_sizes(page, out, "02_condition", manifest)
+        page.unload()
+
+        harness.walk_on("handcalc")
+        open_step(page, harness, "handcalc")
+        grab_sizes(page, out, "03_handcalc", manifest)
         page.unload()
 
         harness.walk_on("theory")
         harness.post("/api/e2/theory")
         open_step(page, harness, "theory")
         grab_sizes(page, out, "04_theory", manifest)
+        page.unload()
+
+        harness.walk_on("simulation")
+        harness._simulation()
+        open_step(page, harness, "simulation")
+        grab_sizes(page, out, "05_simulation", manifest)
         page.unload()
 
         harness.walk_on("real")
@@ -99,12 +113,17 @@ def main() -> int:
         page.release("button.hold")
         pump(1.0)
         grab_sizes(page, out, "06_real_done", manifest)
+
+        # On from the page itself, as a student with one run does: the step opens with that run compared.
+        page.js("document.querySelector('.next-row button').click()")
+        page.wait("window.fr5desk.snapshot.current_step === 'compare' && !!document.querySelector('.dtable-err')")
+        pump(1.5)
+        grab_sizes(page, out, "07_compare", manifest)
         page.unload()
 
-        harness.walk_on("compare")
-        harness.post("/api/e2/compare/select", {"run": 1})
-        open_step(page, harness, "compare")
-        grab_sizes(page, out, "07_compare", manifest)
+        harness.walk_on("report")
+        open_step(page, harness, "report")
+        grab_sizes(page, out, "08_report", manifest)
 
         state = harness.walk_on("end")
         report = state["report"]

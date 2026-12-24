@@ -1,5 +1,5 @@
-// Application shell: header and menus, status bar, step rail, 3D view, step routing,
-// message line and session log, session and maintenance dialogs, WS wiring, test hooks.
+// Application shell: header and help menu, arm status bar, step rail, 3D view, step routing,
+// session, safety and maintenance dialogs, session log, WS wiring, test hooks.
 
 import * as link from "./link.js";
 import { Link, sent, hasToken } from "./link.js";
@@ -14,7 +14,6 @@ import { ReportView } from "./report.js";
 import { MaintenanceView } from "./maintenance.js";
 
 const VIEWS = { ...KINEMATICS_VIEWS, compare: CompareView, report: ReportView };
-const LEVEL_ICON = { info: "info", warn: "warning", error: "error", ok: "check" };
 
 // Test hooks (contract §10).
 const hooks = {
@@ -36,7 +35,7 @@ class App {
     this.dom = {
       app: $("app"), hdr: $("hdr"), maint: $("maint-bar"), status: $("statusbar"), workspace: $("workspace"),
       rail: $("rail"), center: $("center"), viewport: $("viewport"), dock: $("dock"), page: $("page"),
-      panel: $("panel"), msgbar: $("msgbar"), drawer: $("log-drawer"), boot: $("boot"),
+      panel: $("panel"), boot: $("boot"),
     };
     this.dom.mnav = h("nav.mnav", { "aria-label": "维护页面" });
     this.dom.workspace.insertBefore(this.dom.mnav, this.dom.center);
@@ -48,16 +47,17 @@ class App {
     this.readOnly = false;
     this.live = { t: [], speed: [], q: [], j4: [] };
     this.seriesCache = new Map();
-    this.localMessages = [];
     this.sessionPrompted = false;
-    this.menuOpen = null;
+    this.menuOpen = false;
 
     this.statusbar = new StatusBar(this.dom.status);
-    this.rail = new Rail(this.dom.rail, { onSelect: (key) => this.goto(key).catch((e) => toast("warn", e.message)) });
+    this.rail = new Rail(this.dom.rail, {
+      onSelect: (key) => this.goto(key).catch((e) => toast("warn", e.message)),
+      onLocked: (reason) => toast("info", reason),
+    });
     this.scene = new Scene3D(this.dom.viewport);
     hooks.webgl = this.scene.webgl;
     this.renderHeader();
-    this.buildMessageBar();
     document.addEventListener("click", (e) => {
       if (this.menuOpen && !e.target.closest(".menu-wrap")) this.closeMenu();
     });
@@ -95,21 +95,16 @@ class App {
         this.control = control;
         this.readOnly = !control;
         this.dom.app.toggleAttribute("data-readonly", !control);
-        this.statusbar.setLink({ connected: true, control, rejected: false });
+        this.statusbar.setLink({ connected: true, control, rejected: this.ws.rejected });
         if (this.snapshot) this.applySnapshot(this.snapshot);
         // A new connection may be to a restarted backend whose revision count starts again;
         // the state message that follows hello is the current snapshot either way.
         this.revisionFloor = null;
       },
-      rejected: (reason) => {
-        this.readOnly = true;
-        this.dom.app.toggleAttribute("data-readonly", true);
-        this.statusbar.setLink({ connected: false, control: false, rejected: true });
-        toast("warn", reason, { title: "只读" });
-      },
-      close: ({ wasConnected, rejected }) => {
+      // The link comes back as a viewer: `control` renders the page read-only, the header says why.
+      rejected: () => (this.readOnly = true),
+      close: ({ rejected }) => {
         this.statusbar.setLink({ connected: false, control: false, rejected });
-        if (wasConnected && !rejected) this.pushLocal("warn", "连接中断，正在重连");
       },
       message: (type, payload) => this.onMessage(type, payload),
     });
@@ -122,7 +117,7 @@ class App {
       h("img", { src: "/static/assets/icon.svg", width: 48, height: 48, alt: "" }),
       h("div.boot-name", "机械臂理论力学实验平台"),
       h("div.boot-sub.is-error", text),
-      button("重试", { kind: "primary", iconName: "refresh", onClick: () => location.reload() }));
+      button("重试", { kind: "primary", onClick: () => location.reload() }));
   }
 
   // ------------------------------------------------------------------ messages from WS
@@ -148,9 +143,8 @@ class App {
         toast(payload.level || "info", payload.text || "");
         break;
       case "stopped": {
-        const where = payload.k != null ? `（第 ${payload.k} 点，${payload.time || ""}）` : payload.time ? `（${payload.time}）` : "";
         const user = isUserStop(payload.reason);
-        toast(user ? "warn" : "error", `${payload.reason || "已停止"}${where}`, { title: user ? "运动已中断" : "运动已停止" });
+        toast(user ? "warn" : "error", payload.reason || "", { title: user ? "运动已中断" : "机械臂已停止" });
         break;
       }
       default:
@@ -161,7 +155,7 @@ class App {
   applyStatus(status) {
     if (!this.snapshot) return;
     this.snapshot.status = status;
-    this.statusbar.render(status);
+    this.renderStatus();
     const moving = !!status.moving;
     if (moving !== this.moving) {
       this.moving = moving;
@@ -205,20 +199,25 @@ class App {
     hooks.snapshot = snap;
     this.moving = !!snap.status?.moving;
     this.dom.app.toggleAttribute("data-moving", this.moving);
-    this.statusbar.render(snap.status);
+    this.renderStatus();
     this.renderHeader();
     this.renderMaintenanceBar();
     this.renderRail();
     const c = snap.condition;
     this.scene.setEnvelope(c && Array.isArray(c.start_deg) && Array.isArray(c.end_deg) ? [c.start_deg, c.end_deg] : []);
     this.route();
-    this.renderMessageBar();
+    if (snap.session || this.readOnly) this.closeStart?.();
     this.maybePromptSession();
+  }
+
+  renderStatus() {
+    const snap = this.snapshot;
+    this.statusbar.render(snap.status, { real: snap.current_step === "real" && !snap.maintenance });
   }
 
   renderRail() {
     if (!this.snapshot) return;
-    this.rail.render(this.snapshot, { frozen: this.moving || this.readOnly });
+    this.rail.render(this.snapshot, { frozen: this.moving || this.readOnly, moving: this.moving });
   }
 
   route() {
@@ -259,6 +258,7 @@ class App {
 
   // ------------------------------------------------------------------ actions
   async post(path, body) {
+    if (this.readOnly) throw new Error("这个窗口只能查看，不能操作");
     const result = await link.post(path, body);
     if (result && result.steps) this.applySnapshot(result);
     return result;
@@ -299,96 +299,53 @@ class App {
     return this.seriesCache.get(key);
   }
 
-  // ------------------------------------------------------------------ header and menus
+  // ------------------------------------------------------------------ header
   renderHeader() {
     const snap = this.snapshot;
-    const hdr = clear(this.dom.hdr);
-    const appInfo = snap?.app || { name: "机械臂理论力学实验平台", subtitle: "FR5 · 静力学 · 运动学 · 动力学" };
-    const busy = this.moving;
-    const menu = h("nav.hdr-menu", { "aria-label": "菜单" },
-      this.menu("session", "会话", [
-        { label: "开始新实验…", icon: "users", disabled: busy || this.readOnly || snap?.maintenance, action: () => this.sessionDialog(true) },
-        { label: "消息记录", icon: "log", action: () => this.toggleDrawer(true) },
-      ]),
-      this.menu("experiment", "实验", [
-        { label: "实验一　静力学", note: "后续版本", disabled: true },
-        { label: "实验二　运动学", checked: true },
-        { label: "实验三　动力学", note: "后续版本", disabled: true },
-      ]),
-      this.menu("view", "视图", [
-        { label: "等轴视图", action: () => this.scene.setView("iso") },
-        { label: "正视", action: () => this.scene.setView("front") },
-        { label: "侧视", action: () => this.scene.setView("side") },
-        { label: "俯视", action: () => this.scene.setView("top") },
-        { sep: true },
-        { label: "跟随 J4", checked: this.scene.follow, action: () => this.scene.setFollow(!this.scene.follow) },
-      ]),
-      h("button.menu-btn", {
-        type: "button", disabled: busy || this.readOnly || !!snap?.maintenance,
-        title: busy ? "运动中不能进入维护模式" : undefined,
-        on: { click: () => this.enterMaintenance() },
-      }, "维护模式…"),
-      this.menu("help", "帮助", [
-        { label: "安全须知", icon: "warning", action: () => this.safetyDialog() },
-        { label: "关于本软件", icon: "info", action: () => this.aboutDialog() },
-      ]));
-
-    const right = h("div.hdr-right");
-    if (snap && !snap.maintenance) {
-      right.append(h("span.hdr-exp", h("span.hdr-exp-k", "实验二"), h("span", "运动学")));
-    }
-    if (snap && !snap.session && !snap.maintenance) {
-      right.append(button("开始实验", { kind: "secondary", size: "sm", iconName: "users", disabled: this.readOnly, onClick: () => this.sessionDialog(false) }));
-    }
-
-    hdr.append(
-      h("div.hdr-brand", mark(30), h("div.hdr-names", h("div.hdr-name", appInfo.name), h("div.hdr-sub", appInfo.subtitle))),
-      h("span.hdr-divider"),
-      menu,
+    const locked = this.moving || this.readOnly || !!snap?.maintenance;
+    clear(this.dom.hdr).append(
+      h("div.hdr-brand", mark(28), h("div.hdr-name", snap?.app?.name || "机械臂理论力学实验平台")),
       h("div.hdr-spacer"),
-      right);
+      this.statusbar.flag,
+      snap ? h("button.menu-btn", {
+        type: "button", disabled: locked, on: { click: () => this.sessionDialog(!!snap.session) },
+      }, snap.session ? "开始新实验" : "开始实验") : null,
+      this.helpMenu(locked));
   }
 
-  menu(key, label, items) {
-    const open = this.menuOpen === key;
-    const wrap = h("div.menu-wrap");
-    const btn = h("button.menu-btn", {
-      type: "button", "aria-haspopup": "menu", "aria-expanded": String(open), class: open ? "is-open" : "",
-      on: {
-        click: (e) => {
-          e.stopPropagation();
-          this.menuOpen = open ? null : key;
-          this.renderHeader();
-        },
-      },
-    }, label, icon("chevronDown", 14, "menu-chev"));
-    wrap.append(btn);
-    if (open) {
-      const pop = h("div.menu-pop", { role: "menu" });
-      for (const item of items) {
-        if (item.sep) {
-          pop.append(h("div.menu-sep"));
-          continue;
-        }
-        pop.append(h("button.menu-item", {
-          type: "button", role: "menuitem", disabled: !!item.disabled,
-          on: {
-            click: () => {
-              this.closeMenu();
-              item.action?.();
-            },
+  helpMenu(locked) {
+    const items = [
+      ["安全须知", () => this.safetyDialog()],
+      ["运行日志", () => this.logDialog()],
+      ["教师维护", () => this.enterMaintenance(), locked],
+      ["关于", () => this.aboutDialog()],
+    ];
+    const open = this.menuOpen;
+    return h("div.menu-wrap",
+      h("button.menu-btn", {
+        type: "button", "aria-haspopup": "menu", "aria-expanded": String(open), class: open ? "is-open" : "",
+        on: {
+          click: (e) => {
+            e.stopPropagation();
+            this.menuOpen = !open;
+            this.renderHeader();
           },
-        }, h("span.menu-ico", item.checked ? icon("check", 15) : item.icon ? icon(item.icon, 15) : null), h("span.menu-label", item.label),
-        item.note ? h("span.menu-note", item.note) : null));
-      }
-      wrap.append(pop);
-    }
-    return wrap;
+        },
+      }, "帮助", icon("chevronDown", 14)),
+      open ? h("div.menu-pop", { role: "menu" }, items.map(([label, action, disabled]) => h("button.menu-item", {
+        type: "button", role: "menuitem", disabled: !!disabled,
+        on: {
+          click: () => {
+            this.closeMenu();
+            action();
+          },
+        },
+      }, label))) : null);
   }
 
   closeMenu() {
     if (!this.menuOpen) return;
-    this.menuOpen = null;
+    this.menuOpen = false;
     this.renderHeader();
   }
 
@@ -399,19 +356,17 @@ class App {
     bar.hidden = !on;
     clear(bar);
     if (!on) return;
-    const exit = button("退出维护模式", { kind: "on-amber", iconName: "close", disabled: this.readOnly });
+    const exit = button("退出维护", { kind: "on-amber", disabled: this.readOnly });
     exit.addEventListener("click", async () => {
       exit.disabled = true;
       try {
         await this.post("/api/maintenance/exit", {});
-        toast("ok", "已退出维护模式，工位配置已重新读取");
       } catch (error) {
         toast("warn", error.message);
         exit.disabled = false;
       }
     });
-    bar.append(h("div.maint-inner", icon("wrench", 16), h("strong", "维护模式"),
-      h("span.maint-text", "修改工位配置与诊断。学生实验中请勿进入；当前会话已挂起。"), h("span.hdr-spacer"), exit));
+    bar.append(h("div.maint-inner", h("strong", "教师维护"), h("span.hdr-spacer"), exit));
   }
 
   // ------------------------------------------------------------------ dialogs
@@ -420,30 +375,38 @@ class App {
     if (!snap || snap.maintenance || snap.session || this.readOnly || this.sessionPrompted) return;
     this.sessionPrompted = true;
     setTimeout(() => {
-      if (!this.snapshot.session) this.sessionDialog(false);
+      if (!this.snapshot.session && !this.readOnly) this.sessionDialog(false);
     }, 150);
   }
 
   sessionDialog(replacing) {
     const snap = this.snapshot || {};
-    const students = h("textarea.textarea", { rows: 3, placeholder: "每行一个学号，或用逗号、空格分隔", spellcheck: "false" });
-    const body = h("div.form-stack",
-      h("label.field", h("span.field-label", "学号"), students),
-      replacing && snap.session ? h("div.banner.banner-info", icon("info", 18), h("div.banner-body", h("div.banner-text", "当前实验会结束，新实验从「准备与概念」开始。"))) : null);
+    const students = h("textarea.textarea", { rows: 3, spellcheck: "false" });
+    // The first dialog is also the software's title page, so it carries the name.
+    const body = h("div.start",
+      replacing ? null : h("div.start-brand", mark(44), h("div", h("div.start-name", snap.app?.name), h("div.start-sub", snap.app?.subtitle))),
+      replacing ? null : h("div.start-exp", "实验二　运动学"),
+      h("label.field", h("span.field-label", "学号"), students, h("span.field-hint", "多人一组时每行填一个")),
+      replacing ? h("p.note", "当前实验会结束，已完成的数据会保留。") : null);
     return modal({
-      title: replacing ? "开始新实验" : "开始实验",
-      subtitle: "实验二 · 运动学",
-      iconName: "users",
+      title: replacing ? "开始新实验" : "",
       body,
-      width: 460,
-      dismissable: replacing || !!snap.session,
+      width: 440,
+      dismissable: replacing,
+      // The first dialog cannot be dismissed; it goes when a session starts or this window may only watch.
+      onOpen: (close) => {
+        if (!replacing) this.closeStart = () => {
+          this.closeStart = null;
+          close(null);
+        };
+      },
       actions: [
-        ...(replacing || snap.session ? [{ label: "取消", kind: "ghost", value: null }] : []),
+        ...(replacing ? [{ label: "取消", kind: "ghost", value: null }] : []),
         {
-          label: "开始实验", kind: "primary", icon: "play",
+          label: "开始实验", kind: "primary",
           submit: async () => {
             const list = students.value.split(/[\s,，、;；]+/).map((s) => s.trim()).filter(Boolean);
-            if (!list.length) throw new Error("请至少填写一个学号");
+            if (!list.length) throw new Error("请填写学号");
             await this.post("/api/session", { students: list });
             return true;
           },
@@ -452,115 +415,51 @@ class App {
     });
   }
 
-  async enterMaintenance() {
-    const ok = await modal({
-      title: "进入维护模式",
-      iconName: "wrench",
-      tone: "warn",
-      body: h("div.prose",
-        h("p", "维护模式会修改工位配置和标定参数，学生实验中请勿进入。"),
-        h("p.muted", "进入时若有运动会先受控停止，当前会话保存后挂起；退出时重新读取工位配置。")),
-      width: 440,
+  enterMaintenance() {
+    return modal({
+      title: "进入教师维护",
+      body: h("p", "这里可以修改机械臂的连接和运动参数，供老师使用。"),
+      width: 420,
       actions: [
         { label: "取消", kind: "ghost", value: false },
-        { label: "进入维护模式", kind: "warn", icon: "wrench", submit: async () => { await this.post("/api/maintenance/enter", {}); return true; } },
+        { label: "进入", kind: "primary", submit: async () => { await this.post("/api/maintenance/enter", {}); return true; } },
       ],
     });
-    return ok;
   }
 
   safetyDialog() {
-    modal({
+    return modal({
       title: "安全须知",
-      iconName: "warning",
-      tone: "warn",
-      width: 520,
-      body: h("ol.prose-list",
-        h("li", "同一工况的仿真完成后，软件才解锁实机步骤。"),
-        h("li", "机械臂只在按住「运行」按钮时运动，松开即减速停止；急停按钮始终有效。"),
-        h("li", "机械臂运动时，人员不得进入其工作范围；挂砝码、刮平沙面等操作只在机械臂停止后进行，此时软件禁用所有运动按钮。"),
-        h("li", "软件的门控和按住运行是第二道防线，不替代急停和现场看管。")),
+      width: 480,
+      body: h("ol.steps",
+        h("li", "机械臂运动时，任何人不得进入它的工作范围。"),
+        h("li", "机械臂只在按住运行按钮时运动，松开就减速停止。"),
+        h("li", "遇到异常立即按下急停按钮，不要只依靠软件停止。"),
+        h("li", "操作时必须有人在现场看护。")),
       actions: [{ label: "知道了", kind: "primary", value: true }],
     });
   }
 
   aboutDialog() {
-    const snap = this.snapshot || {};
-    modal({
-      title: snap.app?.name || "机械臂理论力学实验平台",
-      subtitle: snap.app?.subtitle || "FR5 · 静力学 · 运动学 · 动力学",
-      width: 460,
-      body: h("div.about", mark(56), h("dl.kv",
-        h("dt", "软件版本"), h("dd.mono", snap.app?.commit || "—"),
-        h("dt", "三维与曲线"), h("dd", "three.js 0.187 · uPlot 1.6.32（随软件提供）"),
-        h("dt", "图形"), h("dd", this.scene.webgl ? "WebGL 2 可用" : "WebGL 不可用"))),
+    const app = this.snapshot?.app || {};
+    return modal({
+      title: "关于",
+      width: 420,
+      body: h("div.start-brand", mark(44), h("div", h("div.start-name", app.name), h("div.start-sub", app.subtitle))),
       actions: [{ label: "关闭", kind: "secondary", value: true }],
     });
   }
 
-  // ------------------------------------------------------------------ message line and log
-  buildMessageBar() {
-    this.dom.msgbar.addEventListener("click", () => this.toggleDrawer());
-    this.dom.msgbar.setAttribute("role", "button");
-    this.dom.msgbar.tabIndex = 0;
-    this.dom.msgbar.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        this.toggleDrawer();
-      }
-    });
-  }
-
-  pushLocal(level, text) {
-    const now = new Date();
-    const time = now.toTimeString().slice(0, 8);
-    this.localMessages.push({ time, level, text, local: true });
-    this.renderMessageBar();
-  }
-
-  messages() {
-    return [...(this.snapshot?.messages || []), ...this.localMessages];
-  }
-
-  renderMessageBar() {
-    const list = this.messages();
-    const last = list[list.length - 1];
-    const bar = clear(this.dom.msgbar);
-    if (last) {
-      bar.dataset.level = last.level;
-      bar.append(h("span.msg-ico", icon(LEVEL_ICON[last.level] || "info", 15)), h("span.msg-time.mono", last.time), h("span.msg-text", last.text));
-    } else {
-      bar.dataset.level = "info";
-      bar.append(h("span.msg-ico", icon("info", 15)), h("span.msg-text.muted", "暂无消息"));
-    }
-    bar.append(h("span.hdr-spacer"), h("span.msg-log", icon("log", 15), `消息 ${list.length}`, icon(this.drawerOpen ? "chevronDown" : "chevronUp", 14)));
-    if (this.drawerOpen) this.renderDrawer();
-  }
-
-  toggleDrawer(force) {
-    this.drawerOpen = force === undefined ? !this.drawerOpen : force;
-    this.dom.drawer.hidden = !this.drawerOpen;
-    this.renderMessageBar();
-    if (this.drawerOpen) this.renderDrawer();
-  }
-
-  renderDrawer() {
-    const drawer = clear(this.dom.drawer);
-    const list = this.messages();
-    const body = h("div.log-body");
-    for (const m of list) {
-      body.append(h("div.log-row", { dataset: { level: m.level } }, h("span.log-time.mono", m.time), h("span.log-ico", icon(LEVEL_ICON[m.level] || "info", 14)), h("span.log-text", m.text)));
-    }
-    if (!list.length) body.append(h("div.empty-line", "暂无消息"));
-    const session = this.snapshot?.session;
-    drawer.append(
-      h("div.log-head", icon("log", 16), h("strong", "消息记录"),
-        session ? null : h("span.muted", "实验尚未开始"),
-        h("span.hdr-spacer"),
-        h("button.icon-btn", { type: "button", "aria-label": "收起", on: { click: () => this.toggleDrawer(false) } }, icon("close", 16))),
-      body);
-    requestAnimationFrame(() => {
-      body.scrollTop = body.scrollHeight;
+  /** What happened in this session, for the teacher when something went wrong. */
+  logDialog() {
+    const list = this.snapshot?.messages || [];
+    return modal({
+      title: "运行日志",
+      width: 640,
+      body: list.length
+        ? h("div.log", list.map((m) => h("div.log-row", { dataset: { level: m.level } }, h("span.log-time", m.time), h("span", m.text))))
+        : h("p.note", "还没有记录。"),
+      actions: [{ label: "关闭", kind: "secondary", value: true }],
     });
   }
 }

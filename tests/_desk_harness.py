@@ -27,7 +27,6 @@ TOKEN = "harness-token"
 STATION_TOML = """
 [station]
 id = "03"
-name = "理论力学实验室 工位 03"
 institution = "力学实验教学中心"
 
 [robot]
@@ -146,8 +145,7 @@ class DeskHarness:
             "theory": lambda: self.post("/api/e2/theory"),
             "simulation": self._simulation,
             "real": self.run_trajectory,
-            "compare": lambda: (self.post("/api/e2/compare/select", {"run": 1}),
-                                self.post("/api/e2/compare/analysis", {"text": ANALYSIS}))[-1],
+            "compare": lambda: self.post("/api/e2/compare/analysis", {"text": ANALYSIS}),
             "report": lambda: self.post("/api/e2/report/export"),
         }
         stop = ORDER.index(until) if until in ORDER else len(ORDER)

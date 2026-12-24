@@ -20,7 +20,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 import shiboken6
 from PySide6.QtCore import QMarginsF, QObject, Qt, QTimer, QUrl, Signal
@@ -131,7 +131,7 @@ class Window(QMainWindow):
         self.view = QWebEngineView(self)
         self.view.setPage(QWebEnginePage(self.profile, self.view))
         self.view.page().renderProcessTerminated.connect(self._render_crashed)
-        self.view.setHtml(self._boot_html("正在启动实验后端…"))
+        self.view.setHtml(self._boot_html("正在启动…"))
         self.setCentralWidget(self.view)
         self._pdf_pages = []
 
@@ -150,9 +150,9 @@ class Window(QMainWindow):
 
     @staticmethod
     def _boot_html(text: str, error: bool = False) -> str:
-        colour = "#b42318" if error else "#5b6b80"
+        colour = "#C62828" if error else "#4C5563"     # --danger, --text-2 of tokens.css
         return (f"<html><body style='margin:0;display:flex;align-items:center;justify-content:center;height:100vh;"
-                f"background:#f4f6f9;font-family:\"Noto Sans CJK SC\",sans-serif;color:{colour};font-size:16px'>"
+                f"background:#F4F5F7;font-family:\"Noto Sans CJK SC\",sans-serif;color:{colour};font-size:16px'>"
                 f"<div>{config.APP_NAME}<br><br>{text}</div></body></html>")
 
     def _reload(self) -> None:
@@ -218,25 +218,33 @@ class Window(QMainWindow):
 
     def _render_crashed(self, status, code) -> None:
         self._event("render-crash")
-        self.view.setHtml(self._boot_html("页面异常，已停止运动。按 Ctrl+R 重新加载。", error=True))
+        self.view.setHtml(self._boot_html("页面出错，已让机械臂停止。请按 Ctrl+R 重新打开页面。", error=True))
 
     def _backend_exited(self, code: int) -> None:
         if self.closing:
             return
         self.beat.stop()
-        note = ""
         if code == 2:
-            text = "另一个实验软件窗口正在运行（同一工作目录只能开一个）。"
+            text = "软件已经打开了，请使用已打开的窗口。"
         else:
-            note = self._emergency_stop()
-            text = f"后端异常退出（退出码 {code}），已发停止指令，请检查现场。{note}"
+            text = self._stop_after_crash(code)
         self.view.setHtml(self._boot_html(text, error=True))
         QMessageBox.critical(self, config.APP_NAME, text)
 
-    def _emergency_stop(self) -> str:
+    def _stop_after_crash(self, code: int) -> str:
+        """Stop the arm and say what to do now; the exit code and the controller's answers go to the log."""
+        result = self._emergency_stop()
+        print(f"后端异常退出（退出码 {code}）；停止指令：{result[1] if result else '未连接机械臂'}", file=sys.stderr, flush=True)
+        if result is None:
+            return "软件出错，请关闭后重新打开。"
+        if result[0]:
+            return "软件出错，已让机械臂停止。请查看现场并告诉老师。"
+        return "软件出错，没能连上控制器。如果机械臂还在运动，请立即按下急停按钮，并告诉老师。"
+
+    def _emergency_stop(self) -> Optional[Tuple[bool, str]]:
         """Stop through a new XMLRPC connection, with the station file as it is now (maintenance may have changed it)."""
         station = station_module.load(self.args.station)
-        return emergency_stop(station.robot_ip) if station.robot_enabled else ""
+        return emergency_stop(station.robot_ip) if station.robot_enabled else None
 
     def closeEvent(self, event) -> None:
         self.closing = True

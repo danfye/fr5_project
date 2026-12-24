@@ -30,7 +30,13 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from fr5lab.robot import config as robot_config
-from fr5lab.trajectory import JointTrajectory, cycloidal_trajectory, validate_pose, validate_servo_steps
+from fr5lab.trajectory import (
+    JOINT_LIMITS_DEG,
+    JointTrajectory,
+    cycloidal_trajectory,
+    servo_step_peaks,
+    validate_servo_steps,
+)
 
 EXPERIMENT = "kinematics"
 PROFILE = "cycloidal"
@@ -55,9 +61,9 @@ class Preset:
 
 
 PRESETS: Dict[str, Preset] = {
-    "A": Preset("A", "工况 A：J1 单关节摆线", "J1 转 +15°，历时 2 s；验证单关节转动时 J4 的速度与切向、法向加速度。",
+    "A": Preset("A", "工况 A：J1 单关节摆线", "J1 单独转动，观察 J4 的速度以及切向、法向加速度。",
                 START_DEG, (15.0, 0.0, 0.0, 0.0, 0.0, 0.0), 2.0),
-    "B": Preset("B", "工况 B：J2、J3 同步摆线", "J2 转 −15°、J3 转 +15°，同时开始同时结束，历时 2 s；验证速度合成与加速度的耦合项。",
+    "B": Preset("B", "工况 B：J2、J3 同步摆线", "J2、J3 同时转动，观察速度的合成和两个关节对加速度的共同影响。",
                 START_DEG, (0.0, -15.0, 15.0, 0.0, 0.0, 0.0), 2.0),
 }
 
@@ -132,37 +138,55 @@ def condition(preset: str, amplitudes_deg: Optional[Sequence[float]] = None, dur
     return Condition(preset, start, tuple(delta), float(duration_s if duration_s is not None else base.duration_s))
 
 
+def _deg(value: float) -> str:
+    return f"{value:g}°".replace("-", "−")
+
+
+def _outside_limits(item: Condition) -> List[str]:
+    """Joints whose start or end angle lies outside the controller soft limits, in the form's words."""
+    return [f"J{joint + 1} {name}角度 {_deg(value)}，机械臂只能到 {_deg(low)}～{_deg(high)}"
+            for name, pose in (("起始", item.start_deg), ("终止", item.end_deg))
+            for joint, (value, (low, high)) in enumerate(zip(pose, JOINT_LIMITS_DEG)) if not low <= value <= high]
+
+
 def check(item: Condition) -> Planned:
-    """Range hints, soft limits, ServoJ step limits; the trajectory when it can be built."""
+    """Range hints, soft limits, ServoJ step limits; the trajectory when it can be built.
+
+    The messages use the names of the desktop software's form (转角, 时长, 起始角度) and are shown there.
+    """
     planned = Planned(item)
     base = PRESETS[item.preset]
     low, high = AMPLITUDE_RANGE_DEG
-    amplitudes = [abs(item.delta_deg[joint]) for joint in base.moving_joints]
-    planned.checks.append(Check(
-        "幅度范围", all(low <= value <= high for value in amplitudes),
-        f"运动关节幅度 {', '.join(f'{value:g}°' for value in amplitudes)}，建议范围 {low:g}°–{high:g}°。", blocking=False))
+    unusual = [f"J{joint + 1} 转角 {_deg(abs(item.delta_deg[joint]))}，建议 {_deg(low)}～{_deg(high)}"
+               for joint in base.moving_joints if not low <= abs(item.delta_deg[joint]) <= high]
+    planned.checks.append(Check("幅度范围", not unusual, "；".join(unusual), blocking=False))
     low, high = DURATION_RANGE_S
     planned.checks.append(Check("时长范围", low <= item.duration_s <= high,
-                                f"时长 {item.duration_s:g} s，建议范围 {low:g}–{high:g} s。", blocking=False))
-    offsets = [abs(value - default) for value, default in zip(item.start_deg, base.start_deg)]
-    planned.checks.append(Check("起始位形范围", max(offsets) <= START_RANGE_DEG,
-                                f"起始位形与默认值最多相差 {max(offsets):.1f}°，建议不超过 {START_RANGE_DEG:g}°。",
-                                blocking=False))
+                                f"时长 {item.duration_s:g} s，建议 {low:g}～{high:g} s", blocking=False))
+    unusual = [f"J{joint + 1} 起始角度 {_deg(value)}，建议 {_deg(round(default - START_RANGE_DEG, 1))}～"
+               f"{_deg(round(default + START_RANGE_DEG, 1))}"
+               for joint, (value, default) in enumerate(zip(item.start_deg, base.start_deg))
+               if abs(value - default) > START_RANGE_DEG]
+    planned.checks.append(Check("起始位形范围", not unusual, "；".join(unusual), blocking=False))
+    outside = _outside_limits(item)
+    if outside:
+        planned.checks.append(Check("软限位", False, "；".join(outside)))
+        return planned
     try:
-        validate_pose("起始位形", item.start_deg)
-        validate_pose("终止位形", item.end_deg)
         trajectory = item.trajectory()
     except ValueError as error:
-        planned.checks.append(Check("软限位", False, str(error)))
+        planned.checks.append(Check("时长", False, "时长必须大于 0" if item.duration_s <= 0 else str(error)))
         return planned
-    planned.checks.append(Check("软限位", True, "轨迹各点都在控制器软限位内。"))
+    planned.checks.append(Check("软限位", True, "各关节都在允许的角度范围内"))
+    max_rate, max_accel = robot_config.MAX_SERVO_RATE_DEG_S, robot_config.MAX_SERVO_ACCEL_DEG_S2
     try:
-        validate_servo_steps(trajectory.q_deg, robot_config.MAX_SERVO_RATE_DEG_S, robot_config.MAX_SERVO_ACCEL_DEG_S2)
-    except ValueError as error:
-        planned.checks.append(Check("伺服步进", False, str(error)))
+        validate_servo_steps(trajectory.q_deg, max_rate, max_accel)
+    except ValueError:
+        rate, accel = servo_step_peaks(trajectory.q_deg)
+        what = (f"最大角速度 {rate:.0f} °/s，允许 {max_rate:g} °/s" if rate > max_rate
+                else f"最大角加速度 {accel:.0f} °/s²，允许 {max_accel:g} °/s²")
+        planned.checks.append(Check("伺服步进", False, f"关节转得太快（{what}），请加长时长或减小转角"))
         return planned
-    planned.checks.append(Check(
-        "伺服步进", True,
-        f"逐步角速度 ≤ {robot_config.MAX_SERVO_RATE_DEG_S:g} °/s、角加速度 ≤ {robot_config.MAX_SERVO_ACCEL_DEG_S2:g} °/s²。"))
+    planned.checks.append(Check("伺服步进", True, f"角速度不超过 {max_rate:g} °/s，角加速度不超过 {max_accel:g} °/s²"))
     planned.trajectory = trajectory
     return planned

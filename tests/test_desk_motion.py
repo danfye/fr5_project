@@ -11,6 +11,8 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
@@ -240,7 +242,7 @@ class MotionTest(unittest.TestCase):
 
     def test_arming_needs_prepare_and_the_start_pose(self):
         _, _, motion = self.start_motion(q=np.add(START, [0, 0, 2.0, 0, 0, 0]).tolist())
-        with self.assertRaisesRegex(MotionError, "准备实机"):
+        with self.assertRaisesRegex(MotionError, "请先点「连接机械臂」"):
             motion.arm("trajectory", self.trajectory, self.run_dir, self.on_finished)
         motion.prepare()
         with self.assertRaisesRegex(MotionError, "轨迹起点.*J3"):
@@ -277,7 +279,7 @@ class MotionTest(unittest.TestCase):
                 cancel()
                 worker.join(5.0)
                 self.assertEqual(len(errors), 1)
-                self.assertIn("上膛已被取消", errors[0])
+                self.assertIn("操作已取消", errors[0])
                 self.assertIsNone(motion.status()["armed"])
                 beat = self.press(motion)
                 time.sleep(0.3)
@@ -350,17 +352,17 @@ class MotionTest(unittest.TestCase):
 
     def test_page_heartbeat_timeout_stops(self):
         record, arm, _ = self.run_until_stopped(lambda controller, motion, beat: beat.pause())
-        stop = self.assert_ramp_then_servo_end(record, arm, "页面心跳超时")
+        stop = self.assert_ramp_then_servo_end(record, arm, "软件界面没有响应")
         self.assertIsNone(stop["release_to_ramp_ms"])
 
     def test_shell_heartbeat_timeout_stops(self):
         record, arm, _ = self.run_until_stopped(lambda controller, motion, beat: self.shell.pause(),
                                                 shell_attached=True)
-        self.assert_ramp_then_servo_end(record, arm, "外壳心跳超时")
+        self.assert_ramp_then_servo_end(record, arm, "软件窗口没有响应")
 
     def test_shell_eof_stops(self):
         record, arm, motion = self.run_until_stopped(lambda controller, motion, beat: motion.shell_event("eof"))
-        self.assert_ramp_then_servo_end(record, arm, "外壳进程退出")
+        self.assert_ramp_then_servo_end(record, arm, "软件窗口异常关闭")
         self.assertIsNone(motion.status()["armed"])
 
     def test_window_blur_stops(self):
@@ -384,18 +386,18 @@ class MotionTest(unittest.TestCase):
             controller.main_code, controller.sub_code = 1, 149
 
         record, arm, _ = self.run_until_stopped(fault)
-        self.assert_ramp_then_servo_end(record, arm, "控制器有主/子故障码(1,149)")
+        self.assert_ramp_then_servo_end(record, arm, "故障代码 1-149")
 
     def test_emergency_stop_stops(self):
         def estop(controller, motion, beat):
             controller.estop = 1
 
         record, arm, _ = self.run_until_stopped(estop)
-        self.assert_ramp_then_servo_end(record, arm, "急停被按下")
+        self.assert_ramp_then_servo_end(record, arm, "急停已按下")
 
     def test_disarm_while_moving_stops(self):
         record, arm, _ = self.run_until_stopped(lambda controller, motion, beat: motion.disarm())
-        self.assert_ramp_then_servo_end(record, arm, "取消上膛")
+        self.assert_ramp_then_servo_end(record, arm, "已取消运行")
 
     # (d) ServoMoveEnd failing, or the arm not reporting stopped
 
@@ -500,6 +502,16 @@ class MotionTest(unittest.TestCase):
         self.assertTrue(record.stop["stop_motion_used"])
         self.assertIn("StopMotion", arm.names())
         self.assertIsNone(motion.status()["armed"])
+
+    def test_emergency_stop_says_whether_the_controller_took_it(self):
+        """The shell tells people to press the red button unless StopMotion was accepted."""
+        arm = SimpleNamespace(ServoMoveEnd=lambda cmdType: 0, StopMotion=lambda: 0, CloseRPC=lambda: None)
+        with mock.patch.object(desk_motion.robot_arm, "connect", return_value=arm):
+            self.assertEqual(desk_motion.emergency_stop("127.0.0.1"), (True, "ServoMoveEnd 返回 0；StopMotion 返回 0"))
+            arm.StopMotion = lambda: 14
+            self.assertFalse(desk_motion.emergency_stop("127.0.0.1")[0])
+        with mock.patch.object(desk_motion.robot_arm, "connect", side_effect=ConnectionRefusedError(111, "refused")):
+            self.assertFalse(desk_motion.emergency_stop("127.0.0.1")[0])
 
     # Enable, auto mode and exit
 

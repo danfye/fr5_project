@@ -14,7 +14,7 @@ from _support import REPO_ROOT
 
 DESK = REPO_ROOT / "src" / "desk"
 PACKAGE = DESK / "fr5desk"
-ORDER = ["config", "station", "records", "gating", "motion", "kinematics", "compare", "report", "api", "backend",
+ORDER = ["config", "words", "station", "records", "gating", "motion", "kinematics", "compare", "report", "api", "backend",
          "shell"]
 NEEDS = {"api": ["aiohttp"], "backend": ["aiohttp"], "shell": ["PySide6"]}
 

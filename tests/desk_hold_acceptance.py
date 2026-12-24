@@ -211,8 +211,9 @@ async def ready_arm(driver: Driver) -> None:
     real = state["real"]
     if real["needs_enable"] or real["needs_auto"]:
         state = await driver.post("/api/e2/real/enable")
-    if state["real"]["preflight"]:
-        raise RuntimeError("arm not ready: " + "；".join(state["real"]["preflight"]))
+    problems = state["real"]["preflight"] + state["real"]["reasons"]
+    if problems:
+        raise RuntimeError("arm not ready: " + "；".join(problems))
 
 
 def collect(session_dir: Path, run: dict, out: Path, name: str) -> dict:
@@ -323,7 +324,7 @@ async def backend_kill(args, out: Path, summary: dict) -> None:
         reader.wait_for_frame()
         record["before_stop"] = _arm_snapshot(reader)
         sent = time.time()
-        record["emergency_stop"] = emergency_stop(robot_ip)
+        record["emergency_stop"] = emergency_stop(robot_ip)[1]
         record["emergency_stop_s_after_kill"] = round(sent - record["killed_at"], 3)
         time.sleep(1.0)
         record["after_stop"] = _arm_snapshot(reader)

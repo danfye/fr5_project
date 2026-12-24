@@ -1,111 +1,93 @@
 /* Design tokens of the FR5 desktop software (light engineering look).
    Red (--danger*) is reserved for safety signals: fault, e-stop, stop events, status level "error". */
 :root {
-  /* Surfaces */
-  --bg-app: #F3F5F8;
+  /* Surfaces: white panes on one light grey, separated by hairlines */
+  --bg-app: #F4F5F7;
   --surface: #FFFFFF;
-  --surface-2: #F8FAFC;
-  --surface-3: #EEF2F6;
-  --border: #DDE3EA;
-  --border-strong: #C5CDD8;
-  --divider: #E6EBF0;
+  --surface-2: #F6F7F9;
+  --surface-3: #ECEEF2;
+  --border: #D9DDE3;
+  --border-strong: #B9C0CA;
+  --divider: #E7E9ED;
 
   /* Text */
-  --text: #18212F;
-  --text-2: #4A5566;
-  --text-3: #7B8696;
-  --text-inverse: #FFFFFF;
+  --text: #1C222B;
+  --text-2: #4C5563;
+  --text-3: #6B7482;
 
   /* Primary (deep navy) */
   --primary: #1F3A5F;
-  --primary-hover: #28507F;
+  --primary-hover: #2A4C7A;
   --primary-pressed: #172C49;
-  --primary-weak: #E7EDF5;
-  --primary-weak-2: #D5E0ED;
+  --primary-weak: #E9EEF5;
   --focus: #3D6FA8;
 
   /* Semantic */
-  --success: #2E7D5B;
-  --success-weak: #E6F2EC;
-  --warning: #A86A12;
-  --warning-weak: #FBF1DE;
+  --success: #2B7553;
+  --warning: #96590A;
+  --warning-weak: #FCF4E3;
+  --warning-line: #E9CF9C;
   --danger: #C62828;
-  --danger-weak: #FBE9E9;
-  /* Disabled controls: dark grey on light grey, 4.96:1. */
-  --disabled-bg: #E9EDF2;
-  --disabled-text: #5B6676;
-  --disabled-border: #D5DCE4;
+  --danger-weak: #FCECEC;
+  --danger-line: #EFBDBD;
+  /* Disabled controls: dark grey on light grey, 4.9:1. */
+  --disabled-bg: #ECEEF2;
+  --disabled-text: #5E6775;
   --motion: #1F5FA8;
   --motion-2: #1A5596;
-  --neutral-dot: #A3ADBA;
-
-  /* Chart encoding (same as fr5lab.plotting) */
-  --c-theory: #000000;
-  --c-sim: #0072B2;
-  --c-meas: #D55E00;
-  --c-grid: #D9DEE5;
 
   /* Type */
   --font: "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", "Noto Sans Mono CJK SC", "DejaVu Sans Mono", monospace;
-  --fs-caption: 12px;
-  --fs-small: 13px;
-  --fs-body: 14px;
+  --fs-caption: 13px;
+  --fs-small: 14px;
+  --fs-body: 15px;
   --fs-h3: 16px;
   --fs-h2: 18px;
-  --fs-h1: 20px;
-  --fs-kpi: 22px;
-  --lh: 1.5;
+  --fs-h1: 21px;
+  --lh: 1.6;
   --fw-medium: 500;
   --fw-semibold: 600;
 
-  /* Space (4 px grid) */
-  --s1: 4px;
-  --s2: 8px;
-  --s3: 12px;
-  --s4: 16px;
-  --s5: 20px;
-  --s6: 24px;
-  --s8: 32px;
+  /* Space */
+  --pad: 24px;
+  --pad-pane: 20px;
 
-  /* Shape and depth */
-  --r-control: 6px;
-  --r-card: 10px;
-  --r-pill: 999px;
-  --shadow-1: 0 1px 2px rgba(15, 23, 42, .06);
-  --shadow-2: 0 1px 2px rgba(15, 23, 42, .06), 0 2px 8px rgba(15, 23, 42, .05);
-  --shadow-pop: 0 4px 12px rgba(15, 23, 42, .10), 0 12px 32px rgba(15, 23, 42, .10);
+  /* Shape */
+  --r: 4px;
+  --shadow-pop: 0 6px 24px rgba(20, 28, 40, .16);
 
   /* Frame */
   --h-header: 52px;
-  --h-status: 36px;
-  --h-message: 30px;
-  --w-rail: 232px;
-  --w-panel: 400px;
-  --h-control: 32px;
-  --h-row: 32px;
-  --gap: 12px;
-
-  /* Viewport */
-  --view-top: #F8F9FB;
-  --view-bottom: #E4E8EE;
+  --h-status: 38px;
+  --w-rail: 208px;
+  --w-panel: 424px;
+  --h-control: 34px;
+  --h-row: 36px;
+  --h-tabs: 44px;
 
   --ease: cubic-bezier(.2, .7, .2, 1);
   --t-fast: 120ms;
   --t-med: 200ms;
 }
 
-/* 1366 × 768 and other short or narrow windows: shrink the frame, keep type sizes. */
+/* 1366 × 768 and other short or narrow windows. */
 @media (max-width: 1600px), (max-height: 900px) {
   :root {
-    --h-header: 46px;
+    --fs-caption: 12px;
+    --fs-small: 13px;
+    --fs-body: 14px;
+    --fs-h3: 15px;
+    --fs-h2: 16px;
+    --fs-h1: 18px;
+    --pad: 16px;
+    --pad-pane: 14px;
+    --h-header: 44px;
     --h-status: 32px;
-    --h-message: 28px;
-    --w-rail: 196px;
-    --w-panel: 340px;
-    --gap: 8px;
-    --s4: 12px;
-    --s5: 16px;
-    --s6: 20px;
+    --w-rail: 164px;
+    --w-panel: 344px;
+    --h-control: 32px;
+    --h-row: 30px;
+    --h-tabs: 38px;
   }
 }

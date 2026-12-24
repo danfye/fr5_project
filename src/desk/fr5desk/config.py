@@ -13,6 +13,7 @@ SIM_DIR = REPO_ROOT / "src" / "sim"
 
 APP_NAME = "机械臂理论力学实验平台"
 APP_SUBTITLE = "FR5 · 静力学 · 运动学 · 动力学"
+ESTOP_PRESSED = "急停已按下"      # the motion layer reports it, the status bar gives it its own item
 EXPERIMENT_NAMES = {"e1": "实验一", "e2": "实验二", "e3": "实验三"}
 EXPERIMENT_TITLES = {"e2": "多关节机械臂上给定点的位置、速度与加速度测量实验"}
 
