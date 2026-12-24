@@ -105,6 +105,15 @@ class ThreeWayTest(unittest.TestCase):
                 # The threshold lines count as data: the legend may not hide them.
                 self.assertFalse(style.legend_overlaps_data(fig, errors, errors.get_legend()))
 
+    def test_a_failed_run_is_not_printed_as_within_its_threshold(self):
+        far = dataclasses.replace(self.measured, centers_mm=self.measured.centers_mm + 5.0)
+        with style.paper_rc():
+            data = kinematics.three_way(self.theory, "position", "J4", self.simulation, [far])
+            fig = kinematics.figure(data)
+            errors = next(ax for ax in fig.axes if ax.get_yscale() == "log")
+            label = errors.get_legend().get_texts()[0].get_text()
+        self.assertRegex(label, r"^实测 max [\d.]+ > 0\.5 超差$")
+
     def test_format_value(self):
         self.assertEqual(kinematics.format_value(5.6e-5), "5.6×10⁻⁵")
         self.assertEqual(kinematics.format_value(6.873), "6.87")

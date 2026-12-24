@@ -13,7 +13,7 @@ one dotted (largest error 0.1 % of the peak). An RMS threshold is compared with 
 with each instant, so the measured statistic is drawn too: a thin line in the measurement
 colour (a band from the smallest to the largest run for several runs). Each legend entry of
 the error panel pairs a statistic with its threshold line and reads "statistic ≤ threshold
-judgement" (units on the axis), the judgement by :mod:`fr5lab.tolerance`; the threshold lines,
+judgement" (">" when a single run fails; units on the axis), the judgement by :mod:`fr5lab.tolerance`; the threshold lines,
 reference lines, have no entries of their own.
 
 Measured runs are compared at the theory times shifted by their lag behind the theory,
@@ -160,6 +160,13 @@ def verdict(judgements) -> str:
     return f"{passed}/{len(judgements)} 合格"
 
 
+def _criterion(threshold: tolerance.Threshold, judgements) -> str:
+    """"≤ threshold 合格" after the statistic; ">" for a single run that failed, so the relation holds as printed."""
+    failed = [item for item in judgements if item is not None and not item.passed]
+    sign = ">" if len(judgements) == 1 and failed else "≤"
+    return f"{sign} {format_value(threshold.value)} {verdict(judgements)}"
+
+
 _STATISTIC_NAMES = {"max": "max", "rms": "RMS"}
 
 
@@ -208,7 +215,7 @@ def figure(data: ThreeWay, *, time_label: str = "时间 t (s)") -> Figure:
                                    alpha=0.35, linewidth=0)
         line = errors.axhline(threshold.value, zorder=2, **style.MEASURED_THRESHOLD)
         entries.append(((level, line), f"实测 {_STATISTIC_NAMES[threshold.statistic]} {text} "
-                                       f"≤ {format_value(threshold.value)} {verdict(judged['measured'])}"))
+                                       f"{_criterion(threshold, judged['measured'])}"))
         error_values += [run_errors.ravel(), np.array([threshold.value])]
     if data.simulation is not None:
         curves.plot(time_s, data.magnitude(data.simulation), label="仿真", zorder=4,
@@ -219,7 +226,7 @@ def figure(data: ThreeWay, *, time_label: str = "时间 t (s)") -> Figure:
         line = errors.axhline(threshold.value, zorder=2, **style.SIMULATION_THRESHOLD)
         entries.append(((curve, line), f"仿真 {_STATISTIC_NAMES[threshold.statistic]} "
                                        f"{format_value(_statistic(threshold, sim_error))} "
-                                       f"≤ {format_value(threshold.value)} {verdict([judged['simulation']])}"))
+                                       f"{_criterion(threshold, [judged['simulation']])}"))
         error_values += [sim_error, np.array([threshold.value])]
     curves.plot(time_s, data.magnitude(data.theory), label="理论（基点法）", zorder=5, **style.THEORY)
 
