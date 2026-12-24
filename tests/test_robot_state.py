@@ -476,6 +476,7 @@ class SigtermTest(unittest.TestCase):
 
     def test_signals_during_cleanup_are_held_and_reported(self):
         previous = signal.getsignal(signal.SIGTERM)
+        interrupt = signal.getsignal(signal.SIGINT)     # ignored when the tests run as a shell background job
         try:
             kinematics_run.install_sigterm_handler()
             with kinematics_run.deferred_signals() as received:
@@ -484,7 +485,7 @@ class SigtermTest(unittest.TestCase):
                 time.sleep(0.1)
             self.assertEqual(sorted(received), sorted([signal.SIGTERM, signal.SIGINT]))
             self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
-            self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+            self.assertIs(signal.getsignal(signal.SIGINT), interrupt)
         finally:
             signal.signal(signal.SIGTERM, previous)
 
