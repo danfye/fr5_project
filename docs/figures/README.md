@@ -5,6 +5,7 @@
 ```bash
 python3 docs/figures/make_formal_figures.py    # 正式指导书用图（约 10 s）
 python3 docs/figures/make_internal_figures.py  # 内部分析用图，并打印文档引用的数值（约 5 s）
+python3 docs/figures/make_dynamics_figures.py  # 实验三理论与仿真的对照图，并打印文档引用的数值（约 10 s）
 python3 docs/figures/build_formal_docx.py       # 由总纲 md 重新生成正式 docx，并读回核对
 ```
 
@@ -21,7 +22,7 @@ python3 docs/figures/build_formal_docx.py       # 由总纲 md 重新生成正�
 | `fr5_structure_photo.jpg` | 实验室 FR5 照片标注：J1–J6、大臂、小臂、法兰上的红色六维力传感器 | `src/fr5_photo_arm.jpg`（由本地 `pics/` 原图裁剪、虚化背景得到；原图不入库） |
 | `fr5_structure_cad.png` | CAD 渲染：(a) 整臂与基座坐标系 Oxyz、J1–J3 轴线；(b) 腕部 J4–J6、法兰中心、传感器坐标原点 O<sub>s</sub> 与 z<sub>s</sub> | `src/sim/assets/` 的 STL，`fr5lab.model.forward_kinematics` 求关节中心；起始位姿与实验二工况 A 相同 |
 | `statics_hanging_weights.png` | 实验一：传感器下的开孔透明板挂砝码，侧视与俯视，合力作用点 C、新简化中心 O′ | 示意：孔距 20 mm、孔位 ±60 mm，两只砝码为例；俯视图 y<sub>s</sub> 朝下（z<sub>s</sub> 指向纸内，右手系） |
-| `dynamics_plate_sand.png` | 实验三：推板推沙侧视（Coulomb 楔、合力 P、推进方向）与俯视（插入—推进—抬出路径） | Coulomb 楔按 φ = 35°、δ = 17.5°、α = 60°（后仰）、d = 50 mm 计算，与总纲和 SPH 方案的算例相同；起点距后壁 100 mm |
+| `dynamics_plate_sand.png` | 实验三：推板推沙侧视（推进 40 mm 时的破坏楔体、堆沙、合力 F、推进方向）与俯视（插入—推进—抬出路径） | 由 `fr5lab.experiments.dynamics.wedge` 按 φ = 35°、δ = 17.5°、α = 60°（后仰）、d = 50 mm 计算；堆沙按扫过的面积画成三角形；起点距后壁 100 mm |
 | `software_steps.png` | 实验软件的八步流程与“先仿真后实机”约束 | 示意 |
 
 传感器为 D82 × 28 mm 圆柱，按实物尺寸画在法兰上；厂家 STEP 模型里没有传感器。
@@ -39,3 +40,13 @@ python3 docs/figures/build_formal_docx.py       # 由总纲 md 重新生成正�
 | `controller_time_steps.png` | 20004 相邻帧的控制器时间间隔（6/12 ms 台阶）与 PC 接收间隔（约 10 ms） | `state_capture_10s/state_20004.csv` |
 
 脚本打印的数值（2026-12-19 生成）：J4 对理论的误差 RMS，位置 0.091–0.136 mm、速度 1.25–1.42 mm/s、加速度 6.87–8.54 mm/s²（峰值 238）；Chrono 对理论 2.0 × 10⁻⁵ mm、2.4 × 10⁻⁶ mm/s、5.6 × 10⁻⁵ mm/s²；滞后 68–77 ms；六次运行误差最小的半窗都是 144 ms；残差斜率 0.55 mdeg/(°/s)，折算采样时刻偏差 RMS 0.59 ms；纯延时残差 9.3–11.5 mdeg，延时 36–46 ms + 一阶低通 τ 27–35 ms 后为 6.9–8.2 mdeg。
+
+## 实验三理论与仿真的对照图
+
+由 `make_dynamics_figures.py` 从 `work/verified/dynamics_20261224/` 与 `fr5lab` 生成，嵌在 `docs/experiments/推板推沙理论与仿真对照.md`。作图代码在 `src/fr5lab/plotting/dynamics.py`，命令行 `python3 -m fr5lab.experiments.dynamics.run compare` 用同一份。
+
+| 图 | 内容 | 数据 |
+|---|---|---|
+| `dynamics_steady_horizontal.png`、`dynamics_steady_moment.png` | 四种深度与倾角的平均水平阻力、力矩（推进 20–60 mm）：平面楔体、修正后的理论、仿真；下栏为仿真与理论之差 | 5 mm 与 3.33 mm 间距外推到零间距，误差线是外推量 |
+| `dynamics_d50_a90_horizontal.png`、`dynamics_d50_a60_horizontal.png` | 深 50 mm 时水平阻力随推进距离的变化 | 5 mm 间距，推进 200 mm |
+| `dynamics_d50_a90_sand.png`、`dynamics_d50_a60_sand.png` | 板宽中间截面的砂速与理论破裂面 | 3.33 mm 间距的粒子文件，不入库；加 `--raw <完整算例目录>` 才重画 |
