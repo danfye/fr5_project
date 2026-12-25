@@ -94,6 +94,7 @@ class DeskApp:
         # the one the page says is on its screen (or None), since when one is due that it does not show,
         # when one was due last, and the calls left to the shell.
         self.page_shows: object = None
+        self.window_active = True       # the shell says when another program is in front of its window
         self._alert_owed: Optional[float] = None
         self._alert_due_at = 0.0
         self._alert_told: set = set()
@@ -381,7 +382,7 @@ class DeskApp:
         if call is not None:
             self._alert_due_at = now
         over = stop is None or now - self._alert_due_at >= ALERT_SHOWN_WITHIN_S     # a short break is no end
-        if (over if call is None else call == self.page_shows):
+        if (over if call is None else self.window_active and call == self.page_shows):
             self._alert_owed, self._alert_told = None, set()
         elif call is not None:
             if self._alert_owed is None:

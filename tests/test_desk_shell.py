@@ -202,6 +202,24 @@ class ShellTest(unittest.TestCase):
         self.close()
         self.assertTrue(self.wait(lambda: not self.window.isVisible()))
 
+    def test_the_backend_hears_when_another_program_is_in_front(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QGuiApplication
+
+        window = self.open("moving", 0.1)
+        for state, active in ((Qt.ApplicationInactive, False), (Qt.ApplicationActive, True)):
+            with mock.patch.object(window.backend, "send") as send, \
+                    mock.patch.object(QGuiApplication, "applicationState", return_value=state):
+                window._application_state(state)
+            said = [call.args[0] for call in send.call_args_list if call.args[0]["type"] != "beat"]
+            self.assertEqual(said, [{"type": "active", "value": active}] + ([] if active else [{"type": "event", "name": "blur"}]))
+        window._control({"type": "alert"})
+        self.assertTrue(window._prompt.windowFlags() & Qt.WindowStaysOnTopHint)     # above the other program
+        self.assertTrue(window._prompt.isVisible())
+        window._control({"type": "arm", "state": "stopped"})
+        self.close()
+        self.assertTrue(self.wait(lambda: not self.window.isVisible()))
+
     def test_the_message_brings_a_minimised_window_back(self):
         window = self.open("moving", 0.1)
         window.showMinimized()

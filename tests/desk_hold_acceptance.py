@@ -21,7 +21,9 @@ reached by holding through the "move to start" phase):
 - ``backend_kill``: B with 6 s, ``kill -9`` the backend at 1.5 s, then send ServoMoveEnd and StopMotion
   the way the shell does, and watch the arm on 20004.
 
-Before the first motion the script prints where the arm stands and where it will go, and waits for Enter.
+Before the first motion the script prints where the arm stands and where it will go, and waits for an Enter
+with nothing typed before it; anything else, Ctrl+C or an arm moved meanwhile ends it without a motion. Run it
+in a terminal (``ssh -t``): input from a pipe is accepted for a virtual arm only.
 
 When the arm moves with the button up, a stop is overdue or did not get through, or the live data are gone,
 the script says at once to press the emergency stop, sends a stop of its own and ends. After any other
@@ -55,7 +57,9 @@ from pathlib import Path
 import aiohttp
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "src" / "desk"))
+# Both packages of this checkout, here and in the backend, not an fr5lab installed from another one.
+SOURCES = [str(REPO / "src" / "desk"), str(REPO / "src")]
+sys.path[:0] = SOURCES
 
 from fr5desk import motion, station as station_module  # noqa: E402
 from fr5desk.backend import SHELL_PREFIX  # noqa: E402
@@ -81,6 +85,7 @@ MOVED_DEG = 0.3                                 # a run whose joints all stay cl
 PAUSE_S = 1.2                                   # between a stop and the next press; the arm is watched
 RELEASE_WITHIN_S = 4.0                          # 1 s to stop, LATE_START_S of watching and some margin
 STALE_S = 0.3                                   # without live data for longer nobody knows what the arm does
+MOVED_MEANWHILE = "the arm was moved after its way was printed, or its live data are gone"
 SCENARIOS = ("second_connection", "start_release", "runs", "release", "page_beat", "shell_beat", "shell_eof", "backend_kill")
 # How the reason of the stop must begin, per scenario (fr5desk.motion).
 STOP_REASONS = {"release": motion.RELEASED, "page_beat": "软件界面没有响应", "shell_beat": "软件窗口没有响应",
@@ -106,21 +111,23 @@ def go_on(summary: dict) -> None:
         raise Problem
 
 
-def ask(joints, target) -> None:
+def ask(joints, target, robot_ip: str) -> None:
     """Whoever stands at the emergency stop looks at the way before the first motion."""
     if joints is None:
         raise RuntimeError("no live data")
+    if not sys.stdin.isatty() and not robot_ip.startswith("127."):      # what a pipe holds may be older than the question
+        raise RuntimeError("a real arm is only moved from a terminal (ssh -t)")
     print("第一次运动（从当前位置直接移到目标，J1–J6，°）：", flush=True)
     for name, pose in (("当前", joints), ("目标", target)):
         print(f"  {name}  " + "  ".join(f"{value:8.2f}" for value in pose), flush=True)
     if sys.stdin.isatty():
         termios.tcflush(sys.stdin, termios.TCIFLUSH)        # an Enter typed ahead is no answer
-    print("确认途中没有障碍物、有人守在急停旁，然后按一次回车。按下后几秒内开始运动：", flush=True)
+    print("确认途中没有障碍物、有人守在急停旁，然后只按一次回车，几秒内开始运动。不运动就按 Ctrl+C：", flush=True)
 
 
 def answer() -> None:
-    """No Enter, no motion."""
-    if not sys.stdin.readline():
+    """Only an empty line lets the arm move: 「n」 and Enter means no."""
+    if sys.stdin.readline() != "\n":         # "" is a closed input
         raise RuntimeError("nobody confirmed the first motion")
 
 
@@ -132,7 +139,8 @@ class Backend:
     """The backend child process with the shell side of its pipes."""
 
     def __init__(self, station: Path, work: Path):
-        env = dict(os.environ, FR5DESK_TOKEN=TOKEN, PYTHONPATH=str(REPO / "src" / "desk"))
+        self.robot_ip = station_module.load(station).robot_ip
+        env = dict(os.environ, FR5DESK_TOKEN=TOKEN, PYTHONPATH=os.pathsep.join(SOURCES))
         self.log = (work / "backend.log").open("a", encoding="utf-8")
         self.process = subprocess.Popen(
             [sys.executable, "-m", "fr5desk.backend", "--shell-pipe", "--port", "0", "--work-dir", str(work),
@@ -352,10 +360,14 @@ async def start_session(driver: Driver) -> None:
 async def ready_arm(driver: Driver) -> None:
     if not driver.asked:
         state = await driver.state()
-        ask(state["status"]["q_deg"], state["condition"]["start_deg"])
+        shown = state["status"]["q_deg"]
+        ask(shown, state["condition"]["start_deg"], driver.backend.robot_ip)
         while not select.select([sys.stdin], [], [], 0)[0]:     # not on a thread: Ctrl+C has to end it
             await asyncio.sleep(0.1)
         answer()
+        status = (await driver.state())["status"]
+        if not live(status) or far_from(status["q_deg"], shown):
+            raise RuntimeError(MOVED_MEANWHILE)
         driver.asked = True
     state = await driver.post("/api/e2/real/prepare")
     real = state["real"]
@@ -486,10 +498,10 @@ def second_connection(args, out: Path, summary: dict) -> None:
         if reasons:
             raise RuntimeError("arm not ready: " + "；".join(reasons))
         joints = [float(value) for value in frame.pkg.jt_cur_pos]
-        ask(joints, [joints[0] + SECOND_CONNECTION_MOVE_DEG, *joints[1:]])
+        ask(joints, [joints[0] + SECOND_CONNECTION_MOVE_DEG, *joints[1:]], station.robot_ip)
         answer()
         if far_from(robot_arm.latest_frame(reader).value("jt_cur_pos"), joints):
-            raise RuntimeError("the arm was moved after its way was printed")
+            raise RuntimeError(MOVED_MEANWHILE)
         try:
             robot_arm.check(first.RobotEnable(1), "RobotEnable(1)")
             if not robot_arm.wait_enable_state(reader, 1, 5.0):

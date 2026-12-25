@@ -5,6 +5,7 @@ directory, reads ``window.fr5desk`` (contract §10) once the page is ready and c
 screenshot. Skipped without PySide6 and aiohttp (base interpreters).
 """
 
+import asyncio
 import importlib.util
 import json
 import os
@@ -189,6 +190,38 @@ class DeskHoldButtonTest(unittest.TestCase):
         self.assertEqual(shell, [{"type": "alert"}])
         harness.virtual_arm.stop_default = "ok"
         page.wait("!document.querySelector('.stop-alert, .stop-check')", 6)
+
+    def test_a_hidden_page_shows_nothing(self):
+        """Minimised with the call on it: the window has to say it; and what is over is not reported later."""
+        from _desk_qt import pump
+
+        harness, page, shell = self.harness, self.page, []
+        harness.desk.shell_send = shell.append
+        self.release_while_it_moves()
+        page.wait("window.fr5desk.sent.some(m => m.type === 'alert_shown' && m.call === 'alert')", 3)
+        self.assertEqual(shell, [])
+        page.view.hide()
+        hidden = time.monotonic()
+        while not shell and time.monotonic() - hidden < 3:
+            pump(0.05)
+        self.assertEqual(shell, [{"type": "alert"}])
+        page.view.show()
+        page.wait("window.fr5desk.sent.filter(m => m.type === 'alert_shown').at(-1).call === 'alert'", 2)
+
+        page.view.hide()                # the link is renewed, then the arm stands, and nobody looks
+        pump(0.3)
+        old = harness.desk.control_ws
+        asyncio.run_coroutine_threadsafe(old.close(), harness.loop)
+        renewed = time.monotonic()
+        while harness.desk.control_ws in (None, old) and time.monotonic() - renewed < 10:
+            pump(0.05)
+        self.assertNotIn(harness.desk.control_ws, (None, old))
+        pump(0.5)
+        harness.virtual_arm.stop_default = "ok"
+        harness.wait_state(lambda s: not s["status"]["stop"], 10)
+        page.view.show()
+        pump(1.0)
+        self.assertIsNone(harness.desk.page_shows)
 
     def test_a_teacher_ends_a_check_that_takes_long(self):
         """The data show the arm standing but never say "stopped": no alert, and a button after 3 s."""

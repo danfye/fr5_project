@@ -56,6 +56,8 @@ class Desk(api.DeskApp):
         arm = self.motion
         while not arm.status()["reader"]["ok"]:
             time.sleep(0.02)
+        while motion._now() - arm._shell_beat > 0.2:       # the backend reads the first beat after it started this
+            time.sleep(0.02)
         assert arm.prepare()["reasons"] == []
         arm.arm("start", cycloidal_trajectory(START, [3.0, 0, 0, 0, 0, 0], 0.4), None, lambda record: None)
         arm.hold(True)
@@ -137,7 +139,6 @@ class BackendProcessTest(unittest.TestCase):
         self.assertFalse({"Mode", "RobotEnable"} & set(self.arm.names()))
         self.assertGreater(self.arm.names().count("StopMotion"), 3)
 
-
     def test_an_overdue_stop_reaches_the_shell_as_a_line(self):
         """No page is there to call for the emergency stop, so the process asks the shell to."""
         self.arm.stop_default = 14
@@ -154,6 +155,16 @@ class BackendProcessTest(unittest.TestCase):
         code, states, _ = self.leave_while_moving(overdue)
         self.assertEqual([item for item in seen if item["type"] == "alert"], [{"type": "alert"}])
         self.assertEqual((code, states[-2:]), (0, ["stopped", "disconnected"]))
+
+    def test_the_shell_says_whether_its_window_is_in_front(self):
+        from fr5desk import backend
+
+        desk, seen = mock.Mock(), []
+        desk.motion.shell_beat.side_effect = lambda: seen.append(desk.window_active)
+        sent = ({"type": "active", "value": False}, {"type": "beat"}, {"type": "active", "value": True}, {"type": "beat"})
+        with mock.patch("sys.stdin", [json.dumps(message) for message in sent]):
+            backend._read_shell(desk, mock.Mock(), mock.Mock())
+        self.assertEqual(seen, [False, True])
 
 
 @unittest.skipIf(RobotStatePkg is None or aiohttp is None, "needs the vendor SDK and aiohttp (fr5-local)")
@@ -172,7 +183,7 @@ class AlertOrderTest(unittest.TestCase):
     @staticmethod
     def told(api, clock, order, hangs_at) -> bool:
         sent = []
-        desk = types.SimpleNamespace(shell_send=sent.append)
+        desk = types.SimpleNamespace(shell_send=sent.append, window_active=True)
         api.DeskApp.control_page_gone(desk)
         desk._alert_due_at = clock.now = 100.0
         on_screen = None
@@ -239,6 +250,21 @@ class AlertTest(unittest.TestCase):
         self.assertEqual(look(alert, 0.3), 1)
         desk.page_shows = "alert"
         self.assertEqual(look(estop_first, 0.6), 2)
+
+        # Behind another program: the page shows it, and nobody sees it.
+        self.lines.clear()
+        look(None, 0.05)
+        desk.page_shows = "alert"
+        self.assertEqual(look(alert, 0.5), 0)
+        desk.window_active = False
+        self.assertEqual(look(alert, 0.3), 0)
+        self.assertEqual(look(alert, 0.3), 1)
+        self.assertEqual(look(alert, 0.6), 1)
+        desk.window_active = True                   # somebody came back and left again
+        look(alert, 0.05)
+        desk.window_active = False
+        self.assertEqual(look(alert, 0.6), 2)
+        desk.window_active = True
 
         # A page that hangs, and data that stutter or an arm at the edge of standing.
         self.lines.clear()

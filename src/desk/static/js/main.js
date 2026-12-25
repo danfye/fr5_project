@@ -64,6 +64,7 @@ class App {
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") this.closeMenu();
     });
+    document.addEventListener("visibilitychange", () => this.reportStopCall());
   }
 
   // ------------------------------------------------------------------ boot
@@ -247,9 +248,15 @@ class App {
     const call = kind === "alert" ? "alert" : stop?.estop_first ? "estop_first" : null;
     if (call !== this.stopCall) {
       this.stopCall = call;
-      // Which call for the emergency stop is on the screen now, or none: the second frame starts after the first was painted.
-      requestAnimationFrame(() => requestAnimationFrame(() => this.ws?.send({ type: "alert_shown", call })));
+      this.reportStopCall();
     }
+  }
+
+  /** Which call for the emergency stop is on the screen now, or none: a minimised window shows nothing. */
+  reportStopCall() {
+    const report = () => this.ws?.send({ type: "alert_shown", call: document.hidden ? null : this.stopCall });
+    if (document.hidden) report();
+    else requestAnimationFrame(() => requestAnimationFrame(report));       // the second frame starts after the first was painted
   }
 
   /** What a teacher at the arm can say about it; a window that only watches does not ask. */

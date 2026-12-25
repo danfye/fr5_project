@@ -103,11 +103,18 @@ class StopProblemsTest(unittest.TestCase):
 @unittest.skipUnless(READY, "needs the vendor SDK and aiohttp (fr5-local)")
 class BeforeTheFirstMotionTest(unittest.TestCase):
     def test_the_way_is_printed_and_nothing_moves_without_an_answer(self):
-        """A closed input is no answer, and neither is one typed ahead at a terminal."""
-        for sent, posts in ((b"\n", ["prepare"]), (b"", [])):
-            with self.subTest(sent):
+        """A closed input is no answer, neither is a refusal, and an arm that was moved goes another way."""
+        def state(q_deg, level="ok"):
+            return {"status": {"q_deg": q_deg, "items": [{"key": "state20004", "level": level}]},
+                    "condition": {"start_deg": [1.25] * 6}}
+
+        there = state([6.5] * 6)
+        for sent, later, posts in ((b"\n", there, ["prepare"]), (b"", there, []), (b"n\n", there, []), (b" \n", there, []),
+                                   (b"\n", state([6.5] * 5 + [7.0]), []), (b"\n", state([6.5] * 6, "error"), [])):
+            with self.subTest(sent, later=later["status"]):
                 driver, printed = mock.Mock(asked=False), io.StringIO()
-                driver.state = mock.AsyncMock(return_value={"status": {"q_deg": [6.5] * 6}, "condition": {"start_deg": [1.25] * 6}})
+                driver.backend.robot_ip = "127.0.0.9"
+                driver.state = mock.AsyncMock(side_effect=[there, later])
                 driver.post = mock.AsyncMock(return_value={"real": {"needs_enable": False, "needs_auto": False,
                                                                     "preflight": [], "reasons": []}})
                 reading, writing = os.pipe()
@@ -120,7 +127,14 @@ class BeforeTheFirstMotionTest(unittest.TestCase):
                         self.assertRaises(RuntimeError, asyncio.run, acceptance.ready_arm(driver))
                 self.assertRegex(printed.getvalue(), r"(?s)当前 +6\.50.*目标 +1\.25")
                 self.assertEqual([call.args[0].rsplit("/", 1)[1] for call in driver.post.await_args_list], posts)
-        self.assertRaises(RuntimeError, acceptance.ask, None, [0.0] * 6)
+        self.assertRaises(RuntimeError, acceptance.ask, None, [0.0] * 6, "127.0.0.9")
+
+    def test_a_real_arm_is_not_moved_by_a_pipe(self):
+        printed = io.StringIO()
+        with mock.patch("sys.stdin", io.StringIO("\n")), contextlib.redirect_stdout(printed):
+            with self.assertRaisesRegex(RuntimeError, "terminal"):
+                acceptance.ask([0.0] * 6, [1.0] * 6, "10.0.0.9")
+        self.assertEqual(printed.getvalue(), "")
 
     def test_an_enter_typed_ahead_is_no_answer(self):
         import pty
@@ -129,7 +143,7 @@ class BeforeTheFirstMotionTest(unittest.TestCase):
         self.addCleanup(os.close, ours)
         os.write(ours, b"\n\n")
         with open(theirs) as stdin, mock.patch("sys.stdin", stdin), contextlib.redirect_stdout(io.StringIO()):
-            acceptance.ask([0.0] * 6, [1.0] * 6)
+            acceptance.ask([0.0] * 6, [1.0] * 6, "10.0.0.9")
             self.assertFalse(acceptance.select.select([stdin], [], [], 0.2)[0])
             os.write(ours, b"\n")
             self.assertTrue(acceptance.select.select([stdin], [], [], 2.0)[0])
@@ -140,6 +154,7 @@ class BeforeTheFirstMotionTest(unittest.TestCase):
 
     def test_the_second_connection_asks_before_it_enables_the_arm(self):
         self.assert_not_enabled("")
+        self.assert_not_enabled("n\n")
 
     def assert_not_enabled(self, typed, moved_to=None):
         arm, reader = mock.Mock(), mock.Mock()
@@ -149,7 +164,7 @@ class BeforeTheFirstMotionTest(unittest.TestCase):
         latest = mock.Mock()
         latest.value.return_value = moved_to or pose
         args, summary = mock.Mock(station=None), {"results": []}
-        with mock.patch.object(acceptance.station_module, "load"), \
+        with mock.patch.object(acceptance.station_module, "load", return_value=mock.Mock(robot_ip="127.0.0.9")), \
                 mock.patch.object(acceptance, "StateReader", return_value=reader), \
                 mock.patch.object(acceptance.robot_arm, "connect", return_value=arm), \
                 mock.patch.object(acceptance.robot_arm, "blocking_reasons", return_value=[]), \

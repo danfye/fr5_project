@@ -11,7 +11,8 @@ The backend reports whether the arm may be moving (``arm`` lines). Whenever the 
 on the arm being at rest it says so first, in a native message that needs no page, backend or
 network: 「请立即按下急停按钮」. Only then does it send ServoMoveEnd and StopMotion over its own
 XMLRPC connection, on a thread, because that takes seconds when the controller does not answer.
-The same message appears when the backend reports (``alert``) that the page fails to show its own.
+The same message appears when the backend reports (``alert``) that nobody can see the one of the page:
+it hangs, the window is minimised, or another program is in front of it (``active`` lines).
 
 The only module that imports PySide6.
 """
@@ -181,6 +182,7 @@ class Window(QMainWindow):
         kind = message.get("type")
         if kind == "ready":
             self.base_url = f"http://127.0.0.1:{message['port']}"
+            self._report_active()
             self._load_page()
         elif kind == "print_pdf":
             self._print_pdf(str(message["url"]), str(message["path"]))
@@ -227,8 +229,13 @@ class Window(QMainWindow):
         self.backend.send({"type": "event", "name": name})
 
     def _application_state(self, state) -> None:
+        self._report_active()
         if state != Qt.ApplicationActive:
             self._event("blur")
+
+    def _report_active(self) -> None:
+        """Behind another program the page may show a call for the emergency stop that nobody sees."""
+        self.backend.send({"type": "active", "value": QGuiApplication.applicationState() == Qt.ApplicationActive})
 
     def changeEvent(self, event) -> None:
         if event.type() == event.Type.WindowStateChange and self.windowState() & Qt.WindowMinimized:
@@ -273,6 +280,8 @@ class Window(QMainWindow):
         self.activateWindow()
         if self._prompt is None:
             self._prompt = QMessageBox(QMessageBox.Critical, config.APP_NAME, "", QMessageBox.Ok, self)
+            self._prompt.setWindowFlag(Qt.WindowStaysOnTopHint)     # also above another program
+            self._prompt.setStyleSheet("QLabel { font-size: 24px; } QPushButton { font-size: 16px; padding: 6px 18px; }")
             self._prompt.button(QMessageBox.Ok).setText("知道了")
             self._prompt.finished.connect(self._prompt_closed)
         self._prompt.setText(text)
