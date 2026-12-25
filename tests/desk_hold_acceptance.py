@@ -260,7 +260,7 @@ class Driver:
             await self.post("/api/e2/theory")
         if not done["simulation"]:
             await self.post("/api/e2/simulation")
-            state = await self.wait(lambda s: (s["simulation"] or {}).get("state") in ("done", "failed"), 120)
+            state = await self.wait(lambda s: (s["simulation"] or {}).get("state") in ("done", "failed") and not s["busy"], 120)
             if state["simulation"]["state"] != "done":
                 raise RuntimeError(f"simulation failed: {state['simulation']}")
         await self.post("/api/step", {"step": "real"})

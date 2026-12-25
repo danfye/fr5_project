@@ -276,7 +276,7 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(position["notes"], [])
 
         await self.post("/api/e2/simulation", expect=202)
-        state = await self.wait_for(lambda s: (s["simulation"] or {}).get("state") in ("done", "failed"))
+        state = await self.wait_for(lambda s: (s["simulation"] or {}).get("state") in ("done", "failed") and not s["busy"])
         self.assertEqual(state["simulation"]["state"], "done", state["simulation"])
         self.assertEqual(self.step(state, "real")["state"], "available", self.step(state, "real"))
 

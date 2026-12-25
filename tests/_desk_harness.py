@@ -176,7 +176,8 @@ class DeskHarness:
 
     def _simulation(self) -> dict:
         self.post("/api/e2/simulation")
-        return self.wait_state(lambda s: (s["simulation"] or {}).get("state") in ("done", "failed"), 120)
+        # The state changes a little before the last records are written and other work is allowed again.
+        return self.wait_state(lambda s: (s["simulation"] or {}).get("state") in ("done", "failed") and not s["busy"], 120)
 
     def run_trajectory(self) -> dict:
         """Prepare, move to the start and run the trajectory once, holding over a WebSocket of our own."""
