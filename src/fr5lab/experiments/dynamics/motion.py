@@ -1,4 +1,8 @@
-"""Prescribed plate motion: (optional) insertion, pause, push with smooth ends, as tip position in frame B."""
+"""Prescribed plate motion: (optional) insertion, pause, push with smooth ends, as tip position in frame B.
+
+The plate goes into the sand along its own plane, so an inclined plate cuts in without pushing sand
+aside; it moves forward by depth / tan(rake angle) on the way and arrives at x = 0.
+"""
 
 from __future__ import annotations
 
@@ -60,12 +64,14 @@ def move_time(distance: float, speed: float, ramp_s: float) -> float:
 def plate_path(case: PushCase, *, settle_s: float = 0.2, insert_speed: float = 0.0, insert_gap: float = 0.005,
                pause_s: float = 0.5, insert_ramp_s: float = 0.2) -> PlatePath:
     """Tip path of one push. `insert_speed` = 0 starts with the plate already at depth."""
+    rake = math.radians(case.rake_deg)
+    down, forward = math.sin(rake), 0.0 if case.rake_deg == 90.0 else math.cos(rake)
     segments: List[Tuple[int, float, float, float, float, float, float]] = []
     # (phase, duration, x0, z0, distance, speed, ramp)
     if insert_speed > 0.0:
-        travel = case.depth + insert_gap
-        segments.append((HOLD, settle_s, 0.0, insert_gap, 0.0, 0.0, 0.0))
-        segments.append((INSERT, move_time(travel, insert_speed, insert_ramp_s), 0.0, insert_gap, travel,
+        travel = (case.depth + insert_gap) / down
+        segments.append((HOLD, settle_s, -travel * forward, insert_gap, 0.0, 0.0, 0.0))
+        segments.append((INSERT, move_time(travel, insert_speed, insert_ramp_s), -travel * forward, insert_gap, travel,
                          insert_speed, insert_ramp_s))
         segments.append((HOLD, pause_s, 0.0, -case.depth, 0.0, 0.0, 0.0))
     else:
@@ -81,9 +87,8 @@ def plate_path(case: PushCase, *, settle_s: float = 0.2, insert_speed: float = 0
         for i in range(count + (1 if last else 0)):
             t = duration * i / count
             s, v = smooth_move(distance, speed, ramp, t) if distance > 0.0 else (0.0, 0.0)
-            down = phase == INSERT
-            rows.append((begin + t, x0 + (0.0 if down else s), z0 - (s if down else 0.0),
-                         0.0 if down else v, -v if down else 0.0, phase))
+            ahead, below = (forward, down) if phase == INSERT else (1.0, 0.0)
+            rows.append((begin + t, x0 + ahead * s, z0 - below * s, ahead * v, -below * v, phase))
         begin += duration
     table = np.asarray(rows, dtype=float)
     return PlatePath(table[:, 0], table[:, 1], table[:, 2], table[:, 3], table[:, 4], table[:, 5].astype(int))

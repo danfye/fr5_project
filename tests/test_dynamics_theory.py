@@ -15,10 +15,10 @@ from fr5lab.experiments.dynamics.presets import CASES, PushCase
 class WedgeTable(unittest.TestCase):
     # case: beta, N_gamma, F, H, V, rupture length mm, moment about the sensor, work
     TABLE = {
-        "d30_a90_v30": (17.4, 3.68, 4.97, 4.74, 1.49, 96, 0.52, 0.95),
-        "d50_a90_v30": (17.4, 3.68, 13.8, 13.2, 4.15, 159, 1.36, 2.63),
-        "d30_a60_v30": (29.5, 1.72, 2.32, 2.27, -0.50, 53, 0.25, 0.45),
-        "d50_a60_v30": (29.5, 1.72, 6.45, 6.29, -1.40, 88, 0.64, 1.26),
+        "d30_a90_v30": (17.4, 3.68, 4.97, 4.74, 1.49, 96, 0.71, 0.47),
+        "d50_a90_v30": (17.4, 3.68, 13.8, 13.2, 4.15, 159, 1.89, 1.32),
+        "d30_a60_v30": (29.5, 1.72, 2.32, 2.27, -0.50, 53, 0.33, 0.23),
+        "d50_a60_v30": (29.5, 1.72, 6.45, 6.29, -1.40, 88, 0.87, 0.63),
     }
 
     def test_table(self):
@@ -65,7 +65,28 @@ class WedgeLimits(unittest.TestCase):
 
     def test_inertia_is_negligible(self):
         for case in CASES.values():
-            self.assertLess(theory.solve(case).inertia_force, 0.05)
+            self.assertLess(theory.solve(case).inertia_force, 0.03)
+
+
+class SensorMoment(unittest.TestCase):
+    """The plate is screwed straight to the sensor, which leans back with it."""
+
+    def test_only_the_force_square_to_the_plate_turns_about_the_sensor(self):
+        # A force through a point of the face, split along the face (which passes through the sensor
+        # origin, so it has no moment) and square to it.
+        for case in CASES.values():
+            with self.subTest(case=case.name):
+                r = wedge.extended(case, 0.04)
+                alpha = math.radians(case.rake_deg)
+                square = r.horizontal * math.sin(alpha) - r.vertical * math.cos(alpha)
+                lever = case.plate.tip_to_sensor - r.point_height / math.sin(alpha)
+                self.assertAlmostEqual(r.moment_about_sensor(case), square * lever, places=12)
+
+    def test_adapter_of_the_first_runs_kept_the_sensor_above_the_tip(self):
+        plate = replace(CASES["d50_a60_v30"].plate, tip_to_sensor=0.12, sensor_leans=False)
+        x, z = replace(CASES["d50_a60_v30"], plate=plate).sensor_offset
+        self.assertAlmostEqual(x, 0.0)
+        self.assertAlmostEqual(z, 0.12)
 
 
 class CurvedRupture(unittest.TestCase):
@@ -118,7 +139,7 @@ class ExtendedWedge(unittest.TestCase):
         push = item.extended_curves([0.02, 0.04, 0.06])[0]
         self.assertTrue(push[0] < item.extended_mean(0.02, 0.06)[0] < push[2])
         self.assertAlmostEqual(item.extended_mean(0.02, 0.06)[0], push[1], delta=0.02 * push[1])
-        self.assertAlmostEqual(item.extended_work(), 0.2 * item.extended_mean(0.0, 0.2)[0])
+        self.assertAlmostEqual(item.extended_work(), 0.1 * item.extended_mean(0.0, 0.1)[0])
 
 
 class HandCalculation(unittest.TestCase):
@@ -159,7 +180,10 @@ class HandCalculation(unittest.TestCase):
                          rf"h\approx{r.point_height * 1e3:.0f}\,", rf"M\approx{r.moment:.2f}\,"):
             self.assertTrue(expected in text, expected)
         works = [hand.solve(case).work for case in CASES.values()]
-        self.assertTrue(f"量级为 {min(works):.1f}–{max(works):.1f} J" in text)
+        self.assertTrue(f"四种深度与倾角的组合为 {min(works):.2f}–{max(works):.2f} J" in text)
+        self.assertTrue("的 $H$ 为 " + "、".join(f"{force:.2f} N" for force in r.work_forces) in text)
+        self.assertTrue(rf"W\approx{r.work:.2f}\," in text)
+        self.assertTrue(rf"L={CASES['d50_a90_v30'].plate.tip_to_sensor * 1e3:.0f}\,\mathrm{{mm}}" in text)
 
 
 class PlatePaths(unittest.TestCase):
@@ -173,8 +197,8 @@ class PlatePaths(unittest.TestCase):
     def test_push_only(self):
         path = motion.plate_path(CASES["d50_a90_v30"], settle_s=0.2)
         self.check(path)
-        self.assertAlmostEqual(path.time_s[-1], 0.2 + 0.2 / 0.03 + 0.5)
-        self.assertAlmostEqual(path.x[-1], 0.2)
+        self.assertAlmostEqual(path.time_s[-1], 0.2 + 0.1 / 0.03 + 0.5)
+        self.assertAlmostEqual(path.x[-1], 0.1)
         self.assertAlmostEqual(path.vx.max(), 0.03)
         np.testing.assert_allclose(path.z, -0.05)
 
@@ -183,8 +207,16 @@ class PlatePaths(unittest.TestCase):
         self.check(path)
         self.assertGreater(path.z[0], 0.0)
         self.assertAlmostEqual(path.z[-1], -0.03)
-        self.assertEqual(path.x[path.phase == motion.INSERT].max(), 0.0)
         self.assertEqual(set(path.phase), {motion.HOLD, motion.INSERT, motion.PUSH})
+        # into the sand along the plate's own plane, down to the start of the push
+        down = path.phase == motion.INSERT
+        np.testing.assert_allclose(path.z[down], -0.03 - path.x[down] * math.tan(math.radians(60.0)), atol=1e-12)
+        self.assertAlmostEqual(path.x[0], -0.035 / math.tan(math.radians(60.0)))
+        self.assertAlmostEqual(path.x[path.phase == motion.PUSH][0], 0.0)
+
+    def test_upright_plate_goes_straight_down(self):
+        path = motion.plate_path(CASES["d30_a90_v10"], insert_speed=0.01)
+        self.assertTrue((path.x[path.phase != motion.PUSH] == 0.0).all())
 
     def test_short_move_never_exceeds_the_speed(self):
         distance, total = 0.002, motion.move_time(0.002, 0.03, 0.5)

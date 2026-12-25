@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -22,11 +23,16 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from fr5lab.experiments.dynamics import compare, hand  # noqa: E402
-from fr5lab.experiments.dynamics.presets import CASES  # noqa: E402
+from fr5lab.experiments.dynamics.presets import CASES as PRESENT_CASES  # noqa: E402
+from fr5lab.experiments.dynamics.presets import Plate  # noqa: E402
 from fr5lab.plotting import dynamics as plots  # noqa: E402
 from fr5lab.plotting import style  # noqa: E402
 
 EVIDENCE = ROOT / "work" / "verified" / "dynamics_20261224"
+# What those runs assumed: an 80 mm plate on an adapter, the sensor upright 120 mm above the tip, a
+# 200 mm push. The present plate and stroke are in fr5lab.experiments.dynamics.presets.
+PLATE_20261224 = Plate(height=0.080, tip_to_sensor=0.120, fold=0.0, sensor_leans=False)
+CASES = {name: replace(case, plate=PLATE_20261224, stroke=0.200) for name, case in PRESENT_CASES.items()}
 GEOMETRIES = ("d50_a90", "d50_a60", "d30_a90", "d30_a60")
 SHORT_WINDOW_M = (0.020, 0.045)     # covered by the 2.5 mm runs as well
 

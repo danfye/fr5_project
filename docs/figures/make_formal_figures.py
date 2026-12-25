@@ -42,6 +42,7 @@ plt.rcParams.update({
 # The start pose of experiment 2, condition A (J1 cycloid), deg.
 START_POSE = (6.545, -59.43, 35.74, -67.68, -85.87, -136.24)
 SENSOR_THICKNESS_MM = 28.0
+PLATE_START_MM = 100.0         # tip of the plate from the back wall of the sand box when the push begins
 BLUE, RED, GREEN, ORANGE, GREY = "#1f5aa6", "#c0392b", "#2e8b57", "#d35400", "#555555"
 
 
@@ -313,26 +314,40 @@ def rotated_box(base, axis, length, width):
 
 def figure_sand(path):
     """Plate pushing sand: side view with the wedge, the swept sand and the force, top view with the path."""
-    fig, (side, top) = plt.subplots(1, 2, figsize=(12.5, 5.6), gridspec_kw={"width_ratios": [1.45, 1]})
+    fig, (side, top) = plt.subplots(1, 2, figsize=(12.5, 4.9), gridspec_kw={"width_ratios": [1.55, 1]})
     case = CASES["d50_a60_v30"]
     result = wedge.extended(case, hand.STROKE_M)
     depth, alpha, delta = case.depth * 1e3, case.rake_deg, case.sand.wall_friction_deg
     beta, swept = result.beta_deg, hand.STROKE_M * 1e3
 
-    side.add_patch(Rectangle((-120, -150), 520, 150, fc="#f1dfb5", ec="none"))
-    side.plot([-120, 400], [0, 0], color="#a07b3c", lw=1.5)
-    side.plot([-120, -120, 400, 400], [10, -150, -150, 10], color="black", lw=2)
-    side.text(320, -140, "沙箱（干沙）", fontsize=10)
+    # The box to scale, x from its back wall: 500 mm long, 150 mm deep, 120 mm of sand.
+    side.add_patch(Rectangle((0, -120), 500, 120, fc="#f1dfb5", ec="none"))
+    side.plot([0, 500], [0, 0], color="#a07b3c", lw=1.5)
+    side.plot([0, 0, 500, 500], [30, -120, -120, 30], color="black", lw=2)
+    side.text(405, -110, "沙箱（干沙）", fontsize=10)
     # The plate leans back at alpha to the horizontal; its tip is at depth d; push direction +x.
-    tip = np.array([150.0, -depth])
+    tip = np.array([PLATE_START_MM + swept, -depth])
     up = np.array([-np.cos(np.radians(alpha)), np.sin(np.radians(alpha))])
-    head = tip + 150 * up
-    side.plot(*zip(tip, head), color="#7f8c8d", lw=6, solid_capstyle="butt")
-    side.add_patch(Polygon(rotated_box(head, up, 28, 82), closed=True, fc="#c0392b", ec="black"))
-    side.add_patch(Polygon(rotated_box(head + 28 * up, up, 40, 60), closed=True, fc="#d9d9d9", ec="black"))
-    label(side, tip + 105 * up, "推板（铝，宽 100 mm）", (-95, -10), size=10)
-    label(side, head + 14 * up, "六维力传感器", (-100, 0), color=RED, size=10)
-    label(side, head + 48 * up, "法兰（随机械臂运动）", (-110, 10), size=10)
+    # One plate, its front face through the sensor origin, the upper end bent back onto the sensor face.
+    back = np.array([-up[1], up[0]])
+    plate, thick = case.plate, case.plate.thickness * 1e3
+    head = tip + plate.tip_to_sensor * 1e3 * up
+    fold = head + plate.fold * 1e3 * back
+    bevel = thick * np.tan(np.radians(30.0))        # the underside is level when the plate leans back 30 degrees
+    side.add_patch(Polygon([tip, head, fold, fold - thick * up, head - thick * up + thick * back,
+                            tip + thick * back + bevel * up],
+                           closed=True, fc="#7f8c8d", ec="#4d5656", lw=0.8, zorder=4))
+    side.add_patch(Polygon(rotated_box(head, up, SENSOR_THICKNESS_MM, 82), closed=True, fc="#c0392b", ec="black"))
+    side.add_patch(Polygon(rotated_box(head + SENSOR_THICKNESS_MM * up, up, 40, 60), closed=True, fc="#d9d9d9", ec="black"))
+    side.plot(*head, "o", color="black", ms=4, zorder=6)
+    side.annotate("$O_s$", head, head + np.array([16, -20]), fontsize=11, zorder=6)
+    for end in (tip, head):
+        side.plot(*zip(end + 8 * back, end + 34 * back), color="black", lw=0.7)
+    side.annotate("", tip + 30 * back, head + 30 * back, arrowprops=dict(arrowstyle="<->", color="black", lw=1))
+    side.text(*(tip + 140 * up + 36 * back), f"L = {plate.tip_to_sensor * 1e3:.0f} mm", fontsize=10, ha="right", va="center")
+    label(side, tip + 125 * up, "推板（一块铝板，宽 100 mm，\n上端折弯，直接固定在传感器上）", (300, 95), size=10)
+    label(side, head + 14 * up + 41 * back, "六维力传感器", (-105, 5), color=RED, size=10)
+    label(side, head + 48 * up + 30 * back, "法兰（随机械臂运动）", (-125, 22), size=10)
     arrow(side, head + 75 * up + np.array([10, 0]), head + 75 * up + np.array([90, 0]), "black",
           "推进速度 v", offset=(6, -4), size=10)
     # Wedge in front of the plate, with the sand swept up over the stroke (area depth * swept) on top.
@@ -345,36 +360,35 @@ def figure_sand(path):
                   (toe[0] - 45, 48), fontsize=10, color="#8e5b10", arrowprops=dict(arrowstyle="-", color="#8e5b10", lw=1))
     side.add_patch(Polygon([tip, at_surface, toe], closed=True, fc="#e4b866", ec="#8e5b10", ls="--", lw=1.2, alpha=0.85))
     side.text(tip[0] + 62, tip[1] + 1, f"破坏楔体，β≈{beta:.0f}°", fontsize=10, color="#8e5b10")
-    side.annotate("", (tip[0] - 70, tip[1]), (tip[0] - 70, 0), arrowprops=dict(arrowstyle="<->", color="black", lw=1))
-    side.plot([tip[0] - 75, tip[0]], [tip[1], tip[1]], ":", color="black", lw=0.8)
-    side.text(tip[0] - 112, tip[1] / 2 - 4, "深度 d", fontsize=10)
-    side.text(tip[0] - 30, tip[1] - 22, f"倾角 α（图示 {alpha:.0f}°）", fontsize=10)
+    side.annotate("", (tip[0] - 105, tip[1]), (tip[0] - 105, 0), arrowprops=dict(arrowstyle="<->", color="black", lw=1))
+    side.plot([tip[0] - 110, tip[0]], [tip[1], tip[1]], ":", color="black", lw=0.8)
+    side.text(tip[0] - 100, tip[1] / 2 - 4, "深度 d", fontsize=10)
+    side.text(tip[0] - 8, tip[1] - 26, f"倾角 α（图示 {alpha:.0f}°）", fontsize=10)
     # Resultant of the sand on the plate, inclined by delta to the plate normal.
     point = tip + up * result.point_height * 1e3 / np.sin(np.radians(alpha))
     force = -np.array([np.sin(np.radians(alpha + delta)), np.cos(np.radians(alpha + delta))])
     arrow(side, point - 85 * force, point, BLUE)
     side.text(*(point - 45 * force + np.array([-8, 5])), "F", color=BLUE, fontsize=13, weight="bold")
-    side.text(-112, -178, "沙对板的分布力系可简化为合力 F（与板面法线夹角 δ，作用点在板尖以上 h），\n"
+    side.text(-60, -140, "沙对板的分布力系可简化为合力 F（与板面法线夹角 δ，作用点在板尖以上 h），\n"
               "其水平分量 H 即推进阻力；再向传感器原点 $O_s$ 简化，得到传感器测得的主矢与主矩。", fontsize=10, va="top")
-    side.set_xlim(-130, 410)
-    side.set_ylim(-215, 200)
+    side.set_xlim(-120, 510)
+    side.set_ylim(-190, 200)
     side.set_aspect("equal")
     side.set_axis_off()
     side.set_title("(a) 侧视：推板、破坏楔体、堆沙与板受的力（推进 40 mm 时）", fontsize=12)
 
     top.add_patch(Rectangle((0, 0), 500, 350, fc="#f1dfb5", ec="black", lw=2))
-    top.add_patch(Rectangle((100, 125), 6, 100, fc="#7f8c8d"))
-    top.add_patch(Rectangle((300, 125), 6, 100, fc="#7f8c8d", alpha=0.4))
-    arrow(top, (120, 175), (290, 175), "black", None)
-    top.text(140, 185, "推进约 200 mm", fontsize=10)
-    top.text(60, 240, "① 竖直插入", fontsize=10)
-    top.text(290, 240, "③ 抬出", fontsize=10)
-    top.text(170, 150, "② 匀速推进", fontsize=10)
+    top.add_patch(Rectangle((PLATE_START_MM, 125), 6, 100, fc="#7f8c8d"))
+    top.add_patch(Rectangle((PLATE_START_MM + case.stroke * 1e3, 125), 6, 100, fc="#7f8c8d", alpha=0.4))
+    arrow(top, (112, 175), (198, 175), "black", None)
+    top.text(30, 265, "① 沿板面插入", fontsize=10)
+    top.text(153, 92, f"② 匀速推进 {case.stroke * 1e3:.0f} mm", fontsize=10, ha="center")
+    top.text(195, 237, "③ 沿板面抬出", fontsize=10)
     top.annotate("", (0, -22), (500, -22), arrowprops=dict(arrowstyle="<->"))
     top.text(250, -45, "约 500 mm", ha="center", fontsize=10)
     top.annotate("", (525, 0), (525, 350), arrowprops=dict(arrowstyle="<->"))
-    top.text(535, 175, "约 350 mm\n（箱深约 150 mm，\n装沙 100–120 mm）", fontsize=10, va="center")
-    top.text(78, 98, "板宽 100 mm", fontsize=10)
+    top.text(535, 175, "约 350 mm\n（箱深约 150 mm，\n装沙 120 mm）", fontsize=10, va="center")
+    top.text(216, 170, "板宽 100 mm", fontsize=10)
     top.set_xlim(-20, 650)
     top.set_ylim(-60, 380)
     top.set_aspect("equal")

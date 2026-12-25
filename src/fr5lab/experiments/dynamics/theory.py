@@ -13,9 +13,8 @@ import numpy as np
 from fr5lab.experiments.dynamics import wedge
 from fr5lab.experiments.dynamics.presets import PushCase
 
-ALUMINIUM_DENSITY = 2700.0
 TABLE_FILE = "theory_table.csv"
-TABLE_STROKES_M = (0.0, 0.020, 0.040, 0.060, 0.100, 0.200)
+TABLE_STROKES_M = (0.0, 0.020, 0.040, 0.060, 0.080, 0.100)
 
 
 @dataclass(frozen=True)
@@ -31,7 +30,7 @@ class PushTheory:
         return wedge.extended(self.case, stroke, self.dilation_deg, self.narrow)
 
     def moment(self, result: wedge.WedgeResult) -> float:
-        return result.moment_about_sensor(self.case.plate.tip_to_sensor, self.case.rake_deg)
+        return result.moment_about_sensor(self.case)
 
     def extended_curves(self, strokes: Sequence[float]) -> np.ndarray:
         """Rows H, V and moment about the sensor of the extended wedge along the stroke."""
@@ -56,12 +55,10 @@ class PushTheory:
 
 
 def solve(case: PushCase, dilation_deg: float = 0.0, narrow: bool = True) -> PushTheory:
-    plate = case.plate
-    mass = ALUMINIUM_DENSITY * plate.width * plate.height * plate.thickness
     return PushTheory(
         case=case,
         plane=wedge.plane(case),
-        inertia_force=mass * case.speed * math.pi / (2.0 * case.ramp_s),
+        inertia_force=case.plate.mass * case.speed * math.pi / (2.0 * case.ramp_s),
         dilation_deg=dilation_deg,
         narrow=narrow,
     )

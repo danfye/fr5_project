@@ -15,6 +15,7 @@ GRAVITY = 9.81
 CASE_FILE = "case.json"
 PATH_FILE = "plate_path.csv"
 OUTPUT_DIR = "out"
+MAX_PLATE_HEIGHT_M = 0.120      # the solver's domain ends above; the sand in front of the plate stays below
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,10 @@ class SphSettings:
         """The CFL step rounded down so that a whole number of steps fits in the force interval."""
         step = self.cfl * self.smoothing * self.spacing / self.sound_speed(density)
         return self.force_interval_s / math.ceil(self.force_interval_s / step)
+
+
+def simulated_height(case: PushCase) -> float:
+    return min(case.plate.height, MAX_PLATE_HEIGHT_M)
 
 
 def solver_input(case: PushCase, settings: SphSettings) -> Dict[str, Any]:
@@ -111,7 +116,7 @@ def solver_input(case: PushCase, settings: SphSettings) -> Dict[str, Any]:
             "Back Wall X": -case.box.start,
             "Periodic Y": strip,
             "Plate Width": case.plate.width,
-            "Plate Height": case.plate.height,
+            "Plate Height": simulated_height(case),
             "Plate Thickness": max(case.plate.thickness, settings.min_plate_layers * settings.spacing),
             "Rake Angle (deg)": case.rake_deg,
             "Relief Angle (deg)": settings.relief_deg,

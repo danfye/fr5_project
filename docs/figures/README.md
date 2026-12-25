@@ -44,7 +44,7 @@ python3 docs/figures/build_formal_docx.py       # 由总纲 md 重新生成正�
 
 ## 实验三理论与仿真的对照图
 
-由 `make_dynamics_figures.py` 从 `work/verified/dynamics_20261224/` 与 `fr5lab` 生成，嵌在 `docs/experiments/推板推沙理论与仿真对照.md`。作图代码在 `src/fr5lab/plotting/dynamics.py`，命令行 `python3 -m fr5lab.experiments.dynamics.run compare` 用同一份。
+由 `make_dynamics_figures.py` 从 `work/verified/dynamics_20261224/` 与 `fr5lab` 生成（用当时的推板：高 80 mm、原点 120 mm、推进 200 mm），嵌在 `docs/experiments/推板推沙理论与仿真对照.md`。作图代码在 `src/fr5lab/plotting/dynamics.py`，命令行 `python3 -m fr5lab.experiments.dynamics.run compare` 用同一份。
 
 | 图 | 内容 | 数据 |
 |---|---|---|

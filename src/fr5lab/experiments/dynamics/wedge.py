@@ -34,10 +34,11 @@ class WedgeResult:
     rupture_length: float   # from the tip to where the rupture plane meets the surface
     point_height: float
 
-    def moment_about_sensor(self, tip_to_sensor: float, rake_deg: float) -> float:
-        """Moment about the sensor origin (y axis), sensor straight above the plate tip."""
-        lever_x = self.point_height / math.tan(math.radians(rake_deg))
-        return self.horizontal * (tip_to_sensor - self.point_height) + self.vertical * lever_x
+    def moment_about_sensor(self, case: PushCase) -> float:
+        """Moment about the sensor origin (y axis): the force times its lever along the plate face."""
+        x, z = case.sensor_offset
+        lever_x = x + self.point_height / math.tan(math.radians(case.rake_deg))
+        return self.horizontal * (z - self.point_height) + self.vertical * lever_x
 
 
 def davis_friction_deg(friction_deg: float, dilation_deg: float = 0.0) -> float:

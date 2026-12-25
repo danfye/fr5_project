@@ -78,7 +78,7 @@ class SteadyPoint:
 def steady_figure(name: str, unit: str, points: Sequence[SteadyPoint], limit_percent: Optional[float] = None) -> Figure:
     """Steady values of several pushes side by side, their differences from both theories in percent below.
 
-    `limit_percent` draws the band within which the theory counts as right.
+    `limit_percent` draws the band in which the theory has the right order of magnitude; it is no criterion.
     """
     fig, ax, errors = style.new_curve_error_figure(error_height_in=3.4)
     x = np.arange(len(points), dtype=float)
@@ -110,7 +110,7 @@ def steady_figure(name: str, unit: str, points: Sequence[SteadyPoint], limit_per
     if limit_percent is not None:
         for sign in (-1.0, 1.0):
             errors.axhline(sign * limit_percent, color="black", linestyle=":", linewidth=1.8, zorder=2,
-                           label=f"判据 ±{limit_percent:.0f}%" if sign > 0 else None)
+                           label=f"量级参考 ±{limit_percent:.0f}%" if sign > 0 else None)
         differences.append(np.array([-limit_percent, limit_percent]))
     for axes in (ax, errors):
         axes.axhline(0.0, color="black", linewidth=1.2, zorder=4)

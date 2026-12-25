@@ -1,0 +1,78 @@
+{
+  "Physical Properties of Sph": {
+    "Density": 1529.051987767584,
+    "Gravity": [
+      0.0,
+      0.0,
+      -9.81
+    ]
+  },
+  "SPH Parameters": {
+    "Method": "WCSPH",
+    "Kernel h": 0.006500000000000001,
+    "Initial Spacing": 0.005,
+    "Kernel Type": "Wendland"
+  },
+  "Time Stepping": {
+    "Sph time step": 7.547169811320755e-05,
+    "Solid time step": 7.547169811320755e-05,
+    "Maximum time step": 7.547169811320755e-05
+  },
+  "Granular Phase": {
+    "Poisson ratio": 0.3,
+    "Young modulus": 1000000.0,
+    "Artificial viscosity alpha": 0.1,
+    "Artificial viscosity beta": 0.0,
+    "Artificial stress": 0.0,
+    "XSPH Coefficient": 0.0,
+    "Shifting Coefficient": 0.2,
+    "I0": 0.03,
+    "mu_s": 0.7002075382097097,
+    "mu_2": 0.7002075382097097,
+    "particle diameter": 0.0005,
+    "Yield Model": "Mohr-Coulomb",
+    "MC friction angle (deg)": 35.0,
+    "MC dilation angle (deg)": 0.0,
+    "cohesion coefficient": 0.0,
+    "kernel threshold": 0.8,
+    "MC Tension Cutoff": true,
+    "Free Surface Stress Zeroing": false,
+    "Riemann Solver": false
+  },
+  "Boundary Conditions": {
+    "Rigid State": "ADAMI",
+    "Wall State": "ADAMI",
+    "Granular No-Slip Fraction": 1.0,
+    "Granular Rigid Interaction": "CoulombPenalty",
+    "Contact Distance": 0.0,
+    "Contact Chi": 0.995,
+    "Friction Coefficient": 0.3152987888789835
+  },
+  "Body Active Domain": [
+    10000000000.0,
+    10000000000.0,
+    10000000000.0
+  ],
+  "Settling Time": 0.0,
+  "Data Output Length": 1,
+  "Plate Push": {
+    "CUDA Device": 0,
+    "Output Directory": "out",
+    "Bed Length": 0.5,
+    "Bed Width": 0.35,
+    "Sand Depth": 0.12,
+    "Wall Height": 0.15,
+    "Back Wall X": -0.1,
+    "Periodic Y": false,
+    "Plate Width": 0.1,
+    "Plate Height": 0.12,
+    "Plate Thickness": 0.015,
+    "Rake Angle (deg)": 60.0,
+    "Relief Angle (deg)": 0.0,
+    "Face Slip Speed": 0.1,
+    "Path CSV": "plate_path.csv",
+    "Force Interval": 0.004,
+    "Face Sample Every": 5,
+    "Frame Interval": 0.5
+  }
+}

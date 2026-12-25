@@ -37,12 +37,13 @@ def _hand(args: argparse.Namespace) -> None:
 
     for name in args.case or [n for n in CASES if n.endswith("_v30")]:
         r = hand.solve(CASES[name])
+        half = CASES[name].stroke * 1e3 / 2
         print(f"{name}: φ_r {r.friction_deg:.2f}°，k {r.curvature:.2f}，R {r.width:.2f}\n"
               f"  H0 {r.flat:.2f} N（β {r.flat_beta_deg:.1f}°），H1 {r.loaded:.2f} N（β {r.beta_deg:.1f}°），"
               f"s = {hand.STROKE_M * 1e3:.0f} mm\n"
               f"  H {r.horizontal:.2f} N，V {r.vertical:.2f} N，作用点高 {r.point_height * 1e3:.1f} mm，"
-              f"M {r.moment:.3f} N·m\n"
-              f"  H(0)、H(100)、H(200) = {'、'.join(f'{v:.2f}' for v in r.work_forces)} N，W {r.work:.2f} J")
+              f"垂直板面的力 {r.normal:.2f} N，M {r.moment:.3f} N·m\n"
+              f"  H(0)、H({half:.0f})、H({2 * half:.0f}) = {'、'.join(f'{v:.2f}' for v in r.work_forces)} N，W {r.work:.3f} J")
 
 
 def _sph_case(args: argparse.Namespace) -> None:

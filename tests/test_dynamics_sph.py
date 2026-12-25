@@ -8,11 +8,12 @@ import math
 import struct
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
-import _support  # noqa: F401  (puts src on the path)
+import _support  # puts src on the path
 from fr5lab.experiments.dynamics import compare, motion, run, sph_result, wedge
 from fr5lab.experiments.dynamics.presets import CASES
 from fr5lab.experiments.dynamics.sph_case import SphSettings, solver_input, write_case
@@ -26,6 +27,8 @@ class SolverInput(unittest.TestCase):
         self.assertEqual(data["Granular Phase"]["MC friction angle (deg)"], 35.0)
         self.assertAlmostEqual(data["Boundary Conditions"]["Friction Coefficient"], math.tan(math.radians(17.5)))
         self.assertEqual(data["Plate Push"]["Rake Angle (deg)"], 60.0)
+        # The solver's domain ends 120 mm above the tip; the plate goes on to the sensor.
+        self.assertEqual((data["Plate Push"]["Plate Height"], case.plate.height), (0.120, 0.160))
 
     def test_step_fits_the_output_interval_and_scales_with_the_spacing(self):
         settings = SphSettings()
@@ -42,7 +45,7 @@ class SolverInput(unittest.TestCase):
             write_case(Path(folder), CASES["d30_a90_v30"], SphSettings())
             table = np.loadtxt(Path(folder) / "plate_path.csv", delimiter=",", skiprows=1)
             self.assertAlmostEqual(table[0, 2], -0.03)
-            self.assertAlmostEqual(table[-1, 1], 0.2)
+            self.assertAlmostEqual(table[-1, 1], 0.1)
 
 
 def fake_run(folder: Path, case, push_force: float, lift: float, height: float, spacing: float = 0.005,
@@ -125,9 +128,18 @@ class Comparing(unittest.TestCase):
 
     def test_run_of_another_case_is_refused(self):
         folder = fake_run(self.root / "a", CASES["d30_a90_v30"], 5.0, 1.0, 0.01)
-        for other in (CASES["d30_a60_v30"], CASES["d50_a90_v30"], CASES["d30_a90_v30"].with_sand(friction_deg=30.0)):
+        case = CASES["d30_a90_v30"]
+        compare.compare(folder, case)
+        for other in (CASES["d30_a60_v30"], CASES["d50_a90_v30"], case.with_sand(friction_deg=30.0),
+                      replace(case, plate=replace(case.plate, height=0.080)),
+                      replace(case, plate=replace(case.plate, width=0.120))):
             with self.assertRaises(ValueError):
                 compare.compare(folder, other)
+
+    def test_runs_of_2026_12_24_do_not_pass_for_the_present_plate(self):
+        folder = _support.REPO_ROOT / "work/verified/dynamics_20261224/a5_d50_a90"
+        with self.assertRaisesRegex(ValueError, "板高（0.08）"):
+            compare.compare(folder, CASES["d50_a90_v30"])
 
     def test_command_line(self):
         first = fake_run(self.root / "a", CASES["d50_a90_v30"], 15.0, 4.0, 0.02)
@@ -143,6 +155,23 @@ class Comparing(unittest.TestCase):
         self.assertEqual([r["quantity"] for r in rows], ["H", "V", "M", "W"] * 2)
         for name in ("a_horizontal.png", "b_sand.png", "steady_moment.png", "theory_table.csv"):
             self.assertGreater((out / name).stat().st_size, 500)
+
+
+class PresentPlate(unittest.TestCase):
+    """The four runs of 2026-12-25 with the plate and stroke of the manual, against its formula."""
+
+    LIMITS = ((0.020, 0.060, 0.25), (0.060, 0.0999, 0.20))
+
+    def test_force_and_moment_stay_near_the_formula(self):
+        for geometry in ("d50_a90", "d50_a60", "d30_a90", "d30_a60"):
+            case = CASES[f"{geometry}_v30"]
+            item = compare.compare(_support.REPO_ROOT / "work/verified/dynamics_20261225" / f"h120_{geometry}", case)
+            for low, high, limit in self.LIMITS:
+                force, _, moment = item.theory.extended_mean(low, high)
+                for name, values, expected in (("H", item.push.horizontal, force),
+                                               ("M", item.push.moment(case), moment)):
+                    with self.subTest(case=case.name, quantity=name, stretch=(low, high)):
+                        self.assertLess(abs(compare.difference(item.push.mean(values, low, high), expected)), limit)
 
 
 class Smoothing(unittest.TestCase):

@@ -29,6 +29,7 @@ class HandResult:
     horizontal: float
     vertical: float
     point_height: float         # of the resultant above the plate tip
+    normal: float               # force square to the plate, H sin alpha - V cos alpha
     moment: float               # about the sensor origin
     work_forces: Tuple[float, float, float]    # H at the start, the middle and the end of the stroke
     work: float                 # Simpson's rule through them
@@ -53,11 +54,13 @@ def solve(case: PushCase) -> HandResult:
     lean = 1.0 / math.tan(math.radians(case.rake_deg))
     vertical = -horizontal / math.tan(math.radians(case.rake_deg + case.sand.wall_friction_deg))
     height = (case.depth + STROKE_M / (lean + 1.0 / math.tan(beta))) / 3.0
+    normal = horizontal * math.sin(math.radians(case.rake_deg)) - vertical * math.cos(math.radians(case.rake_deg))
     forces = tuple(push(share * case.stroke)[0] for share in (0.0, 0.5, 1.0))
     return HandResult(
         friction_deg=friction, curvature=curvature, width=width,
         flat=flat, flat_beta_deg=math.degrees(flat_beta), loaded=loaded, beta_deg=math.degrees(beta),
         horizontal=horizontal, vertical=vertical, point_height=height,
-        moment=horizontal * (case.plate.tip_to_sensor - height) + vertical * height * lean,
+        normal=normal,
+        moment=normal * (case.plate.tip_to_sensor - height / math.sin(math.radians(case.rake_deg))),
         work_forces=forces, work=case.stroke / 6.0 * (forces[0] + 4.0 * forces[1] + forces[2]),
     )

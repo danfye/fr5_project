@@ -7,6 +7,7 @@ ground in front of the plate to its front face; at 60 degrees the top leans back
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from typing import Dict, Tuple
 
@@ -19,12 +20,27 @@ class Sand:
     wall_friction_deg: float = 17.5
 
 
+ALUMINIUM_DENSITY = 2700.0
+
+
 @dataclass(frozen=True)
 class Plate:
+    """One aluminium plate, its upper end bent over by `fold` and screwed to the face of the sensor.
+
+    The front face passes through the sensor origin, `tip_to_sensor` above the tip along the face, so
+    the sensor leans back with the plate. With `sensor_leans` False the sensor is upright, straight
+    above the tip at any rake angle: the plate on an adapter that the runs of 2026-12-24 assumed.
+    """
     width: float = 0.100
-    height: float = 0.080
+    height: float = 0.160
     thickness: float = 0.005
-    tip_to_sensor: float = 0.120  # vertical distance from the plate tip to the sensor origin
+    tip_to_sensor: float = 0.160
+    fold: float = 0.045
+    sensor_leans: bool = True
+
+    @property
+    def mass(self) -> float:
+        return ALUMINIUM_DENSITY * self.width * self.thickness * (self.height + self.fold)
 
 
 @dataclass(frozen=True)
@@ -42,7 +58,7 @@ class PushCase:
     depth: float
     rake_deg: float
     speed: float
-    stroke: float = 0.200
+    stroke: float = 0.100
     ramp_s: float = 0.5
     sand: Sand = Sand()
     plate: Plate = Plate()
@@ -51,6 +67,12 @@ class PushCase:
     @property
     def name(self) -> str:
         return f"d{self.depth * 1e3:.0f}_a{self.rake_deg:.0f}_v{self.speed * 1e3:.0f}"
+
+    @property
+    def sensor_offset(self) -> Tuple[float, float]:
+        """x and z of the sensor origin seen from the plate tip."""
+        length, lean = self.plate.tip_to_sensor, math.radians(90.0 - self.rake_deg if self.plate.sensor_leans else 0.0)
+        return -length * math.sin(lean), length * math.cos(lean)
 
     def with_sand(self, **changes: float) -> "PushCase":
         return replace(self, sand=replace(self.sand, **changes))

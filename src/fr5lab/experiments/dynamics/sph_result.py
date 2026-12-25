@@ -12,7 +12,7 @@ import numpy as np
 
 from fr5lab.experiments.dynamics.motion import PUSH
 from fr5lab.experiments.dynamics.presets import PushCase
-from fr5lab.experiments.dynamics.sph_case import CASE_FILE, GRAVITY, OUTPUT_DIR
+from fr5lab.experiments.dynamics.sph_case import CASE_FILE, GRAVITY, OUTPUT_DIR, simulated_height
 
 FORCE_FILE = "plate_force.csv"
 FACES_FILE = "plate_faces.csv"
@@ -36,8 +36,10 @@ class SphPush:
     settings: Dict[str, object]
     summary: Dict[str, object]
 
-    def moment(self, tip_to_sensor: float) -> np.ndarray:
-        return self.tip_moment + tip_to_sensor * self.horizontal
+    def moment(self, case: PushCase) -> np.ndarray:
+        """About the sensor origin (y axis)."""
+        x, z = case.sensor_offset
+        return self.tip_moment + z * self.horizontal + x * self.vertical
 
     def window(self, low: float, high: float) -> np.ndarray:
         inside = (self.stroke >= low) & (self.stroke <= high)
@@ -102,9 +104,11 @@ def read_frame(path: Path) -> Tuple[float, float, float, np.ndarray]:
 
 
 def check_case(push: SphPush, case: PushCase) -> None:
-    """Refuse a run made for another plate angle, depth or sand than the case it is compared with."""
+    """Refuse a run made for another plate, angle, depth or sand than the case it is compared with."""
     plate, sand = push.settings["Plate Push"], push.settings["Granular Phase"]
     pairs = (("倾角", plate["Rake Angle (deg)"], case.rake_deg),
+             ("板宽", plate["Plate Width"], case.plate.width),
+             ("板高", plate["Plate Height"], simulated_height(case)),
              ("插入深度", push.depth, case.depth),
              ("内摩擦角", sand["MC friction angle (deg)"], case.sand.friction_deg),
              ("板面摩擦系数", push.settings["Boundary Conditions"]["Friction Coefficient"],

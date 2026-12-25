@@ -6,7 +6,8 @@ Run from the repository root after editing the md or regenerating the figures:
 
 The existing docx is the style template: its page setup and Normal style (Times New Roman,
 SimSun, 12 pt) are kept and its body is replaced. The title is bold 16 pt and centred,
-section titles bold 14 pt, body paragraphs justified, as in the original document.
+section titles bold 14 pt, body paragraphs justified, as in the original document. Titles stay
+on the page of the text after them, and table rows are not split between pages.
 The md may use only: '#'/'##' titles, paragraphs with **bold**, <sub>/<sup>, $inline LaTeX$
 and links, numbered and '-' lists, pipe tables, '---' separators, and an image line followed
 by its caption line. Symbols and formulas are written as inline LaTeX and become Word
@@ -40,6 +41,7 @@ MAX_IMAGE_HEIGHT_IN = 7.0
 IMAGE = re.compile(r"^!\[[^\]]*\]\(([^)]+)\)$")
 LINK = re.compile(r"(?<!!)\[([^\]]+)\]\([^)]+\)")
 TOKEN = re.compile(r"(\*\*|</?sub>|</?sup>|`)")
+HEADING_LINE = re.compile(r"\*\*[^*]+\*\*：?")      # a paragraph that is only a bold title
 MATH = re.compile(r"\$([^$]+)\$")
 
 GREEK = dict(zip(
@@ -324,6 +326,7 @@ def add_image(document: Document, path: Path) -> None:
     width_in = min(TEXT_WIDTH_IN, MAX_IMAGE_HEIGHT_IN * width / height)
     paragraph = document.add_paragraph()
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    paragraph.paragraph_format.keep_with_next = True        # its caption
     paragraph.add_run().add_picture(str(path), width=Inches(width_in))
 
 
@@ -332,6 +335,7 @@ def add_table(document: Document, rows) -> None:
     table.style = "Table Grid"
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     for row_index, cells in enumerate(rows):
+        table.rows[row_index]._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
         for cell, text in zip(table.rows[row_index].cells, cells):
             paragraph = cell.paragraphs[0]
             add_runs(paragraph, text, bold=row_index == 0, size=Pt(10.5))
@@ -361,6 +365,7 @@ def build() -> None:
         elif kind == "section":
             paragraph = document.add_paragraph()
             paragraph.paragraph_format.space_before = Pt(12)
+            paragraph.paragraph_format.keep_with_next = True
             add_runs(paragraph, payload, bold=True, size=Pt(14))
         elif kind == "image":
             path, caption = payload
@@ -374,6 +379,8 @@ def build() -> None:
         else:
             paragraph = document.add_paragraph()
             paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+            if HEADING_LINE.fullmatch(payload):
+                paragraph.paragraph_format.keep_with_next = True
             add_runs(paragraph, ("• " + payload) if kind == "bullet" else payload)
     document.save(str(TARGET))
 

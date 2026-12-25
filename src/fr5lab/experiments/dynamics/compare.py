@@ -17,7 +17,7 @@ from fr5lab.plotting import dynamics as plots
 from fr5lab.plotting import style
 
 TABLE_FILE = "comparison.csv"
-THEORY_LIMIT_PERCENT = 50.0      # criterion of the manual for the theory against the measurement
+THEORY_LIMIT_PERCENT = 50.0      # the manual: order of magnitude of theory against measurement, no pass or fail
 QUANTITIES = (("H", "N"), ("V", "N"), ("M", "Nm"))
 
 
@@ -44,8 +44,9 @@ class Comparison:
     def point_height(self) -> float:
         """Height above the tip at which the simulated force gives the simulated moment about the sensor."""
         horizontal, vertical, moment = self.simulated
+        x, z = self.case.sensor_offset
         slope = 1.0 / math.tan(math.radians(self.case.rake_deg))
-        return (self.case.plate.tip_to_sensor * horizontal - moment) / (horizontal - vertical * slope)
+        return (z * horizontal + x * vertical - moment) / (horizontal - vertical * slope)
 
 
 def difference(value: float, reference: float) -> float:
@@ -58,7 +59,7 @@ def compare(folder: Path, case: PushCase) -> Comparison:
     low, high = sph_result.STEADY_WINDOW_M
     expected = theory.solve(case, dilation_deg=push.settings["Granular Phase"]["MC dilation angle (deg)"],
                             narrow=not push.settings["Plate Push"]["Periodic Y"])
-    curves = (push.horizontal, push.vertical, push.moment(case.plate.tip_to_sensor))
+    curves = (push.horizontal, push.vertical, push.moment(case))
     return Comparison(
         case=case,
         push=push,
@@ -133,7 +134,7 @@ def stroke_curves(item: Comparison) -> Dict[str, plots.StrokeCurves]:
     steady = tuple(1e3 * v for v in sph_result.STEADY_WINDOW_M)
     named = (("horizontal", "水平阻力 H", "N", push.horizontal),
              ("vertical", "竖直力 V", "N", push.vertical),
-             ("moment", "对传感器原点的力矩 M", "N·m", push.moment(item.case.plate.tip_to_sensor)))
+             ("moment", "对传感器原点的力矩 M", "N·m", push.moment(item.case)))
     return {key: plots.StrokeCurves(name, unit, 1e3 * push.stroke, sph_result.smooth(values, push.stroke),
                                     item.plane[k], np.interp(push.stroke, coarse, curves[k]), steady)
             for k, (key, name, unit, values) in enumerate(named)}
@@ -147,7 +148,7 @@ def sand_picture(item: Comparison, stroke: float):
     table = table[np.abs(table[:, 1]) < 0.6 * item.spacing]
     speed = np.linalg.norm(table[:, 3:6], axis=1) / case.speed
     alpha = math.radians(case.rake_deg)
-    up = np.array([-math.cos(alpha), math.sin(alpha)]) * case.plate.height
+    up = np.array([-math.cos(alpha), math.sin(alpha)]) * push.settings["Plate Push"]["Plate Height"]
     across = np.array([-push.settings["Plate Push"]["Plate Thickness"] / math.sin(alpha), 0.0])
     tip = np.array([tip_x, tip_z])
     outline = 1e3 * np.array([tip, tip + up, tip + up + across, tip + across])
