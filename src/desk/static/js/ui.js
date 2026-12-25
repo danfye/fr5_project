@@ -178,9 +178,11 @@ export function limit(value, unit) {
  * heartbeat or 20004 timeouts, a lost control link — is a red stop.
  */
 const USER_STOPS = ["松开运行按钮", "已取消运行", "断开实机连接", "软件退出", "窗口失去焦点", "窗口被最小化", "窗口被隐藏"];
+/** What fr5desk.motion adds (SLOW_STOP, SLOW_PROOF) when the arm did not stand in time, whoever caused the stop. */
+const LATE_STOPS = ["机械臂没有及时停下", "没能及时确认机械臂已经停住"];
 export function isUserStop(reason) {
   const text = String(reason || "");
-  return USER_STOPS.some((r) => text.startsWith(r));
+  return USER_STOPS.some((r) => text.startsWith(r)) && !LATE_STOPS.some((r) => text.includes(r));
 }
 
 // ---------------------------------------------------------------- formulas

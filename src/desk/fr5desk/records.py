@@ -152,12 +152,18 @@ class Session:
             self._save()
 
     def next_run_dir(self, fingerprint: Optional[str] = None) -> Path:
-        index = len(self.progress(fingerprint).get("runs", [])) + 1
-        directory = self.condition_dir(fingerprint) / "real" / f"{index:02d}"
-        while directory.exists():
+        return self._next_dir("real", len(self.progress(fingerprint).get("runs", [])) + 1, fingerprint)
+
+    def next_start_dir(self, fingerprint: Optional[str] = None) -> Path:
+        """Where one move to the start keeps its 20004 data and stops."""
+        return self._next_dir("start", 1, fingerprint)
+
+    def _next_dir(self, kind: str, index: int, fingerprint: Optional[str]) -> Path:
+        while True:
+            directory = self.condition_dir(fingerprint) / kind / f"{index:02d}"
+            if not directory.exists():
+                return directory
             index += 1
-            directory = self.condition_dir(fingerprint) / "real" / f"{index:02d}"
-        return directory
 
     def relative(self, path: Path) -> str:
         return Path(path).resolve().relative_to(self.directory.resolve()).as_posix()

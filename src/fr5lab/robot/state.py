@@ -52,6 +52,7 @@ SCALAR_COLUMNS = (
     ("motion_done", "motion_done"),
     ("main_code", "main_code"),
     ("sub_code", "sub_code"),
+    ("motion_queue", "mc_queue_len"),
 )
 ARRAY_COLUMNS = (
     ("jt_cur_pos", tuple(f"q{i}_deg" for i in _JOINTS)),

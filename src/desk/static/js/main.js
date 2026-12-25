@@ -212,7 +212,64 @@ class App {
 
   renderStatus() {
     const snap = this.snapshot;
+    this.renderStop(snap.status?.stop);
     this.statusbar.render(snap.status, { real: snap.current_step === "real" && !snap.maintenance });
+  }
+
+  /**
+   * A stop the controller's data have not confirmed within 1 s (status.stop): the whole page asks for
+   * the emergency stop, and tells the backend once that is on the screen (else the window itself asks).
+   * While the data show the arm standing it only says that this is being checked, and lets a teacher
+   * end the check when it takes long, or asks for the emergency stop (and tells the backend) when no
+   * stop command got through.
+   */
+  renderStop(stop) {
+    const kind = !stop ? null : stop.alert ? "alert" : "checking";
+    if (kind !== this.stopKind) {
+      this.stopKind = kind;
+      this.stopNode?.remove();
+      this.stopNode = this.stopConfirm = this.stopAsk = this.stopEstop = null;
+      if (kind === "checking") {
+        this.stopAsk = h("div.stop-ask", ...this.stopQuestion("机械臂不动时，请老师点下面的按钮。"));
+        this.stopEstop = h("div.stop-note", { hidden: true }, "没能发出停止指令，请按下急停按钮。");
+        this.stopNode = h("div.stop-check", { role: "status" }, h("div", "正在确认机械臂已停住…"), this.stopEstop, this.stopAsk);
+      } else if (kind === "alert") {
+        this.stopNode = h("div.stop-alert", { role: "alertdialog", "aria-label": "机械臂没有停下" },
+          h("div.stop-title", "机械臂没有停下"), h("div.stop-title", "请立即按下急停按钮"),
+          ...this.stopQuestion("按下急停按钮并确认机械臂不再运动后，请老师点下面的按钮。"));
+        this.tellShown("alert");
+      }
+      if (this.stopNode) document.body.append(this.stopNode);
+    }
+    if (this.stopConfirm) this.stopConfirm.disabled = !stop.can_confirm;
+    if (this.stopAsk) this.stopAsk.hidden = this.readOnly || !stop.can_confirm;
+    if (this.stopEstop) {
+      if (stop.estop_first && this.stopEstop.hidden) this.tellShown("estop_first");
+      this.stopEstop.hidden = !stop.estop_first;
+    }
+  }
+
+  /** Tell the backend that a call for the emergency stop is on the screen: the second frame starts after the first was painted. */
+  tellShown(call) {
+    requestAnimationFrame(() => requestAnimationFrame(() => this.ws?.send({ type: "alert_shown", call })));
+  }
+
+  /** What a teacher at the arm can say about it; a window that only watches does not ask. */
+  stopQuestion(text) {
+    if (this.readOnly) return [];
+    const note = h("p.stop-note", text);
+    const confirm = button("已确认机械臂停止", { kind: "secondary" });
+    confirm.addEventListener("click", async () => {
+      confirm.disabled = true;
+      try {
+        await this.post("/api/e2/real/confirm-stopped", {});
+      } catch (error) {
+        note.textContent = error.message;
+      }
+      confirm.disabled = !this.snapshot?.status?.stop?.can_confirm;
+    });
+    this.stopConfirm = confirm;
+    return [note, confirm];
   }
 
   renderRail() {

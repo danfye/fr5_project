@@ -18,6 +18,7 @@ import logging
 import platform
 import subprocess
 import sys
+import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -35,6 +36,10 @@ from fr5lab.rigid_body import point_motion
 
 STATUS_PERIOD_S = 0.1
 LIVE_PERIOD_S = 0.04
+# The page has this long to say that its call for the emergency stop is on the screen.
+ALERT_SHOWN_WITHIN_S = 0.4
+# A page that takes no data for this long, once the socket buffers are full, has hung.
+SEND_WITHIN_S = 1.0
 AUTH_TIMEOUT_S = 5.0
 STL_NAMES = {"base", *(f"child{i}" for i in range(1, 8))}
 REJECTED_CODE = 4001
@@ -80,6 +85,14 @@ class DeskApp:
         self.chrono = _chrono_available()
         self.commit = config.software_commit()
         self._tasks: List[asyncio.Task] = []
+        self.arm_at_rest = True         # what closing the motion layer found; the backend's exit code
+        self._transports: Dict[web.WebSocketResponse, object] = {}
+        # The call for the emergency stop that is due: "alert" (the arm may be moving), "estop_first" (it may
+        # still start) or None; whether the page said it shows it, the calls left to the shell and since when
+        # the page has owed an answer; and an answer that came before the call was noticed here.
+        self._alert: Optional[str] = None
+        self._alert_shown, self._alert_told, self._alert_since = False, set(), 0.0
+        self._alert_early: object = None
 
     # --- messages and pushes -------------------------------------------------------------------
 
@@ -89,11 +102,31 @@ class DeskApp:
     async def push(self, kind: str, data: object) -> None:
         message = json.dumps({"type": kind, "data": data}, ensure_ascii=False)
         targets = [ws for ws in [self.control_ws, *self.viewers] if ws is not None and not ws.closed]
-        for ws in targets:
-            try:
-                await ws.send_str(message)
-            except (ConnectionError, RuntimeError):
-                pass
+        await asyncio.gather(*(self._send(ws, message) for ws in targets))
+
+    async def _send(self, ws: web.WebSocketResponse, message: str) -> None:
+        """To one page. One that has stopped reading is cut off: what waits for it must not hold up the others."""
+        try:
+            await asyncio.wait_for(ws.send_str(message), SEND_WITHIN_S)
+        except asyncio.TimeoutError:
+            self._cut_off(ws)
+        except (ConnectionError, RuntimeError):
+            pass
+
+    async def _close(self, ws: web.WebSocketResponse) -> None:
+        """Say goodbye to a page, but the arm waits for this: not longer than SEND_WITHIN_S."""
+        try:
+            await asyncio.wait_for(ws.close(), SEND_WITHIN_S)
+        except asyncio.TimeoutError:
+            self._cut_off(ws)
+        except (ConnectionError, RuntimeError):
+            pass
+
+    def _cut_off(self, ws: web.WebSocketResponse) -> None:
+        transport = self._transports.get(ws)
+        if transport is not None:
+            log.warning("一个页面不再接收数据，断开它")
+            transport.abort()       # a close frame would only join the queue
 
     async def push_state(self) -> None:
         await self.push("state", self.snapshot())
@@ -156,6 +189,7 @@ class DeskApp:
         return {"items": items, "moving": moving, "red": any(item["level"] == "error" for item in items),
                 "q_deg": raw.get("q_deg"), "phase": raw.get("phase"), "armed": raw.get("armed"),
                 "problems": problems, "enabled": enabled, "auto": None if raw.get("mode") is None else raw["mode"] == 0,
+                "stop": raw.get("stop"),
                 "blocking": [words.plain(item) for item in raw.get("blocking") or []] if reader.get("ok") else None}
 
     def _readiness(self, status: Dict[str, object]) -> Dict[str, object]:
@@ -180,7 +214,8 @@ class DeskApp:
         """Leaving the real step, a new session or maintenance: disarm and disconnect.
 
         ``Motion.disconnect`` ends servo mode, switches to manual and disables the arm when the
-        station asks for it (``restore_manual_on_exit``) and closes XMLRPC; 20004 stays open.
+        station asks for it (``restore_manual_on_exit``) and closes XMLRPC; 20004 stays open. It
+        refuses (MotionError) while the arm is not proven at rest.
         """
         await asyncio.to_thread(self.motion.disconnect)
         self.real = dict(REAL_IDLE)
@@ -295,21 +330,58 @@ class DeskApp:
     async def start(self, app: web.Application) -> None:
         self.loop = asyncio.get_running_loop()
         self.motion.start()
-        self._tasks = [asyncio.create_task(self._status_loop()), asyncio.create_task(self._live_loop())]
+        self._tasks = [asyncio.create_task(loop()) for loop in (self._alert_loop, self._status_loop, self._live_loop)]
 
     async def stop(self, app: web.Application) -> None:
         for task in self._tasks:
             task.cancel()
-        for ws in [self.control_ws, *self.viewers]:
-            if ws is not None and not ws.closed:
-                await ws.close()
-        await asyncio.to_thread(self.motion.close)
+        await asyncio.gather(*(self._close(ws) for ws in [self.control_ws, *self.viewers]
+                               if ws is not None and not ws.closed))
+        self.arm_at_rest = await asyncio.to_thread(self.motion.close)
+
+    def _check_alert(self, stop: Optional[Dict[str, object]]) -> None:
+        """Leave a call for the emergency stop to the shell when the page does not show it: it may hang."""
+        now = time.monotonic()
+        call = next((name for name in ("alert", "estop_first") if stop and stop[name]), None)
+        early, self._alert_early = self._alert_early, None
+        if call != self._alert:         # the page has to show each of them
+            if self._alert is None or self._alert_shown:    # one that is owed keeps its time, or changing calls never end
+                self._alert_told, self._alert_since = set(), now
+            self._alert, self._alert_shown = call, call == early
+        if call and not self._alert_shown and call not in self._alert_told \
+                and now - self._alert_since >= ALERT_SHOWN_WITHIN_S:
+            self._alert_told.add(call)
+            if self.shell_send is not None:
+                self.shell_send({"type": "alert"})
+
+    def alert_shown(self, call: object) -> None:
+        """The page shows ``call``; it may have heard of it before the next look at the stop."""
+        if call == self._alert:
+            self._alert_shown = True
+        else:
+            self._alert_early = call
+
+    def control_page_gone(self) -> None:
+        """What it showed is gone with it: the shell takes over unless another page does."""
+        self._alert_shown, self._alert_told, self._alert_since = False, set(), time.monotonic()
+        self._alert_early = None
+
+    async def _alert_loop(self) -> None:
+        """Notices a stop that is overdue, with or without a page; on its own, so that no slow page delays it."""
+        while True:
+            await asyncio.sleep(STATUS_PERIOD_S)
+            try:
+                self._check_alert(self.raw_status().get("stop"))
+            except Exception:
+                log.exception("检查停止状态时出错")
 
     async def _status_loop(self) -> None:
         shown = None
         while True:
             await asyncio.sleep(STATUS_PERIOD_S)
-            if self.control_ws is not None or self.viewers:
+            if self.control_ws is None and not self.viewers:
+                continue
+            try:
                 status = self.status()
                 await self.push("status", status)
                 # What the real step shows besides the status bar. A job also ends without a run record
@@ -318,6 +390,8 @@ class DeskApp:
                 if self._drop_settled(status) or now != shown:
                     shown = now
                     await self.push_state()
+            except Exception:
+                log.exception("更新状态时出错")
 
     async def _live_loop(self) -> None:
         while True:
@@ -643,7 +717,7 @@ async def real_arm(request: web.Request) -> web.Response:
         raise web.HTTPConflict(text=json.dumps({"error": blocked}, ensure_ascii=False), content_type="application/json")
     fingerprint = session.fingerprint
     item = kinematics.planned(session, fingerprint)
-    run_dir = session.next_run_dir(fingerprint) if phase == "trajectory" else None
+    run_dir = session.next_run_dir(fingerprint) if phase == "trajectory" else session.next_start_dir(fingerprint)
     await asyncio.to_thread(desk.motion.arm, phase, item.trajectory, run_dir,
                             desk.run_finished_callback(session, fingerprint), epoch)
     session.event("armed", phase=phase)
@@ -657,6 +731,17 @@ async def real_disarm(request: web.Request) -> web.Response:
     await asyncio.to_thread(desk.motion.disarm)
     if desk.session is not None:
         desk.session.event("disarmed")
+    return _ok(desk)
+
+
+@routes.post("/api/e2/real/confirm-stopped")
+async def real_confirm_stopped(request: web.Request) -> web.Response:
+    """A teacher at the arm says it stands, when the controller's data cannot show it."""
+    desk = _desk(request)
+    await asyncio.to_thread(desk.motion.confirm_stopped)
+    desk.note("老师确认机械臂已停止", "warn")
+    if desk.session is not None:
+        desk.session.event("stop_confirmed_by_teacher")
     return _ok(desk)
 
 
@@ -860,9 +945,10 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
             desk.control_ws, control = ws, True
     if not control:
         desk.viewers.add(ws)
-    await ws.send_str(json.dumps({"type": "hello", "data": {"control": control}}))
-    await ws.send_str(json.dumps({"type": "state", "data": desk.snapshot()}, ensure_ascii=False))
+    desk._transports[ws] = request.transport
     try:
+        await ws.send_str(json.dumps({"type": "hello", "data": {"control": control}}))
+        await ws.send_str(json.dumps({"type": "state", "data": desk.snapshot()}, ensure_ascii=False))
         async for msg in ws:
             if msg.type != WSMsgType.TEXT or not control:
                 continue
@@ -873,14 +959,18 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
             kind = message.get("type")
             if kind == "beat":
                 desk.motion.page_beat()
+            elif kind == "alert_shown":
+                desk.alert_shown(message.get("call"))
             elif kind == "hold":
                 down = bool((message.get("data") or message).get("down"))
                 desk.motion.hold(down)
                 if desk.session is not None:
                     desk.session.event("hold", down=down)
     finally:
+        desk._transports.pop(ws, None)
         if control:
             desk.control_ws = None
+            desk.control_page_gone()
             await asyncio.to_thread(desk.motion.control_closed)
         else:
             desk.viewers.discard(ws)

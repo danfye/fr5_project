@@ -10,6 +10,7 @@
 4. 支持上下文管理器
 """
 
+import http.client
 import re
 import socket
 import threading
@@ -46,6 +47,13 @@ XMLRPC_TIMEOUT_S = 5.0         # 一般调用的连接与应答超时; 控制器
 XMLRPC_BLOCKING_TIMEOUT_S = 600.0
 XMLRPC_BLOCKING_PREFIXES = ("Move", "Circle", "Wait", "ExtAxisMove", "ExtAxisSyncMove", "ConveyorTrackMove")
 
+# 只发一次的调用: MoveJ 的应答丢失时控制器可能已经开始运动, 重发会让机械臂在操作者松开按钮
+# 之后又动起来。标准库的 Transport.request 在连接断开时自己也会再发一次, 所以这些调用绕过它,
+# 每次都用新建的连接 (复用的 keep-alive 连接可能早已被控制器关闭)。建立连接和等应答合用一个时限。
+XMLRPC_SEND_ONCE = ("MoveJ",)
+# FR5 vendor patch: 每次改动本文件的发送行为就加一, fr5lab.robot.arm.sdk_problem 据此认出装的是旧副本。
+FR5_PATCH = 2
+
 _METHOD_NAME = re.compile(rb"<methodName>([^<]*)</methodName>")
 
 
@@ -53,6 +61,7 @@ class _BoundedTransport(xmlrpc.client.Transport):
     """FR5 vendor patch: 每次调用有超时、连接错误有限次重试的 XML-RPC 传输层。
 
     超时不重试: 请求可能已被控制器执行 (重发运动指令不安全), 再等一轮也只会再超时一次。
+    XMLRPC_SEND_ONCE 中的调用在任何错误下都只发一次。
     Ctrl+C 打断请求后的 http.client.CannotSendRequest 不是 OSError, 与原实现一样直接抛出。
     """
 
@@ -70,6 +79,18 @@ class _BoundedTransport(xmlrpc.client.Transport):
         method = match.group(1).decode("ascii", "replace") if match else "?"
         blocking = method.startswith(XMLRPC_BLOCKING_PREFIXES)
         self._timeout = XMLRPC_BLOCKING_TIMEOUT_S if blocking else XMLRPC_TIMEOUT_S
+        if method in XMLRPC_SEND_ONCE:
+            self.close()
+            limit, started = self._timeout, time.monotonic()
+            try:
+                self.make_connection(host).connect()
+                if limit is not None:       # single_request 再调用 make_connection 时把剩下的时间设给套接字
+                    self._timeout = max(limit - (time.monotonic() - started), 0.001)
+                return self.single_request(host, handler, request_body, verbose)
+            except socket.timeout as exc:
+                raise RobotError(f"XML-RPC {method} 在 {limit} s 内没有应答: {exc}") from exc
+            except (OSError, http.client.HTTPException) as exc:
+                raise RobotError(f"XML-RPC {method} 通信失败, 没有重发: {exc}") from exc
         attempt = 0
         while True:
             attempt += 1

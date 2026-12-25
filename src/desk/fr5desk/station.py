@@ -46,7 +46,7 @@ FIELDS: Tuple[Field, ...] = (
           help="运行时软件窗口超过这段时间没有响应，机械臂就停止"),
     Field("motion.stop_accel_deg_s2", "停止时的减速度", "number", 500, "°/s²", minimum=100,
           maximum=robot_config.MAX_SERVO_ACCEL_DEG_S2),
-    Field("motion.stop_ramp_min_s", "停止时的最短减速时间", "number", 0.1, "s", minimum=0.05, maximum=1.0),
+    Field("motion.stop_ramp_min_s", "停止时的最短减速时间", "number", 0.1, "s", minimum=0.05, maximum=0.5),
     Field("server.control_port", "软件端口", "number", config.DEFAULT_CONTROL_PORT, minimum=1024, maximum=65535),
 )
 FIELD_BY_KEY = {item.key: item for item in FIELDS}

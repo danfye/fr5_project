@@ -29,6 +29,9 @@ SERVO_AXIS_POS = (0.0, 0.0, 0.0, 0.0)
 
 DEFAULT_GLOBAL_SPEED = 30.0
 
+# The first ServoJ point must be this close to where the arm is, or the controller gets a step.
+START_POSE_TOLERANCE_DEG = 0.5
+
 # Lab limits on the ServoJ stream, checked before any motion: a third of the FR5's rated
 # 180 °/s, and an acceleration well above every planned run yet below a step from rest to
 # 8 °/s within one 8 ms sample.

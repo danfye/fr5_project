@@ -6,11 +6,21 @@ waits for a press of the run button that comes after the arming, then
 
 - phase ``start``: sends a non-blocking MoveJ to the trajectory's first point at
   ``move_speed``; a release or any stop condition sends StopMotion and the next press sends
-  the same MoveJ again. The phase completes when the arm stands at the point.
+  the same MoveJ again. The phase completes when the arm stands at the point. The arm is only
+  moved while every joint is inside the range the allowed conditions use.
 - phase ``trajectory``: streams ServoJ every 8 ms. Before each point it checks the continue
   condition (button held, page and shell heartbeats, fresh 20004 frame, no fault, no stop
   request). When the condition fails at point k it sends the stop ramp planned for k, then
-  ServoMoveEnd, and StopMotion if that fails or the arm does not report stopped within 0.5 s.
+  ServoMoveEnd, and StopMotion if that fails or the arm does not come to rest within 0.5 s.
+
+A stop is over only when the 20004 stream proves it: the frames received after the stop command
+show the arm stopped and every joint slower than ``STILL_DEG_S`` for ``STILL_FOR_S``. The state
+word alone is not enough, it reads "stopped" while the joints still turn at up to 8 °/s. Until
+then StopMotion is sent again every ``STOP_RESEND_S``, the arm stays connected and enabled, and
+nothing else may move it. After ``STOP_ALERT_S`` ``status()["stop"]`` asks the page to call for the
+emergency stop; that time runs from the release and is kept by ``status()``, so a call that hangs
+on the motion thread does not delay it. The first cause of a stop holds until the arm stands,
+whoever noticed it: pressing the button again or a heartbeat that comes back does not cancel it.
 
 Behaviour: docs/frontend/桌面实验软件界面规格.md §6.2–6.6. Interface: the fr5desk contract §8.
 
@@ -31,9 +41,10 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from fr5desk import config
+from fr5lab.experiments.kinematics import presets
 from fr5lab.robot import config as robot_config
 from fr5lab.trajectory import (
     JointTrajectory,
@@ -51,7 +62,7 @@ except ImportError as exc:  # no vendor SDK: nothing connects, status() says why
     robot_arm = None
     SDK_ERROR: Optional[str] = f"未安装厂商 SDK akai_fr_xmlrpc（{exc}），请运行 scripts/install_robot_sdk.sh"
 else:
-    SDK_ERROR = None
+    SDK_ERROR = robot_arm.sdk_problem()
 
 log = logging.getLogger(__name__)
 
@@ -62,11 +73,30 @@ STOP_JSON = "stop.json"
 
 # Frames recorded after the last ServoJ of a completed run; the arm follows it for about 0.2 s.
 RECORD_TAIL_S = 0.3
-# After ServoMoveEnd (or StopMotion) the arm must report robot_state 1 within this time.
+# Frames recorded after the arm came to rest when a motion was stopped.
+STOP_TAIL_S = 1.0
+# After ServoMoveEnd the arm must be at rest within this time, or StopMotion follows. In the stored
+# real runs it stands 0.02 s after the last ServoJ.
 STOPPED_WITHIN_S = 0.5
+# At rest: stopped and every joint slower than STILL_DEG_S (the noise at rest stays below 0.35 °/s)
+# in all frames of STILL_FOR_S, with no two frames further apart than FRAME_GAP_S.
+STILL_DEG_S = 0.5
+STILL_FOR_S = 0.1
+FRAME_GAP_S = 0.05
+STOP_RESEND_S = 0.3
+STOP_CALL_TIMEOUT_S = 0.5
+# A MoveJ whose reply was lost, or that has not turned a joint yet, may start late: watch at least this long
+# after the controller accepted a StopMotion. When none is accepted, any other stop is watched this long.
+LATE_START_S = 2.0
+# A teacher may confirm the stop of an arm that the data show standing after this long.
+CONFIRM_AFTER_S = 3.0
+# A stop that takes longer than this ends the job and calls for the emergency stop.
+STOP_ALERT_S = 1.0
+# Closing the software waits this long for the arm to come to rest; the shell waits 8 s for the backend.
+CLOSE_WITHIN_S = 5.0
+# Restoring manual mode and disabling take milliseconds; with a controller that does not answer they are given up.
+LEAVE_WITHIN_S = 2.0
 ENABLE_TIMEOUT_S = 3.0
-# A MoveJ counts as arrived only this long after it was sent, so a frame from before it cannot end it.
-ARRIVAL_MIN_S = 0.1
 POLL_S = 0.01
 RATE_WINDOW_S = 1.0
 # The reader stays open while the student is on the real-arm step; keep about 10 min of 20004
@@ -74,7 +104,9 @@ RATE_WINDOW_S = 1.0
 KEEP_FRAMES = 60_000
 # The desk's MoveJ (blendT=0) returns once the controller accepts it; the vendor transport would
 # wait 600 s for any Move* reply, during which a release could not reach StopMotion.
-MOVEJ_REPLY_TIMEOUT_S = 5.0
+MOVEJ_REPLY_TIMEOUT_S = 1.0
+# The calls of a ServoJ stream and of leaving the arm, sent once each: a point sent late is worse than a stop.
+STREAM_TIMEOUT_S = 1.0
 
 RELEASED = "松开运行按钮"
 CONTROL_CLOSED = "控制连接断开"
@@ -91,47 +123,69 @@ SHELL_EVENTS = {
 # Shell events after which the run cannot go on without arming again; the others act as a release.
 ENDING_SHELL_EVENTS = ("render-crash", "eof")
 
+FAR_FROM_START = "机械臂离起点太远，请老师先用示教器把它移到起点附近"
+OUTSIDE_RANGE = "这组参数超出了允许的角度范围，请回到「选工况」修改"
+SLOW_STOP = "机械臂没有及时停下"
+SLOW_PROOF = "没能及时确认机械臂已经停住"
+NOT_AT_REST = "还没有确认机械臂已经停住，请先按下急停按钮，并告诉老师"
+STILL_MOVING = "实时数据显示机械臂还在动，请立即按下急停按钮"
+STILL_CHECKING = "软件还在确认机械臂是否停住，请过几秒再点"
+ESTOP_FIRST = "没能发出停止指令，请先按下急停按钮"
+NO_COMMAND_PORT = "连接机械臂失败：控制器的命令端口没有应答"
+
+# What on_state reports: whether the arm may still be moving, for the shell.
+DISCONNECTED, STOPPED, MOVING, UNCONFIRMED = "disconnected", "stopped", "moving", "unconfirmed"
+
 
 @contextlib.contextmanager
-def _blocking_reply_timeout(seconds: float):
-    """Shorten the vendor transport's reply timeout for Move* calls (callers hold the RPC lock)."""
+def _call_limits(timeout_s: float, attempts: int = 1):
+    """Bound every XMLRPC call in the block, Move* included.
+
+    The vendor transport reads its limits from module globals on each call, so callers hold the
+    RPC lock and the previous values come back afterwards.
+    """
     try:
         from akai_fr_xmlrpc import connection
     except ImportError:     # the tests' virtual arm
         yield
         return
-    saved = connection.XMLRPC_BLOCKING_TIMEOUT_S
-    connection.XMLRPC_BLOCKING_TIMEOUT_S = seconds
+    names = ("XMLRPC_TIMEOUT_S", "XMLRPC_BLOCKING_TIMEOUT_S", "XMLRPC_ATTEMPTS")
+    saved = [getattr(connection, name) for name in names]
+    for name, value in zip(names, (timeout_s, timeout_s, attempts)):
+        setattr(connection, name, value)
     try:
         yield
     finally:
-        connection.XMLRPC_BLOCKING_TIMEOUT_S = saved
+        for name, value in zip(names, saved):
+            setattr(connection, name, value)
 
 
 def emergency_stop(robot_ip: str) -> Tuple[bool, str]:
     """ServoMoveEnd then StopMotion over a new XMLRPC connection: whether the controller took StopMotion, and the log text.
 
     The shell calls this when the backend process dies, possibly in the middle of a ServoJ stream.
+    It tries even when the connection check fails, and takes about 3 s if nothing answers.
     """
     if robot_arm is None:
         return False, SDK_ERROR or "未安装厂商 SDK"
-    try:
-        connection = robot_arm.connect(robot_ip)
-    except Exception as error:
-        return False, f"无法连接控制器发停止指令：{error}"
-    results, stopped = [], False
-    for label, call in (("ServoMoveEnd", lambda: robot_arm.end_servo(connection)),
-                        ("StopMotion", lambda: robot_arm.stop_motion(connection))):
+    with _call_limits(STREAM_TIMEOUT_S):
         try:
-            code = call()
-            results.append(f"{label} 返回 {code}")
-            stopped = stopped or (label == "StopMotion" and code == 0)
+            connection = robot_arm.connect(robot_ip)
         except Exception as error:
-            results.append(f"{label} 失败：{error}")
-    try:
-        connection.CloseRPC()
-    except Exception:
-        pass
+            return False, f"无法连接控制器发停止指令：{error}"
+        results, stopped = [], False
+        for label, call in (("ServoMoveEnd", lambda: robot_arm.end_servo(connection)),
+                            ("StopMotion", lambda: robot_arm.stop_motion(connection))):
+            try:
+                code = call()
+                results.append(f"{label} 返回 {code}")
+                stopped = stopped or (label == "StopMotion" and code == 0)
+            except Exception as error:
+                results.append(f"{label} 失败：{error}")
+        try:
+            connection.CloseRPC()
+        except Exception:
+            pass
     return stopped, "；".join(results)
 
 
@@ -151,6 +205,8 @@ class MotionSettings:
     stop_accel_deg_s2: float = 500.0
     stop_ramp_min_s: float = 0.1
     restore_manual_on_exit: bool = True
+    # The joint angles between which the arm may be moved to a start pose and run, low and high per joint.
+    travel_range_deg: Tuple[Tuple[float, float], ...] = field(default_factory=presets.travel_range_deg)
 
 
 @dataclass
@@ -158,7 +214,8 @@ class RunRecord:
     phase: str                    # "start" | "trajectory"
     outcome: str                  # "completed" | "interrupted" | "failed"
     reason: str                   # 中文
-    run_dir: Optional[Path] = None   # trajectory runs: actual_state_20004.csv, trajectory.txt, metadata.txt, stop.json
+    # trajectory runs: actual_state_20004.csv, trajectory.txt, metadata.txt, stop.json; start: the first and last of these
+    run_dir: Optional[Path] = None
     stop: Optional[dict] = None      # what stop.json holds
     frames: list = field(default_factory=list)       # StateFrame list (trajectory runs)
     origin: Optional[object] = None                   # StateFrame at the first ServoJ
@@ -175,8 +232,93 @@ class _Job:
     on_finished: Callable[[RunRecord], None]
     ramps: List[StopRamp]
     presses_seen: int
+    start_pose: Optional[List[float]] = None     # MoveJ target in Cartesian space, asked for while arming
     moved: bool = False
     thread: Optional[threading.Thread] = None
+    # The start phase, for its files: every MoveJ, every stop, when the one was sent and the other proven,
+    # and (reader, first frame, last time) of each move.
+    moves: List[dict] = field(default_factory=list)
+    stops: List[dict] = field(default_factory=list)
+    sent_at: List[float] = field(default_factory=list)
+    confirmed_at: List[Optional[float]] = field(default_factory=list)
+    segments: List[Tuple[object, int, Optional[float]]] = field(default_factory=list)
+
+
+@dataclass
+class _Stop:
+    """One stop from its cause to the proof that the arm stands."""
+
+    reason: str
+    since: float                            # the release, or when another cause was noticed
+    wall: str
+    lost_reply: bool = False                # a MoveJ may be under way although its reply never came
+    unstarted: bool = False                 # the controller accepted a MoveJ, but no joint has turned yet
+    first_command: Optional[float] = None   # frames received after this one count
+    commands: List[dict] = field(default_factory=list)
+    accepted_at: Optional[float] = None     # the first StopMotion that returned 0
+    stop_motions: int = 0
+    rest_at: Optional[float] = None         # when the joints came to rest, by the data that proved the stop
+    confirmed_at: Optional[float] = None
+    confirmed_by: Optional[str] = None      # "still" | "estop" | "teacher"
+
+    @property
+    def may_start_late(self) -> bool:
+        return self.lost_reply or self.unstarted
+
+    @property
+    def estop_first(self) -> bool:
+        """A MoveJ may still start and no StopMotion got through: only the emergency stop can prevent it."""
+        return self.may_start_late and self.stop_motions > 0 and self.accepted_at is None
+
+    @property
+    def in_time(self) -> bool:
+        """The arm stood, and was proven to, before anyone had to be told to press the emergency stop.
+
+        Watching an arm that stands for a late start takes longer and is no fault of the stop.
+        """
+        allowed = STOP_ALERT_S + (LATE_START_S if self.unstarted else 0.0)
+        return (self.confirmed_by in ("still", "estop") and self.rest_at - self.since <= STOP_ALERT_S
+                and self.confirmed_at - self.since <= allowed)
+
+    @property
+    def lateness(self) -> str:
+        """What to say about a stop that was not ``in_time``: the arm was slow, or only the proof was."""
+        return SLOW_PROOF if self.rest_at is not None and self.rest_at - self.since <= STOP_ALERT_S else SLOW_STOP
+
+    def watched(self, now: float) -> bool:
+        """After the first command: whether a motion the controller may still have taken had its time to start."""
+        if self.may_start_late:     # without an accepted StopMotion it may start at any time
+            return self.accepted_at is not None and now - self.accepted_at >= LATE_START_S
+        return self.accepted_at is not None or not self.stop_motions or now - self.first_command >= LATE_START_S
+
+    def teacher_may_confirm(self, now: float, moving: Optional[bool]) -> bool:
+        """``moving`` as from Motion._seen_moving; a standing arm is left to the data for a while."""
+        if moving or self.first_command is None:
+            return False
+        if self.estop_first and moving is not None:     # the data show the emergency stop once it is pressed
+            return False
+        watched_from = self.first_command if self.accepted_at is None else self.accepted_at
+        if self.may_start_late and now - watched_from < LATE_START_S:
+            return False
+        return moving is None or now - self.since >= CONFIRM_AFTER_S
+
+    def results(self, command: str) -> List[object]:
+        return [item["result"] for item in self.commands if item["command"] == command]
+
+    def record(self) -> dict:
+        """The part of stop.json that says what was sent and when the arm stood; times in ms after ``since``."""
+        stop_motions, servo_ends = self.results("StopMotion"), self.results("ServoMoveEnd")
+        since_command = None if self.rest_at is None or self.first_command is None else self.rest_at - self.first_command
+        return {
+            "stop_motion_used": bool(stop_motions),
+            "stop_motion_result": stop_motions[-1] if stop_motions else None,
+            "servo_move_end": servo_ends[-1] if servo_ends else None,
+            "commands": self.commands,
+            "robot_stopped_s": None if since_command is None else round(max(since_command, 0.0), 3),
+            "confirmed_ms": _ms(self.confirmed_at - self.since) if self.confirmed_at is not None else None,
+            "confirmed_by": self.confirmed_by,
+            "watched_for_late_start": self.may_start_late,
+        }
 
 
 def _now() -> float:
@@ -219,12 +361,57 @@ def _motion_faults(pkg) -> List[str]:
     return faults
 
 
+def _still(frame) -> bool:
+    return all(abs(rate) < STILL_DEG_S for rate in frame.pkg.actual_qd)
+
+
+def _standstill(frames: Sequence[object], now: float, after: Optional[float]) -> Optional[Tuple[float, str]]:
+    """(when it began, "still" or "estop") if the newest frames prove the arm at rest, else None.
+
+    Only frames received later than ``after`` count. With the emergency stop pressed the state word
+    need not read "stopped"; standing still is then enough.
+    """
+    if not frames or now - frames[-1].pc_time_s > robot_arm.FRESH_FRAME_S:
+        return None
+    last = later = frames[-1].pc_time_s
+    proof = "still"
+    for frame in reversed(frames):
+        at = frame.pc_time_s
+        if (after is not None and at <= after) or later - at > FRAME_GAP_S or not _still(frame):
+            return None
+        if frame.pkg.EmergencyStop:
+            proof = "estop"
+        elif frame.pkg.robot_state != 1:
+            return None
+        if last - at >= STILL_FOR_S:
+            return at, proof
+        later = at
+    return None
+
+
+def _rest_began(frames: Sequence[object], after: float) -> float:
+    """Since when the newest frames, looked at back to the stop command ``after``, show no joint turning."""
+    began = frames[-1].pc_time_s
+    for frame in reversed(frames):
+        if frame.pc_time_s <= after or began - frame.pc_time_s > FRAME_GAP_S or not _still(frame):
+            break
+        began = frame.pc_time_s
+    return began
+
+
 class Motion:
-    """The real arm for one desk backend; see the module docstring."""
+    """The real arm for one desk backend; see the module docstring.
+
+    ``on_state`` is called with DISCONNECTED, STOPPED, MOVING or UNCONFIRMED whenever that changes.
+    """
 
     def __init__(self, settings: MotionSettings, *, reader_factory: Optional[Callable[[str], object]] = None,
-                 connect: Optional[Callable[[str], object]] = None):
+                 connect: Optional[Callable[[str], object]] = None,
+                 on_state: Optional[Callable[[str], None]] = None):
         self.settings = settings
+        self._on_state = on_state
+        self._state_sent: Optional[str] = None
+        self._state_lock = threading.Lock()
         self._reader_factory = reader_factory or (lambda ip: StateReader(ip, keep_frames=KEEP_FRAMES))
         self._connect = connect or (lambda ip: robot_arm.connect(ip))
         self._lock = threading.Condition()  # guards the fields below; notified on press, release, abort
@@ -246,6 +433,15 @@ class Motion:
         self._abort_reason: Optional[str] = None
         self._arm_epoch = 0                 # +1 on every disarm-like request, so one during arm() cancels it
         self._closed = False
+        self._close_by = math.inf           # when closing, the stop loop gives up at this time
+        # From just before MoveJ or ServoMoveStart until the arm is proven at rest.
+        self._commanded = False
+        self._cause: Optional[Tuple[str, Optional[float]]] = None      # why that motion must stop; the first one holds
+        self._cause_at: Optional[float] = None      # when the stop in progress was first due
+        self._stop: Optional[_Stop] = None          # the stop in progress
+        self._teacher_confirmed = False
+        self._reopening = False
+        self._last_thread: Optional[threading.Thread] = None
         self._live_next: Optional[int] = None
         self._live_end: Optional[int] = None
         self._live_t0 = None
@@ -254,6 +450,7 @@ class Motion:
 
     def start(self) -> None:
         """Open the read-only 20004 stream in the background; problems show in status()."""
+        self._report_state()
         problem = self._unavailable()
         if problem:
             with self._lock:
@@ -273,6 +470,8 @@ class Motion:
                 current = self._reader
             if current is not None and current.error is None:
                 return None
+            if current is not None:     # 20004 takes one client: let go of the dead connection first
+                current.stop()
             try:
                 reader = self._reader_factory(self.settings.robot_ip)
                 reader.start()
@@ -285,11 +484,10 @@ class Motion:
                 closed = self._closed
                 if not closed:
                     self._reader, self._reader_problem = reader, None
+                    self._live_next = self._live_end = None     # they counted the old reader's frames
             if closed:      # close() ran while the reader opened: 20004 takes one client only
                 reader.stop()
                 return "软件正在退出"
-            if current is not None:
-                current.stop()
             return None
 
     def prepare(self) -> dict:
@@ -305,8 +503,12 @@ class Motion:
                 arm = self._connect(self.settings.robot_ip)
             except Exception as exc:
                 return self._readiness_failed(f"连接机械臂失败：{type(exc).__name__}: {exc}")
+            if not getattr(arm, "is_connect", True):    # 20004 may stream while the command port is closed
+                self._attempt("关闭 XMLRPC 连接", arm.CloseRPC)
+                return self._readiness_failed(NO_COMMAND_PORT)
             with self._lock:
                 self._arm, self._configured = arm, False
+            self._report_state()
         return self._readiness()
 
     def enable_auto(self) -> dict:
@@ -332,30 +534,84 @@ class Motion:
             return self._arm_epoch
 
     def disconnect(self, reason: str = DISCONNECTING) -> None:
-        """Stop any job, end servo, restore manual mode and disable if configured, close XMLRPC."""
+        """Stop any job, end servo, restore manual mode and disable if configured, close XMLRPC.
+
+        Raises MotionError, and keeps the connection and the stop commands going, while the arm is not
+        proven at rest: switching to manual or disabling a moving arm would let its brakes take the load.
+        The same when the live data show it moving although nothing was commanded; then one StopMotion is
+        sent and nothing waited for.
+        """
         with self._lock:
             self._arm_epoch += 1     # an arming in flight must not outlive the connection
         self._abort_and_join(reason)
         with self._lock:
+            idle = None if self._commanded else self._arm
+        if idle is not None and self._seen_moving():
+            log.error("没有发出运动指令，机械臂却在动")
+            with self._rpc, _call_limits(STREAM_TIMEOUT_S):
+                self._attempt("StopMotion", idle.StopMotion)
+            raise MotionError(NOT_AT_REST)
+        with self._lock:
+            if self._commanded:
+                raise MotionError(NOT_AT_REST)
             arm, self._arm, self._configured = self._arm, None, False
         if arm is None:
             return
-        with self._rpc:
-            self._attempt("ServoMoveEnd", lambda: robot_arm.end_servo(arm))
-            if self.settings.restore_manual_on_exit:
-                self._attempt("Mode(1) 切手动模式", lambda: arm.Mode(1))
-                self._attempt("RobotEnable(0) 去使能", lambda: arm.RobotEnable(0))
+        steps = [("ServoMoveEnd", lambda: robot_arm.end_servo(arm))]
+        if self.settings.restore_manual_on_exit:
+            steps += [("Mode(1) 切手动模式", lambda: arm.Mode(1)), ("RobotEnable(0) 去使能", lambda: arm.RobotEnable(0))]
+        give_up = _now() + LEAVE_WITHIN_S
+        with self._rpc, _call_limits(STREAM_TIMEOUT_S):
+            for label, call in steps:
+                if _now() < give_up:
+                    self._attempt(label, call)
             self._attempt("关闭 XMLRPC 连接", arm.CloseRPC)
+        self._report_state()
 
-    def close(self) -> None:
-        """Controlled stop if moving, then disconnect and stop the 20004 reader."""
+    def close(self) -> bool:
+        """Controlled stop if moving, then disconnect and stop the 20004 reader.
+
+        Returns whether the arm is known to stand; after CLOSE_WITHIN_S without proof it gives up,
+        leaves mode and enable alone and returns False.
+        """
         with self._lock:
-            self._closed = True
-        self.disconnect(CLOSING)        # also cancels an arming in flight
+            if not self._closed:
+                self._closed, self._close_by = True, _now() + CLOSE_WITHIN_S
+            last = self._last_thread
+        try:
+            self.disconnect(CLOSING)        # also cancels an arming in flight
+            confirmed = True
+        except MotionError as error:
+            log.error("退出时没有确认机械臂停住：%s", error)
+            confirmed = False
+            self._report_state(UNCONFIRMED)
+        if last is not None and last is not threading.current_thread():
+            last.join(2.0)      # it may still be writing the files of the last motion
         with self._lock:
             reader, self._reader = self._reader, None
         if reader is not None:
             reader.stop()
+        return confirmed
+
+    def _report_state(self, state: Optional[str] = None) -> None:
+        """Tell the shell when the answer to "may the arm be moving?" changes."""
+        if self._on_state is None:
+            return
+        with self._state_lock:
+            if state is None:
+                with self._lock:
+                    connected, commanded, cause = self._arm is not None, self._commanded, self._cause_at
+                if commanded:
+                    state = UNCONFIRMED if cause is not None and _now() - cause > STOP_ALERT_S else MOVING
+                else:
+                    state = STOPPED if connected else DISCONNECTED
+            if state == self._state_sent:
+                return
+            self._state_sent = state
+            try:
+                self._on_state(state)
+            except Exception:
+                log.exception("on_state 回调失败")
 
     # Status -------------------------------------------------------------------------
 
@@ -384,8 +640,54 @@ class Motion:
             "blocking": self._blocking_without_enable(frame) if frame is not None else [],
             "estop": bool(pkg.EmergencyStop) if pkg is not None else None,
             "q_deg": frame.value("jt_cur_pos") if frame is not None else None,
+            "stop": self._stop_overdue(),
         })
         return result
+
+    def _stop_overdue(self) -> Optional[dict]:
+        """None unless a stop has been due for STOP_ALERT_S without proof that the arm stands.
+
+        ``alert``: the arm still moves or the stream is down, so someone must press the emergency stop.
+        ``can_confirm``: a teacher may say the arm stands: no live data show it moving, and a MoveJ that
+        may start late had its time to.
+        ``estop_first``: the arm stands, but no StopMotion got through to a MoveJ that may still start.
+        """
+        with self._lock:
+            if self._commanded and self._cause_at is None:      # the motion thread may be stuck in a call
+                self._stop_reason()
+            overdue = self._commanded and self._cause_at is not None and _now() - self._cause_at >= STOP_ALERT_S
+            stop = self._stop
+        if not overdue:
+            return None
+        self._report_state()
+        moving = self._seen_moving()
+        return {"alert": moving is not False,
+                "can_confirm": stop is not None and stop.teacher_may_confirm(_now(), moving),
+                "estop_first": stop is not None and stop.estop_first and moving is False}
+
+    def _seen_moving(self) -> Optional[bool]:
+        """Whether the frames of the last STILL_FOR_S show a joint turning; None without live data."""
+        with self._lock:
+            reader = self._reader
+        now = _now()
+        frames = [] if reader is None else [frame for frame in reader.recent(60) if now - frame.pc_time_s <= STILL_FOR_S]
+        return not all(_still(frame) for frame in frames) if frames else None
+
+    def confirm_stopped(self) -> None:
+        """A teacher at the arm says it stands; refused while live data show it moving."""
+        with self._lock:
+            if not self._commanded or self._cause_at is None:
+                return
+            stop = self._stop
+        moving = self._seen_moving()
+        if moving:
+            raise MotionError(STILL_MOVING)
+        if stop is None or not stop.teacher_may_confirm(_now(), moving):
+            raise MotionError(ESTOP_FIRST if stop is not None and stop.estop_first else STILL_CHECKING)
+        log.warning("老师确认机械臂已停止")
+        with self._lock:
+            self._teacher_confirmed = True
+            self._lock.notify_all()
 
     @staticmethod
     def _reader_status(reader, frame, problem: Optional[str], now: float) -> dict:
@@ -462,9 +764,13 @@ class Motion:
             shell_age = _now() - self._shell_beat
         if self.settings.shell_attached and shell_age > self.settings.shell_timeout_s:
             raise MotionError(f"软件窗口没有响应（{_age_text(shell_age)}），不能运行")
+        if self._outside_travel(trajectory.q_deg.min(axis=0)) or self._outside_travel(trajectory.q_deg.max(axis=0)):
+            raise MotionError(OUTSIDE_RANGE)
         ramps: List[StopRamp] = []
         try:
             validate_pose("轨迹起点", trajectory.q_deg[0])
+            if phase == "start" and self._outside_travel(frame.value("jt_cur_pos")):
+                raise MotionError(FAR_FROM_START)
             if phase == "trajectory":
                 if run_dir is None:
                     raise MotionError("轨迹运行需要输出目录")
@@ -475,9 +781,13 @@ class Motion:
                                         robot_config.MAX_SERVO_RATE_DEG_S, robot_config.MAX_SERVO_ACCEL_DEG_S2)
         except ValueError as exc:
             raise MotionError(f"轨迹检查没有通过：{exc}") from exc
+        except MotionError:
+            raise
         except RuntimeError as exc:  # check_start_pose
             raise MotionError(str(exc)) from exc
         self._configure(arm)
+        # MoveJ needs the Cartesian pose too, and the SDK would ask for it between the press and the move.
+        start_pose = self._start_pose(arm, trajectory.q_deg[0]) if phase == "start" else None
         with self._lock:
             if self._closed:
                 raise MotionError("软件正在退出")
@@ -485,12 +795,14 @@ class Motion:
                 raise MotionError(f"操作已取消（{self._abort_reason or DISARMED}），请重新选择")
             if self._job is not None:
                 raise MotionError("已经选择了要执行的动作")
+            if self._commanded:
+                raise MotionError(NOT_AT_REST)
             job = _Job(phase, trajectory, Path(run_dir) if run_dir is not None else None, on_finished, ramps,
-                       presses_seen=self._presses)
+                       presses_seen=self._presses, start_pose=start_pose)
             job.thread = threading.Thread(target=self._run_job, args=(job,), name=f"fr5desk-motion-{phase}",
                                           daemon=True)
-            self._job, self._abort_reason = job, None
-        job.thread.start()
+            self._job, self._abort_reason, self._last_thread = job, None, job.thread
+            job.thread.start()      # under the lock: whoever finds the job may join its thread
 
     def disarm(self) -> None:
         """End the armed job (or the arming in progress); a motion gets the controlled stop. Does not wait."""
@@ -507,8 +819,8 @@ class Motion:
                 if not self._held:
                     self._held, self._presses = True, self._presses + 1
                 self._page_beat = now
-            elif self._held:
-                self._held, self._released_at, self._release_reason = False, now, RELEASED
+            else:
+                self._let_go(RELEASED, now)
             self._lock.notify_all()
 
     def page_beat(self) -> None:
@@ -524,8 +836,7 @@ class Motion:
         reason = SHELL_EVENTS.get(name, f"窗口事件 {name}")
         now = _now()
         with self._lock:
-            if self._held:
-                self._held, self._released_at, self._release_reason = False, now, reason
+            self._let_go(reason, now)
             if name in ENDING_SHELL_EVENTS:
                 self._arm_epoch += 1
                 self._abort_reason = self._abort_reason or reason
@@ -535,11 +846,16 @@ class Motion:
         """The control WebSocket closed: stop, and require arming again after a reconnect."""
         now = _now()
         with self._lock:
-            if self._held:
-                self._held, self._released_at, self._release_reason = False, now, CONTROL_CLOSED
+            self._let_go(CONTROL_CLOSED, now)
             self._arm_epoch += 1
             self._abort_reason = self._abort_reason or CONTROL_CLOSED
             self._lock.notify_all()
+
+    def _let_go(self, reason: str, now: float) -> None:
+        """The button is up (lock held). Noted at once: it may be down again before anyone looks."""
+        if self._held:
+            self._held, self._released_at, self._release_reason = False, now, reason
+            self._must_stop(reason, now)
 
     # Guards and helpers -------------------------------------------------------------
 
@@ -616,7 +932,7 @@ class Motion:
         with self._rpc:
             try:
                 robot_arm.configure_tool(arm)
-            except RuntimeError as exc:
+            except Exception as exc:    # the SDK's RobotError (no reply) is not a RuntimeError
                 raise MotionError(str(exc)) from exc
             self._rpc_check(lambda: arm.SetSpeed(self.settings.global_speed), f"SetSpeed({self.settings.global_speed})")
         with self._lock:
@@ -633,19 +949,149 @@ class Motion:
             time.sleep(POLL_S)
         return False
 
-    def _wait_stopped(self, timeout_s: float) -> Optional[float]:
-        """Seconds until a fresh frame shows robot_state 1, None if none does within ``timeout_s``."""
-        started = _now()
+    def _start_pose(self, arm, joints: Sequence[float]) -> List[float]:
+        """The Cartesian pose of ``joints`` with the tool now set, as MoveJ wants it."""
+        with self._rpc:
+            try:
+                pose = robot_arm.check(arm.GetForwardKin([float(value) for value in joints]), "GetForwardKin 正解")
+            except Exception as exc:
+                raise MotionError(str(exc)) from exc
+        return [float(value) for value in pose]
+
+    def _outside_travel(self, joints: Sequence[float]) -> bool:
+        return not all(low <= value <= high for value, (low, high) in zip(joints, self.settings.travel_range_deg))
+
+    # Coming to rest -----------------------------------------------------------------
+
+    def _begin_stop(self, reason: str, lost_reply: bool = False, unstarted: bool = False) -> _Stop:
+        self._stop_reason()     # the button may have been released during a call that hung: count from then
+        with self._lock:
+            if self._cause_at is None:
+                self._cause_at = _now()
+            self._stop = _Stop(reason, self._cause_at, _wall(), lost_reply, unstarted)
+            return self._stop
+
+    def _send(self, stop: _Stop, command: str, call: Callable[[], object]) -> object:
+        """One stop command with a short timeout; its return value, or the error text. Never raises."""
+        with self._rpc, _call_limits(STOP_CALL_TIMEOUT_S):
+            sent = _now()
+            result = self._attempt(command, call)
+        stop.commands.append({"command": command, "sent_ms": _ms(sent - stop.since), "result": result,
+                              "reply_ms": _ms(_now() - sent)})
+        if command == "StopMotion":
+            stop.stop_motions += 1
+            if stop.accepted_at is None and result == 0:
+                stop.accepted_at = sent
+        if stop.first_command is None and (command == "StopMotion" or result == 0):
+            stop.first_command = sent       # a ServoMoveEnd that did not get through stops nothing
+        return result
+
+    def _bring_to_rest(self, stop: _Stop, first_stop_motion: Optional[float] = None) -> bool:
+        """Send StopMotion until the stream proves the arm at rest, a teacher says so, or closing runs out of time.
+
+        The first one goes out before anything counts as proof, or at ``first_stop_motion`` when
+        ServoMoveEnd was accepted and the arm should stop by itself. Returns False only when closing gave up.
+        """
+        arm = self._arm
+
+        def stop_motion() -> float:
+            sent = _now()
+            self._send(stop, "StopMotion", lambda: robot_arm.stop_motion(arm))
+            return sent + STOP_RESEND_S
+
+        next_send = stop_motion() if first_stop_motion is None else first_stop_motion
         while True:
             now = _now()
             with self._lock:
-                reader = self._reader
-            frame = reader.latest() if reader is not None else None
-            if frame is not None and now - frame.pc_time_s <= robot_arm.FRESH_FRAME_S and frame.pkg.robot_state == 1:
-                return now - started
-            if now - started >= timeout_s:
-                return None
+                teacher, reader, close_by = self._teacher_confirmed, self._reader, self._close_by
+            proof = self._proof(stop, reader, now)
+            if proof is not None:
+                stop.rest_at, stop.confirmed_by = proof
+            elif teacher:
+                if self._seen_moving():     # it has started since the teacher looked
+                    with self._lock:
+                        self._teacher_confirmed = False
+                else:
+                    stop.confirmed_by = "teacher"
+            if stop.confirmed_by is not None:
+                stop.confirmed_at = now
+                self._at_rest()
+                log.info("机械臂已停住（%s），用时 %.3f s：%s", stop.confirmed_by, now - stop.since, stop.reason)
+                return True
+            if now >= close_by:
+                self._report_state(UNCONFIRMED)
+                return False
+            if now >= next_send:
+                next_send = stop_motion()
+            if reader is None or reader.error:
+                self._reopen_reader()
+            self._report_state()
             time.sleep(POLL_S)
+
+    @staticmethod
+    def _proof(stop: _Stop, reader, now: float) -> Optional[Tuple[float, str]]:
+        """(when the joints came to rest, "still" or "estop") once the stream proves the stop. Never raises."""
+        if reader is None:
+            return None
+        try:
+            frames = reader.recent(60)
+            if stop.unstarted and any(frame.pc_time_s > stop.first_command and not _still(frame) for frame in frames):
+                stop.unstarted = False      # it has started; from here on it is a motion like any other
+            found = _standstill(frames, now, stop.first_command)
+            if found is None or not (found[1] == "estop" or stop.watched(now)):
+                return None
+            # At most 125 frames/s; the standstill may have begun long before it could be accepted.
+            return _rest_began(reader.recent(60 + int(200 * (now - stop.first_command))), stop.first_command), found[1]
+        except Exception:       # whatever is wrong with a frame, StopMotion goes on
+            log.exception("判断机械臂是否停住时出错")
+            return None
+
+    def _begin_motion(self) -> None:
+        """Called right before the first command that can move the arm."""
+        with self._lock:
+            self._commanded, self._teacher_confirmed = True, False
+            self._cause = self._cause_at = self._stop = None
+        self._report_state()
+
+    def _at_rest(self) -> None:
+        with self._lock:
+            self._commanded = self._teacher_confirmed = False
+            self._cause = self._cause_at = self._stop = None
+        self._report_state()
+
+    def _reopen_reader(self) -> None:
+        """Try for a new 20004 connection on its own thread: opening one may block for seconds."""
+        with self._lock:
+            if self._reopening or self._closed:
+                return
+            self._reopening = True
+
+        def reopen() -> None:
+            try:
+                if self._ensure_reader() is not None:
+                    time.sleep(STOP_RESEND_S)
+            finally:
+                with self._lock:
+                    self._reopening = False
+
+        threading.Thread(target=reopen, name="fr5desk-20004-reopen", daemon=True).start()
+
+    def _frames_between(self, reader, start: int, until: Optional[float] = None) -> list:
+        """The frames from ``start`` on, continued with those of a reader that replaced this one during the stop."""
+        try:
+            frames = reader.frames(start)
+        except IndexError:      # older than the reader keeps
+            frames = reader.frames()
+        with self._lock:
+            current = self._reader
+        if current is not None and current is not reader:
+            frames = frames + [frame for frame in current.frames() if not frames or frame.pc_time_s > frames[-1].pc_time_s]
+        return frames if until is None else [frame for frame in frames if frame.pc_time_s <= until]
+
+    def _record_tail(self) -> None:
+        """Let the stream run on for STOP_TAIL_S after a stop, for the record; not while closing."""
+        with self._lock:
+            self._lock.wait_for(lambda: self._closed, STOP_TAIL_S)
 
     def _replace_waiting_job(self) -> None:
         """Arming again ends a job that waits for a press; a job that is moving the arm refuses."""
@@ -660,7 +1106,7 @@ class Motion:
             if self._job is not None:
                 raise MotionError("上一次运动尚未结束，请稍后再试")
 
-    def _abort_and_join(self, reason: str, timeout_s: float = 5.0) -> None:
+    def _abort_and_join(self, reason: str, timeout_s: float = CLOSE_WITHIN_S + 1.0) -> None:
         with self._lock:
             job = self._job
             if job is None:
@@ -671,7 +1117,29 @@ class Motion:
             job.thread.join(timeout_s)
 
     def _stop_reason(self) -> Tuple[Optional[str], Optional[float]]:
-        """Why the motion must stop now (None to continue), and the release time if a release caused it."""
+        """Why the motion must stop (None to continue), and the release time if a release caused it.
+
+        During a motion the first cause holds until the arm stands, whichever thread sees it.
+        """
+        with self._lock:
+            if self._cause is not None:
+                return self._cause
+        reason, released_at = self._cause_now()
+        if reason is not None:
+            with self._lock:
+                if self._commanded:
+                    self._must_stop(reason, released_at)
+                    return self._cause
+        return reason, released_at
+
+    def _must_stop(self, reason: str, released_at: Optional[float]) -> None:
+        """Why the motion under way must stop, unless that is settled (lock held)."""
+        if self._commanded and self._cause is None:
+            self._cause = reason, released_at
+            if self._cause_at is None:
+                self._cause_at = _now() if released_at is None else released_at
+
+    def _cause_now(self) -> Tuple[Optional[str], Optional[float]]:
         now = _now()
         settings = self.settings
         with self._lock:
@@ -725,9 +1193,18 @@ class Motion:
         except Exception as exc:  # the thread must not die silently with the arm possibly moving
             log.exception("运动线程异常")
             if job.moved:
-                with self._rpc:
-                    self._attempt("StopMotion", lambda: robot_arm.stop_motion(self._arm))
-                record = RunRecord(job.phase, "failed", f"运动线程异常：{type(exc).__name__}: {exc}", job.run_dir)
+                with self._lock:
+                    commanded, stop = self._commanded, self._stop
+                stop = stop or self._begin_stop("运动线程异常", lost_reply=job.phase == "start")    # who knows
+                while commanded:
+                    try:
+                        self._bring_to_rest(stop)
+                        break
+                    except Exception:
+                        log.exception("停止机械臂时出错")
+                        time.sleep(STOP_RESEND_S)
+                record = RunRecord(job.phase, "failed", f"运动线程异常：{type(exc).__name__}: {exc}", job.run_dir,
+                                   {"reason": "运动线程异常", "phase": job.phase, "k": None, **stop.record()})
         finally:
             with self._lock:
                 if self._job is job:
@@ -742,96 +1219,158 @@ class Motion:
                 job.on_finished(record)
             except Exception:
                 log.exception("on_finished 回调失败")
+        if job.segments and job.run_dir is not None:
+            try:
+                self._write_start_files(job)
+            except Exception:
+                log.exception("保存移到起点的数据失败")
 
     def _run_start(self, job: _Job) -> Optional[RunRecord]:
         """MoveJ to the first point while held; StopMotion on release, the same MoveJ on the next press."""
         target = [float(value) for value in job.trajectory.q_deg[0]]
-        started_at, last_stop = _wall(), None
+        started_at = _wall()
+
+        def finish(outcome: str, reason: str) -> RunRecord:
+            return RunRecord("start", outcome, reason, job.run_dir, job.stops[-1] if job.stops and outcome != "completed"
+                             else None, started_at=started_at)
+
         while True:
             if not self._wait_for_press(job):
                 if not job.moved:
                     return None
                 with self._lock:
-                    reason = self._abort_reason
-                return self._finish_start(job, "interrupted", reason, last_stop, started_at)
+                    return finish("interrupted", self._abort_reason)
             reason, _ = self._stop_reason()
             if reason is not None:
                 log.warning("按下运行按钮但不能运动：%s", reason)
                 continue
             if self._arrived(target, None):
                 self._set_motion("at_start", False)
-                return self._finish_start(job, "completed", "机械臂已在轨迹起点", None, started_at)
-            with self._rpc:
-                reason, _ = self._stop_reason()     # released while waiting for the lock
-                if reason is None:
-                    with _blocking_reply_timeout(MOVEJ_REPLY_TIMEOUT_S):
-                        code = self._attempt("MoveJ 到轨迹起点", lambda: self._arm.MoveJ(
-                            target, robot_config.TOOL_ID, robot_config.USER_ID, vel=self.settings.move_speed,
-                            blendT=0.0))
-            if reason is not None:
+                return finish("completed", "机械臂已在轨迹起点")
+            if self._outside_travel(self._reader.latest().value("jt_cur_pos")):    # moved by hand since the arming
+                return finish("failed", FAR_FROM_START)
+            if job.run_dir is not None:     # now, so that the next move to the start gets another folder
+                self._attempt("建立数据文件夹", lambda: job.run_dir.mkdir(parents=True, exist_ok=True))
+            sent = self._send_movej(job, target)
+            if sent is None:            # released while waiting for the lock
                 continue
-            if code != 0:
-                if isinstance(code, str):   # no reply: the controller may have accepted the move
-                    with self._rpc:
-                        self._attempt("StopMotion", self._arm.StopMotion)
-                reason = code if isinstance(code, str) else f"MoveJ 到轨迹起点失败，错误码 {code}"
-                return RunRecord("start", "failed", reason, job.run_dir, started_at=started_at)
-            sent_at = _now()
-            if not job.moved:
-                self._begin_live()  # one live stream per job, across releases and presses
-            job.moved = True
-            self._set_motion("moving_to_start", True)
-            while True:
-                reason, released_at = self._stop_reason()
-                if reason is not None:
-                    last_stop = self._stop_move(reason, released_at)
-                    self._set_motion("idle", False)
-                    break
-                if self._arrived(target, sent_at):
+            released_at = None
+            if sent["result"] == 0:
+                reason, released_at = self._watch_move(target, sent["at"])
+                if reason is None:
+                    self._at_rest()
                     self._set_motion("at_start", False)
-                    return self._finish_start(job, "completed", "已到达轨迹起点", None, started_at)
-                time.sleep(POLL_S)
+                    return finish("completed", "已到达轨迹起点")
+            elif isinstance(sent["result"], str):   # no reply: the controller may have accepted the move
+                reason = sent["result"]
+            else:
+                reason = f"MoveJ 到轨迹起点失败，错误码 {sent['result']}"
+            stop = self._begin_stop(reason, lost_reply=isinstance(sent["result"], str),
+                                    unstarted=sent["result"] == 0 and not self._turned_since(sent["at"]))
+            self._stop_move(job, stop, released_at)
+            if sent["result"] != 0:
+                return finish("failed", reason)
+            if not stop.in_time:        # pressing the button again must not carry on after a stop like this
+                return finish("failed", f"{reason}；{stop.lateness}")
+            self._set_motion("idle", False)
+
+    def _send_movej(self, job: _Job, target: List[float]) -> Optional[dict]:
+        """Send MoveJ once if the button is still held; {at, result, reply_ms}, None when it was not sent."""
+        with self._rpc:
+            reason, _ = self._stop_reason()
+            if reason is not None:
+                return None
+            first = self._reader.mark()
+            if not job.moved:
+                self._begin_live()      # one live stream per job, across releases and presses
+            # Before the call: the controller may move the arm although the reply never comes.
+            job.moved = True
+            job.segments.append((self._reader, first, None))
+            self._set_motion("moving_to_start", True)
+            self._begin_motion()
+            wall, at = _wall(), _now()
+            with _call_limits(MOVEJ_REPLY_TIMEOUT_S):
+                result = self._attempt("MoveJ 到轨迹起点", lambda: self._arm.MoveJ(
+                    target, robot_config.TOOL_ID, robot_config.USER_ID, desc_pos=job.start_pose,
+                    vel=self.settings.move_speed, blendT=0.0))
+        move = {"time": wall, "result": result, "reply_ms": _ms(_now() - at)}
+        job.moves.append(move)
+        job.sent_at.append(at)
+        return {"at": at, **move}
+
+    def _turned_since(self, at: float) -> bool:
+        """Whether the stream has shown a joint turning since ``at``."""
+        with self._lock:
+            reader = self._reader
+        frames = [] if reader is None else reader.recent(60 + int(200 * (_now() - at)))     # at most 125 frames/s
+        return any(frame.pc_time_s > at and not _still(frame) for frame in frames)
+
+    def _watch_move(self, target: List[float], sent_at: float) -> Tuple[Optional[str], Optional[float]]:
+        """Until the arm stands at the target (None) or must stop (the reason, and the release time)."""
+        while True:
+            reason, released_at = self._stop_reason()
+            if reason is not None:
+                return reason, released_at
+            if self._arrived(target, sent_at):
+                return None, None
+            time.sleep(POLL_S)
 
     def _arrived(self, target: List[float], sent_at: Optional[float]) -> bool:
-        """At the target, stopped and ready, by a fresh frame newer than ``sent_at``."""
-        now = _now()
-        if sent_at is not None and now - sent_at < ARRIVAL_MIN_S:
-            return False
-        frame = self._reader.latest()
-        if frame is None or now - frame.pc_time_s > robot_arm.FRESH_FRAME_S or robot_arm.blocking_reasons(frame):
+        """At the target, at rest and ready, by fresh frames newer than ``sent_at``."""
+        frames = self._reader.recent(60)
+        if _standstill(frames, _now(), sent_at) is None or robot_arm.blocking_reasons(frames[-1]):
             return False
         try:
-            robot_arm.check_start_pose(frame, target)
+            robot_arm.check_start_pose(frames[-1], target)
         except RuntimeError:
             return False
         return True
 
-    def _stop_move(self, reason: str, released_at: Optional[float]) -> dict:
-        detected, wall = _now(), _wall()
-        with self._rpc:
-            result = self._attempt("StopMotion", lambda: robot_arm.stop_motion(self._arm))
-        sent = _now()
-        stopped = self._wait_stopped(STOPPED_WITHIN_S)
-        frame = self._reader.latest()
-        log.info("MoveJ 阶段停止：%s", reason)
-        return {
-            "reason": reason,
+    def _stop_move(self, job: _Job, stop: _Stop, released_at: Optional[float]) -> None:
+        """StopMotion until the arm stands; the record goes to the job."""
+        detected = _now()
+        log.info("MoveJ 阶段停止：%s", stop.reason)
+        self._bring_to_rest(stop)
+        reader, first, _ = job.segments[-1]
+        job.segments[-1] = (reader, first, (stop.confirmed_at or _now()) + STOP_TAIL_S)
+        frame = self._reader.latest() if self._reader is not None else None
+        sent = stop.first_command
+        job.confirmed_at.append(stop.confirmed_at)
+        job.stops.append({
+            "reason": stop.reason,
             "phase": "start",
             "k": None,
-            "time": wall,
-            "stop_motion_used": True,
-            "stop_motion_result": result,
-            "release_to_stop_ms": _ms(sent - released_at) if released_at is not None else None,
-            "detect_to_stop_ms": _ms(sent - detected),
-            "robot_stopped_s": None if stopped is None else round(stopped, 3),
+            "time": stop.wall,
+            "release_to_stop_ms": _ms(sent - released_at) if released_at is not None and sent is not None else None,
+            "detect_to_stop_ms": _ms(sent - detected) if sent is not None else None,
             "final_q_deg": frame.value("jt_cur_pos") if frame is not None else None,
-        }
+            **stop.record(),
+        })
 
-    def _finish_start(self, job: _Job, outcome: str, reason: str, stop: Optional[dict], started_at: str) -> RunRecord:
-        if stop is not None and job.run_dir is not None:
-            job.run_dir.mkdir(parents=True, exist_ok=True)
-            (job.run_dir / STOP_JSON).write_text(json.dumps(stop, ensure_ascii=False, indent=2), encoding="utf-8")
-        return RunRecord("start", outcome, reason, job.run_dir, stop, started_at=started_at)
+    def _write_start_files(self, job: _Job) -> None:
+        """The 20004 frames of every move to the start, up to STOP_TAIL_S after each stop, and what was sent.
+
+        Written after ``on_finished``, so neither the page nor the next press waits for it.
+        """
+        until = job.segments[-1][2]
+        if until is not None and until > _now():
+            self._record_tail()
+        frames: list = []
+        for reader, first, until in job.segments:
+            frames += [frame for frame in self._frames_between(reader, first, until)
+                       if not frames or frame.pc_time_s > frames[-1].pc_time_s]
+        job.run_dir.mkdir(parents=True, exist_ok=True)
+        if frames:
+            write_state_csv(job.run_dir / STATE_CSV, frames, frames[0])
+
+        def on_csv_clock(items: List[dict], name: str, times: List[Optional[float]]) -> List[dict]:
+            """``name``: the time as in the column pc_time_s."""
+            return [{**item, name: round(at - frames[0].pc_time_s, 3) if frames and at is not None else None}
+                    for item, at in zip(items, times)]
+
+        saved = {"phase": "start", "moves": on_csv_clock(job.moves, "sent_pc_time_s", job.sent_at),
+                 "stops": on_csv_clock(job.stops, "confirmed_pc_time_s", job.confirmed_at)}
+        (job.run_dir / STOP_JSON).write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def _run_trajectory(self, job: _Job) -> Optional[RunRecord]:
         """ServoJ with the continue condition before every point; the stop ramp when it fails."""
@@ -851,7 +1390,7 @@ class Motion:
         outcome, reason = "completed", "轨迹执行完成"
         servo_started = force_stop = False
         ramp_error: Optional[str] = None
-        end: Dict[str, object] = {}
+        stop: Optional[_Stop] = None
 
         def should_continue(index: int) -> bool:
             cause, released_at = self._stop_reason()
@@ -860,7 +1399,7 @@ class Motion:
             stopped.update(reason=cause, released_at=released_at, detected=_now(), wall=_wall())
             return False
 
-        with self._rpc:
+        with self._rpc, _call_limits(STREAM_TIMEOUT_S):
             try:
                 frame = robot_arm.latest_frame(reader)
                 reasons = robot_arm.blocking_reasons(frame)
@@ -869,6 +1408,7 @@ class Motion:
                 robot_arm.check_start_pose(frame, q_deg[0])
                 job.moved = servo_started = True  # set first: a start call that raises may still open the session
                 self._set_motion("running", True)
+                self._begin_motion()
                 robot_arm.start_servo(arm)
                 k = robot_arm.send_servo_trajectory(arm, q_deg, send_times, before_first=lambda: origin.append(
                     reader.latest()), stalls=stalls, should_continue=should_continue)
@@ -885,19 +1425,23 @@ class Motion:
                 else:
                     ramp_error = error
                 log.warning("轨迹运行出错：%s", error)
-            finally:
-                if servo_started:
-                    self._set_motion("stopping", True)
-                    end = self._end_servo(arm, force_stop)
+        if servo_started:
+            self._set_motion("stopping", True)
+            stop = self._begin_stop(reason)
+            self._end_servo(arm, stop, force_stop)
+            if not stop.in_time:
+                outcome, reason = "failed", stop.lateness if outcome == "completed" else f"{reason}；{stop.lateness}"
         if outcome == "completed":
             time.sleep(RECORD_TAIL_S)
-        frames = reader.frames(record_start)
-        stop = None
+        elif servo_started:
+            self._record_tail()
+        frames = self._frames_between(reader, record_start)
+        stop_record = None
         if outcome != "completed":
-            stop = self._trajectory_stop(job, outcome, reason, k, len(send_times), ramp, ramp_first, send_times,
-                                         stopped, end)
-            stop["ramp_error"] = ramp_error
-        record = RunRecord("trajectory", outcome, reason, job.run_dir, stop, frames,
+            stop_record = self._trajectory_stop(job, outcome, reason, k, len(send_times), ramp, ramp_first, send_times,
+                                                stopped, stop)
+            stop_record["ramp_error"] = ramp_error
+        record = RunRecord("trajectory", outcome, reason, job.run_dir, stop_record, frames,
                            origin[0] if origin else None, send_times, started_at, stalls)
         try:
             self._write_run_files(job, record)
@@ -906,32 +1450,21 @@ class Motion:
             record.reason += f"（保存运行数据失败：{exc}）"
         return record
 
-    def _end_servo(self, arm, force_stop: bool) -> Dict[str, object]:
-        """ServoMoveEnd (retried once, like the CLI); StopMotion if it fails or the arm does not stop in time."""
-        result: Dict[str, object] = {"stop_motion_used": False}
-        ended_at = _now()
-        code = self._attempt("ServoMoveEnd", lambda: robot_arm.end_servo(arm))
-        if code != 0:
+    def _end_servo(self, arm, stop: _Stop, force_stop: bool) -> None:
+        """ServoMoveEnd (retried once, like the CLI); StopMotion if it fails or the arm does not come to rest in time."""
+        ended = self._send(stop, "ServoMoveEnd", lambda: robot_arm.end_servo(arm))
+        if ended != 0:
             # An interrupted XMLRPC request leaves the connection unusable for exactly one more call.
-            code = self._attempt("ServoMoveEnd 重试", lambda: robot_arm.end_servo(arm))
-        result["servo_move_end"] = code
-        stopped = None
-        if code == 0 and not force_stop:
-            stopped = self._wait_stopped(STOPPED_WITHIN_S)
-        if stopped is None:
-            result["stop_motion_used"] = True
-            result["stop_motion_result"] = self._attempt("StopMotion", lambda: robot_arm.stop_motion(arm))
-            stopped_after = self._wait_stopped(STOPPED_WITHIN_S)
-            stopped = None if stopped_after is None else _now() - ended_at
-        result["robot_stopped_s"] = None if stopped is None else round(stopped, 3)
-        return result
+            ended = self._send(stop, "ServoMoveEnd", lambda: robot_arm.end_servo(arm))
+        stops_itself = ended == 0 and not force_stop
+        self._bring_to_rest(stop, _now() + STOPPED_WITHIN_S if stops_itself else None)
 
     def _trajectory_stop(self, job: _Job, outcome: str, reason: str, k: Optional[int], sent: int,
                          ramp: Optional[StopRamp], ramp_first: Optional[int], send_times: List[float],
-                         stopped: Dict[str, object], end: Dict[str, object]) -> dict:
+                         stopped: Dict[str, object], end: Optional[_Stop]) -> dict:
         ramp_sent_at = send_times[ramp_first] if ramp is not None and ramp_first < len(send_times) else None
         released_at, detected = stopped.get("released_at"), stopped.get("detected")
-        frame = self._reader.latest()
+        frame = self._reader.latest() if self._reader is not None else None
         stop = {
             "reason": reason,
             "phase": "trajectory",
@@ -950,7 +1483,8 @@ class Motion:
             "detect_to_ramp_ms": _ms(ramp_sent_at - detected) if ramp_sent_at is not None and detected else None,
             "final_q_deg": frame.value("jt_cur_pos") if frame is not None else None,
         }
-        stop.update(end)
+        if end is not None:
+            stop.update(end.record())
         log.info("轨迹运行停止：%s（k=%s）", reason, k)
         return stop
 

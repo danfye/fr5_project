@@ -5,19 +5,16 @@ The ramp tests check conditions A and B at every point k. The motion tests run s
 """
 
 import json
-import sys
-import tempfile
 import threading
 import time
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
 
-from _support import REPO_ROOT
-from _virtual_controller import RobotStatePkg, VirtualArm, VirtualController
+from _desk_motion import START, MotionCase, wait_until
+from _virtual_controller import RobotStatePkg
 
 from fr5lab.robot import config as robot_config
 from fr5lab.trajectory import (
@@ -31,27 +28,14 @@ from fr5lab.trajectory import (
     validate_servo_steps,
 )
 
-sys.path.insert(0, str(REPO_ROOT / "src" / "desk"))
-
 if RobotStatePkg is not None:
     from fr5desk import motion as desk_motion
     from fr5desk.motion import Motion, MotionError, MotionSettings
-    from fr5lab.robot.state import StateReader
 
-START = [6.545, -59.43, 35.74, -67.68, -85.87, -136.24]
 MAX_RATE = robot_config.MAX_SERVO_RATE_DEG_S
 MAX_ACCEL = robot_config.MAX_SERVO_ACCEL_DEG_S2
 STOP_ACCEL = 500.0
 RAMP_MIN_S = 0.1
-
-
-def wait_until(condition, timeout_s=3.0):
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if condition():
-            return True
-        time.sleep(0.005)
-    return False
 
 
 class StopRampTest(unittest.TestCase):
@@ -102,84 +86,7 @@ class StopRampTest(unittest.TestCase):
             plan_stop_ramp(trajectory, 1, STOP_ACCEL, RAMP_MIN_S, MAX_RATE, MAX_ACCEL)
 
 
-class _Beat:
-    """Calls ``beat`` every ``period_s`` until stopped; ``pause()`` holds it back."""
-
-    def __init__(self, beat, period_s):
-        self.beat, self.period_s = beat, period_s
-        self.running, self.done = threading.Event(), threading.Event()
-        self.running.set()
-        self.thread = threading.Thread(target=self._run, daemon=True)
-        self.thread.start()
-
-    def _run(self):
-        while not self.done.is_set():
-            if self.running.is_set():
-                self.beat()
-            time.sleep(self.period_s)
-
-    def pause(self):
-        self.running.clear()
-
-    def stop(self):
-        self.done.set()
-        self.thread.join()
-
-
-@unittest.skipIf(RobotStatePkg is None, "akai_fr_xmlrpc not installed")
-class MotionTest(unittest.TestCase):
-    DELTA = [3.0, 0, 0, 0, 0, 0]
-    DURATION_S = 0.4
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.run_dir = Path(tmp.name) / "run"
-        self.trajectory = cycloidal_trajectory(START, self.DELTA, self.DURATION_S)
-        self.records, self.finished = [], threading.Event()
-
-    def on_finished(self, record):
-        self.records.append(record)
-        self.finished.set()
-
-    def start_motion(self, q=None, shell_attached=False, keep_frames=None, **arm_options):
-        controller = VirtualController(q=START if q is None else q)
-        self.addCleanup(controller.close)
-        arm = VirtualArm(controller, **arm_options)
-        settings = MotionSettings(robot_ip="127.0.0.1", robot_enabled=True, shell_attached=shell_attached)
-        self.readers = []
-
-        def reader_factory(ip):
-            self.readers.append(StateReader(ip, controller.port, timeout_s=1.0, keep_frames=keep_frames))
-            return self.readers[-1]
-
-        motion = Motion(settings, reader_factory=reader_factory, connect=lambda ip: arm)
-        self.addCleanup(motion.close)
-        motion.start()
-        self.assertTrue(wait_until(lambda: motion.status()["reader"]["ok"]), motion.status())
-        if shell_attached:
-            self.shell = self.beat(motion.shell_beat, 0.05)
-        return controller, arm, motion
-
-    def beat(self, call, period_s):
-        beat = _Beat(call, period_s)
-        self.addCleanup(beat.stop)
-        return beat
-
-    def press(self, motion):
-        """Press the run button and keep the page heartbeat going, as the page does while held."""
-        motion.hold(True)
-        return self.beat(motion.page_beat, 0.03)
-
-    def prepare_and_arm(self, motion, phase="trajectory"):
-        ready = motion.prepare()
-        self.assertEqual(ready, {"connected": True, "reasons": [], "needs_enable": False, "needs_auto": False})
-        motion.arm(phase, self.trajectory, self.run_dir if phase == "trajectory" else None, self.on_finished)
-
-    def record(self, timeout_s=5.0):
-        self.assertTrue(self.finished.wait(timeout_s), "the run did not finish")
-        return self.records[-1]
-
+class MotionTest(MotionCase):
     def run_until_stopped(self, cause, after_points=15, **options):
         """Start a trajectory run, apply ``cause(controller, motion, page_beat)`` mid-run, return the record."""
         controller, arm, motion = self.start_motion(**options)
@@ -356,6 +263,8 @@ class MotionTest(unittest.TestCase):
         self.assertIsNone(stop["release_to_ramp_ms"])
 
     def test_shell_heartbeat_timeout_stops(self):
+        # 0.3 s without a heartbeat: too close to the end of the usual 0.4 s.
+        self.trajectory = cycloidal_trajectory(START, self.DELTA, 1.0)
         record, arm, _ = self.run_until_stopped(lambda controller, motion, beat: self.shell.pause(),
                                                 shell_attached=True)
         self.assert_ramp_then_servo_end(record, arm, "软件窗口没有响应")
@@ -374,7 +283,13 @@ class MotionTest(unittest.TestCase):
         self.assert_ramp_then_servo_end(record, arm, "控制连接断开")
 
     def test_20004_stall_stops_and_falls_back_to_stop_motion(self):
-        record, arm, _ = self.run_until_stopped(lambda controller, motion, beat: controller.pause_stream())
+        def stall(controller, motion, beat):
+            controller.pause_stream()
+            timer = threading.Timer(0.8, controller.resume_stream)
+            timer.start()
+            self.addCleanup(timer.join)
+
+        record, arm, _ = self.run_until_stopped(stall)
         stop = self.assert_ramp_then_servo_end(record, arm, "实时数据中断")
         # Without fresh frames the stop cannot be confirmed, so StopMotion follows ServoMoveEnd.
         self.assertTrue(stop["stop_motion_used"])
@@ -413,6 +328,50 @@ class MotionTest(unittest.TestCase):
                 end = names.index("ServoMoveEnd")
                 self.assertEqual(names[end:end + 3], ["ServoMoveEnd", "ServoMoveEnd", "StopMotion"])
 
+    def test_no_accepted_stop_command_means_watching_for_a_while(self):
+        """The arm stands, but nothing the controller took explains it: a point under way may still move it."""
+        def unanswered(cmdType):
+            time.sleep(0.3)
+            raise TimeoutError("timed out")
+
+        def deaf(controller, motion, beat):
+            motion._arm.ServoMoveEnd = unanswered
+            motion._arm.stop_default, controller.state_word = 14, 1
+            motion.hold(False)
+
+        record, _, _ = self.run_until_stopped(deaf)
+        self.assertEqual((record.outcome, record.stop["confirmed_by"]), ("failed", "still"))
+        sent = next(item["sent_ms"] for item in record.stop["commands"] if item["command"] == "StopMotion")
+        self.assertGreater(sent, 600.0)
+        self.assertGreaterEqual(record.stop["confirmed_ms"], sent + 1999.0)     # an unanswered ServoMoveEnd stops nothing
+        self.assertLess(record.stop["robot_stopped_s"], 0.5)
+        self.assertIn("没能及时确认机械臂已经停住", record.reason)
+
+    def test_a_trajectory_that_does_not_stop_in_time_has_failed(self):
+        """Also one that ran to its end; the reason says whether the arm or only the proof was late."""
+        def turning(controller):
+            controller.qd = [5.0] + [0.0] * 5
+
+        def unsure(controller):
+            controller.state_word = 2
+
+        for name, trouble, reason in (("turning", turning, "机械臂没有及时停下"),
+                                      ("state word", unsure, "没能及时确认机械臂已经停住")):
+            with self.subTest(name):
+                self.finished.clear()
+                controller, arm, motion = self.start_motion()
+                arm.stop_default = 14
+                self.prepare_and_arm(motion)
+                self.press(motion)
+                self.assertTrue(wait_until(lambda: arm.servo_end_calls))
+                trouble(controller)
+                time.sleep(1.3)
+                controller.state_word = None
+                controller.halt()
+                record = self.record()
+                self.assertEqual((record.outcome, record.reason), ("failed", reason))
+                self.assertIsNone(record.stop["k"])     # every point was sent
+
     def test_arm_still_running_after_servo_end_gets_stop_motion(self):
         started = time.monotonic()
         record, arm, _ = self.run_until_stopped(lambda controller, motion, beat: motion.hold(False),
@@ -420,8 +379,8 @@ class MotionTest(unittest.TestCase):
         stop = self.assert_ramp_then_servo_end(record, arm, "松开运行按钮")
         self.assertTrue(stop["stop_motion_used"])
         self.assertEqual(stop["servo_move_end"], 0)
-        self.assertIsNotNone(stop["robot_stopped_s"])
-        self.assertGreaterEqual(stop["robot_stopped_s"], 0.5)
+        self.assertLess(stop["robot_stopped_s"], 0.1)       # the joints stood; the state word took StopMotion
+        self.assertEqual(stop["confirmed_by"], "still")
         self.assertLess(time.monotonic() - started, 4.0)
 
     # (f) MoveJ to the start
@@ -457,8 +416,8 @@ class MotionTest(unittest.TestCase):
         time.sleep(0.2)
         self.assertNotIn("ServoMoveStart", arm.names())
 
-    def test_start_movej_waits_at_most_a_few_seconds_for_its_reply(self):
-        """The vendor transport waits 600 s for Move* replies; the desk's non-blocking MoveJ gets 5 s."""
+    def test_start_movej_waits_at_most_a_second_for_its_reply(self):
+        """The vendor transport waits 600 s for Move* replies; the desk's non-blocking MoveJ gets 1 s."""
         from akai_fr_xmlrpc import connection
 
         _, arm, motion = self.start_motion(q=np.add(START, [1.0, 0, 0, 0, 0, 0]).tolist())
@@ -472,7 +431,7 @@ class MotionTest(unittest.TestCase):
         self.prepare_and_arm(motion, phase="start")
         self.press(motion)
         self.assertEqual(self.record().outcome, "completed")
-        self.assertEqual(timeouts, [5.0])
+        self.assertEqual(timeouts, [1.0])
         self.assertEqual(connection.XMLRPC_BLOCKING_TIMEOUT_S, 600.0)
 
     def test_a_start_movej_without_reply_is_followed_by_stop_motion(self):

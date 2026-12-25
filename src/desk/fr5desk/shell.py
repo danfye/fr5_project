@@ -4,9 +4,14 @@ The shell starts the backend (``python -m fr5desk.backend --shell-pipe``) with a
 writes ``{"type": "beat"}`` to its stdin every 100 ms from the Qt main thread (a frozen GUI
 stops the beats and so the motion), forwards focus loss, minimising and render-process crashes
 as events, prints reports to PDF when the backend asks, and saves downloads where the user
-chooses. If the backend dies the shell opens its own XMLRPC connection and sends
-ServoMoveEnd and StopMotion. Closing the window closes the backend's stdin; the backend then
-stops any motion, restores the station's exit state and exits.
+chooses. Closing the window closes the backend's stdin; the backend then stops any motion,
+restores the station's exit state and exits.
+
+The backend reports whether the arm may be moving (``arm`` lines). Whenever the shell cannot rely
+on the arm being at rest it says so first, in a native message that needs no page, backend or
+network: 「请立即按下急停按钮」. Only then does it send ServoMoveEnd and StopMotion over its own
+XMLRPC connection, on a thread, because that takes seconds when the controller does not answer.
+The same message appears when the backend reports (``alert``) that the page fails to show its own.
 
 The only module that imports PySide6.
 """
@@ -19,8 +24,9 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional
 
 import shiboken6
 from PySide6.QtCore import QMarginsF, QObject, Qt, QTimer, QUrl, Signal
@@ -30,11 +36,16 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox
 
 from fr5desk import config, station as station_module
-from fr5desk.backend import SHELL_PREFIX
-from fr5desk.motion import emergency_stop
+from fr5desk.backend import EXIT_IN_USE, SHELL_PREFIX
+from fr5desk.motion import DISCONNECTED, MOVING, STOPPED, UNCONFIRMED, emergency_stop
 
 BEAT_MS = 100
 BACKEND_EXIT_WAIT_S = 8.0
+CLOSE_PROMPT_S = 2.5        # closing: without word that the arm stands by then, call for the emergency stop
+CLOSE_TICK_MS = 100
+PRESS_ESTOP = "如果机械臂还在运动，请立即按下急停按钮"
+NOT_AT_REST = "还没有确认机械臂已经停下，请立即按下急停按钮。"
+STOP_SENT = "已发出停止指令，请查看现场确认"
 ICON = config.STATIC_DIR / "assets" / "icon-256.png"
 MIN_SIZE = (1366, 768)
 # Offscreen (tests, screenshots, launcher check) Chromium only gives WebGL with this flag. Not for real
@@ -72,7 +83,6 @@ class Backend(QObject):
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
                                         text=True, encoding="utf-8", bufsize=1)
         self._write_lock = threading.Lock()
-        self.killed = False
         threading.Thread(target=self._read, name="fr5desk-backend-out", daemon=True).start()
 
     def _read(self) -> None:
@@ -97,30 +107,33 @@ class Backend(QObject):
             except (BrokenPipeError, OSError, ValueError):
                 return False
 
-    def close(self) -> Optional[int]:
-        """EOF on stdin, then wait for the controlled exit; kill only if it hangs (``killed`` is set)."""
+    def close_input(self) -> None:
+        """EOF on stdin: the backend stops the arm and exits by itself."""
         with self._write_lock:
             if self.process.stdin is not None and not self.process.stdin.closed:
                 try:
                     self.process.stdin.close()
                 except OSError:
                     pass
-        try:
-            return self.process.wait(timeout=BACKEND_EXIT_WAIT_S)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.killed = True
-            return self.process.wait()
 
 
 class Window(QMainWindow):
+    stop_sent = Signal(bool)        # the shell's own stop is over: whether the controller took StopMotion
+
     def __init__(self, args: argparse.Namespace):
         super().__init__()
         self.args = args
         self.token = os.environ.get(config.TOKEN_ENV) or secrets.token_urlsafe(24)   # tests may fix it
         self.base_url: Optional[str] = None
         self.closing = False
-        self.station = station_module.load(args.station)
+        self.arm_state: Optional[str] = None        # the backend's last "arm" line
+        self._close_started = 0.0
+        self._may_close = False                     # everything closing had to wait for is done
+        self._page_crashed = False
+        self._close_prompted = False
+        self._stop_thread: Optional[threading.Thread] = None
+        self._prompt: Optional[QMessageBox] = None
+        self.stop_sent.connect(self._stop_was_sent, Qt.QueuedConnection)
         self.setWindowTitle(config.APP_NAME)
         if ICON.is_file():
             self.setWindowIcon(QIcon(str(ICON)))
@@ -135,8 +148,7 @@ class Window(QMainWindow):
         self.setCentralWidget(self.view)
         self._pdf_pages = []
 
-        reload = QAction("重新加载页面", self, shortcut=QKeySequence("Ctrl+R"), triggered=self._reload)
-        self.addAction(reload)
+        self.addAction(QAction("重新打开页面", self, shortcut=QKeySequence("Ctrl+R"), triggered=self._reopen))
 
         self.backend = Backend(args, self.token)
         self.backend.control.connect(self._control, Qt.QueuedConnection)
@@ -155,17 +167,29 @@ class Window(QMainWindow):
                 f"background:#F4F5F7;font-family:\"Noto Sans CJK SC\",sans-serif;color:{colour};font-size:16px'>"
                 f"<div>{config.APP_NAME}<br><br>{text}</div></body></html>")
 
-    def _reload(self) -> None:
+    def _reopen(self) -> None:
+        """Ctrl+R: only for a page that crashed; a working one would lose what the student has typed."""
+        if self._page_crashed:
+            self._load_page()
+
+    def _load_page(self) -> None:
         if self.base_url:
+            self._page_crashed = False
             self.view.setUrl(QUrl(f"{self.base_url}/#token={self.token}"))
 
     def _control(self, message: Dict[str, object]) -> None:
         kind = message.get("type")
         if kind == "ready":
             self.base_url = f"http://127.0.0.1:{message['port']}"
-            self._reload()
+            self._load_page()
         elif kind == "print_pdf":
             self._print_pdf(str(message["url"]), str(message["path"]))
+        elif kind == "arm":
+            self.arm_state = str(message.get("state"))
+            if self.arm_state == UNCONFIRMED and (self.closing or self._page_crashed):    # the page cannot say it
+                self._show_prompt(NOT_AT_REST)
+        elif kind == "alert":
+            self._show_prompt(NOT_AT_REST)
 
     def _print_pdf(self, url: str, path: str) -> None:
         page = QWebEnginePage(self.profile, self)
@@ -217,43 +241,115 @@ class Window(QMainWindow):
         super().hideEvent(event)
 
     def _render_crashed(self, status, code) -> None:
+        self._page_crashed = True
         self._event("render-crash")
-        self.view.setHtml(self._boot_html("页面出错，已让机械臂停止。请按 Ctrl+R 重新打开页面。", error=True))
+        stopping = f"{STOP_SENT}。" if self.arm_state in (MOVING, UNCONFIRMED) else ""
+        self.view.setHtml(self._boot_html(f"页面出错。{stopping}按 Ctrl+R 重新打开页面。", error=True))
+        if self.arm_state == UNCONFIRMED:
+            self._show_prompt(NOT_AT_REST)
 
     def _backend_exited(self, code: int) -> None:
         if self.closing:
             return
         self.beat.stop()
-        if code == 2:
-            text = "软件已经打开了，请使用已打开的窗口。"
+        print(f"后端异常退出（退出码 {code}），机械臂状态：{self.arm_state or '未知'}", file=sys.stderr, flush=True)
+        if code == EXIT_IN_USE:
+            self._show_problem("软件已经打开了，请使用已打开的窗口。")
+        elif not self._arm_connected():
+            self._show_problem("软件出错，请关闭后重新打开。")
         else:
-            text = self._stop_after_crash(code)
+            self._show_problem(f"软件出错。{PRESS_ESTOP}，并告诉老师。")
+            self._send_stop()
+
+    def _show_problem(self, text: str) -> None:
         self.view.setHtml(self._boot_html(text, error=True))
-        QMessageBox.critical(self, config.APP_NAME, text)
+        self._show_prompt(text)
 
-    def _stop_after_crash(self, code: int) -> str:
-        """Stop the arm and say what to do now; the exit code and the controller's answers go to the log."""
-        result = self._emergency_stop()
-        print(f"后端异常退出（退出码 {code}）；停止指令：{result[1] if result else '未连接机械臂'}", file=sys.stderr, flush=True)
-        if result is None:
-            return "软件出错，请关闭后重新打开。"
-        if result[0]:
-            return "软件出错，已让机械臂停止。请查看现场并告诉老师。"
-        return "软件出错，没能连上控制器。如果机械臂还在运动，请立即按下急停按钮，并告诉老师。"
+    def _show_prompt(self, text: str) -> None:
+        """A native message that does not block the shell; a second text replaces the first."""
+        if self.isMinimized():      # it would stay hidden with the window
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.raise_()
+        self.activateWindow()
+        if self._prompt is None:
+            self._prompt = QMessageBox(QMessageBox.Critical, config.APP_NAME, "", QMessageBox.Ok, self)
+            self._prompt.button(QMessageBox.Ok).setText("知道了")
+            self._prompt.finished.connect(self._prompt_closed)
+        self._prompt.setText(text)
+        self._prompt.open()
 
-    def _emergency_stop(self) -> Optional[Tuple[bool, str]]:
-        """Stop through a new XMLRPC connection, with the station file as it is now (maintenance may have changed it)."""
-        station = station_module.load(self.args.station)
-        return emergency_stop(station.robot_ip) if station.robot_enabled else None
+    def _prompt_closed(self, result: int) -> None:
+        self._prompt = None
+
+    def _arm_connected(self) -> bool:
+        """Whether an arm may be connected, i.e. unless the backend said otherwise or the station has none."""
+        return self.arm_state != DISCONNECTED and station_module.load(self.args.station).robot_enabled
+
+    def _send_stop(self) -> None:
+        """Stop the arm over a new XMLRPC connection, on a thread; ``stop_sent`` tells how it went."""
+        # The station file as it is now: maintenance may have changed the address.
+        robot_ip = station_module.load(self.args.station).robot_ip
+
+        def send() -> None:
+            taken, log = emergency_stop(robot_ip)
+            print(f"外壳发停止指令：{log}", file=sys.stderr, flush=True)
+            self.stop_sent.emit(taken)
+
+        self._stop_thread = threading.Thread(target=send, name="fr5desk-shell-stop", daemon=True)
+        self._stop_thread.start()
+
+    def _stop_was_sent(self, taken: bool) -> None:
+        text = f"{STOP_SENT}。" if taken else "没能连上控制器。"
+        text = f"{'' if self.closing else '软件出错。'}{text}{PRESS_ESTOP}，并告诉老师。"
+        if not self.closing:
+            self.view.setHtml(self._boot_html(text, error=True))
+        if self._prompt is not None:
+            self._prompt.setText(text)
 
     def closeEvent(self, event) -> None:
+        """Close in the background: the window stays, and can say something, until the arm is accounted for."""
+        if self._may_close:
+            shiboken6.delete(self.view)     # the page before its profile, or Qt warns at exit
+            super().closeEvent(event)
+            return
+        event.ignore()
+        if self.closing:
+            return
         self.closing = True
         self.beat.stop()
-        self.backend.close()
-        if self.backend.killed:     # it hung instead of stopping the arm itself
-            self._emergency_stop()
-        shiboken6.delete(self.view)     # the page before its profile, or Qt warns at exit
-        super().closeEvent(event)
+        self.backend.close_input()
+        self._close_started = time.monotonic()
+        self._close_timer = QTimer(self, interval=CLOSE_TICK_MS)
+        self._close_timer.timeout.connect(self._close_tick)
+        self._close_timer.start()
+
+    def _close_tick(self) -> None:
+        if self._stop_thread is not None:       # after a crash, or below: the last thing to wait for
+            if not self._stop_thread.is_alive() and self._prompt is None:
+                self._finish_close()
+            return
+        waited = time.monotonic() - self._close_started
+        code = self.backend.process.poll()
+        at_rest = self.arm_state in (STOPPED, DISCONNECTED) or not self._arm_connected()
+        if code is None and waited < BACKEND_EXIT_WAIT_S:
+            if not at_rest and not self._close_prompted and waited >= CLOSE_PROMPT_S:
+                self._close_prompted = True
+                self._show_prompt(NOT_AT_REST)
+            return
+        if code is None:
+            self.backend.process.kill()
+        if at_rest or code == EXIT_IN_USE:      # the arm belongs to the other window then
+            self._finish_close()
+            return
+        self._show_prompt(NOT_AT_REST)
+        self._send_stop()
+
+    def _finish_close(self) -> None:
+        self._close_timer.stop()
+        self._may_close = True
+        if self._prompt is not None:
+            self._prompt.close()
+        self.close()
 
 
 def build_parser() -> argparse.ArgumentParser:

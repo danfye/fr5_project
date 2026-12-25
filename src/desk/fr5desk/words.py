@@ -15,6 +15,7 @@ NO_STREAM = "没有实时数据，请检查控制器是否开机"
 STREAM_LOST = "实时数据中断，请检查控制器和网线"
 SDK_MISSING = "控制机械臂的程序没有装好，请告诉老师"
 REFUSED = "控制器没有接受运动指令，请告诉老师"
+NO_REPLY = "控制器没有应答，请检查控制器和网线"
 
 # First match wins and replaces the whole text.
 _RULES = tuple((re.compile(pattern), words) for pattern, words in (
@@ -28,6 +29,7 @@ _RULES = tuple((re.compile(pattern), words) for pattern, words in (
     (r"轨迹起点 .*相差", "机械臂不在轨迹起点，请先移到起点"),
     (r"akai_fr_xmlrpc|厂商 SDK", SDK_MISSING),
     (r"^(20004 连接失败|连接机械臂失败)", NO_CONTROLLER),
+    (r"没有应答|通信失败", NO_REPLY),
     (r"^实时数据不可用", NO_STREAM),
     (r"^实时数据中断", STREAM_LOST),
     (r"仍显示未使能", "机械臂没有使能，请再试一次，仍不成功时告诉老师"),

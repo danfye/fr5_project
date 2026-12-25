@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -70,15 +71,12 @@ class DeskHoldButtonTest(unittest.TestCase):
         self.harness.close()
 
     def press_and_watch(self):
-        from _desk_qt import pump
-
         self.page.wait("!document.querySelector('button.hold').disabled")
         self.page.js("window.fr5desk.sent.length = 0")
         self.page.press("button.hold")
-        pump(0.3)
+        self.page.wait("window.fr5desk.sent.filter(m => m.type === 'beat').length >= 3", 2)
         sent = self.page.json("window.fr5desk.sent.filter(m => m.type === 'hold' || m.type === 'beat')")
         self.assertEqual(sent[0], {"type": "hold", "down": True})
-        self.assertGreaterEqual(sum(1 for item in sent if item["type"] == "beat"), 3)
 
     def test_hold_release_blur_and_charts(self):
         harness, page = self.harness, self.page
@@ -105,6 +103,120 @@ class DeskHoldButtonTest(unittest.TestCase):
         ids = page.json("window.fr5desk.chartIds()")
         self.assertTrue(ids)
         self.assertTrue(any(page.json(f"window.fr5desk.chartSeries({json.dumps(chart)})") > 0 for chart in ids), ids)
+
+    # --- the arm does not stop (plan 1.1) ----------------------------------------------------------
+
+    def release_while_it_moves(self, stop="ignored", state_word=None, release=True):
+        """Let go during the move to the start, 12° away at 2 °/s, on an arm that ignores StopMotion."""
+        harness, page = self.harness, self.page
+        harness.walk("real")
+        harness.controller.q[0] += 12.0
+        harness.virtual_arm.move_rate_deg_s = 2.0
+        harness.virtual_arm.stop_default = stop
+        page.load(harness.page_url)
+        page.wait("window.fr5desk.snapshot && window.fr5desk.snapshot.current_step === 'real'")
+        harness.post("/api/e2/real/prepare")
+        harness.post("/api/e2/real/arm", {"phase": "start"})
+        self.press_and_watch()
+        self.assertFalse(page.js("!!document.querySelector('.stop-alert, .stop-check')"))
+        harness.controller.state_word = state_word
+        if release:
+            page.release("button.hold")
+
+    def test_the_page_calls_for_the_emergency_stop_until_the_arm_stands(self):
+        from _desk_qt import pump
+
+        harness, page, shell = self.harness, self.page, []
+        harness.desk.shell_send = shell.append
+        self.release_while_it_moves()
+        page.wait("!!document.querySelector('.stop-alert')", 1.6)
+        text = page.js("document.querySelector('.stop-alert').innerText")
+        self.assertIn("请立即按下急停按钮", text)
+        covers = "(() => { const r = document.querySelector('.stop-alert').getBoundingClientRect();" \
+                 " return r.width >= innerWidth && r.height >= innerHeight; })()"
+        self.assertTrue(page.js(covers))
+        self.assertTrue(page.js("document.querySelector('.stop-alert button').disabled"))   # it still moves
+        page.wait("window.fr5desk.sent.some(m => m.type === 'alert_shown' && m.call === 'alert')", 1)
+        pump(0.8)
+        self.assertEqual(shell, [])     # the page shows it, so the window need not
+        shot = os.environ.get("FR5DESK_STOP_SHOT")
+        if shot:
+            page.screenshot(Path(shot))
+        harness.virtual_arm.stop_default = "ok"
+        page.wait("!document.querySelector('.stop-alert')", 3)
+        self.assertFalse(harness.get("/api/state")["status"]["moving"])
+
+    def test_a_page_that_hangs_leaves_the_call_to_the_window(self):
+        """The heartbeat stops, the arm does not, and the page cannot say so."""
+        from _desk_qt import pump
+
+        harness, page, shell = self.harness, self.page, []
+        harness.desk.shell_send = shell.append
+        self.release_while_it_moves(release=False)
+        page.view.page().runJavaScript("const t = Date.now(); while (Date.now() - t < 4000) {}")
+        hung = time.monotonic()
+        while not shell and time.monotonic() - hung < 3.5:
+            pump(0.05)
+        self.assertEqual(shell, [{"type": "alert"}])
+        harness.virtual_arm.stop_default = "ok"
+        page.wait("!document.querySelector('.stop-alert, .stop-check')", 6)
+
+    def test_a_teacher_ends_a_check_that_takes_long(self):
+        """The data show the arm standing but never say "stopped": no alert, and a button after 3 s."""
+        harness, page = self.harness, self.page
+        self.release_while_it_moves(stop="ok", state_word=2)
+        page.wait("!!document.querySelector('.stop-check')", 1.6)
+        self.assertEqual(page.js("document.querySelector('.stop-check').innerText").strip(), "正在确认机械臂已停住…")
+        page.wait("!document.querySelector('.stop-ask').hidden", 3)
+        self.assertFalse(page.js("!!document.querySelector('.stop-alert')"))
+        shot = os.environ.get("FR5DESK_CHECK_SHOT")
+        if shot:
+            page.screenshot(Path(shot))
+        page.press(".stop-check button")
+        page.release(".stop-check button")
+        page.wait("!document.querySelector('.stop-check')", 5)
+        self.assertIn("老师确认机械臂已停止", [item["text"] for item in harness.get("/api/state")["messages"]])
+
+    def test_a_stop_that_got_through_to_nothing_asks_for_the_emergency_stop(self):
+        """The arm stands, but the MoveJ the controller took may still start: no button for the teacher."""
+        from _desk_qt import pump
+
+        harness, page, shell = self.harness, self.page, []
+        harness.desk.shell_send = shell.append
+        harness.virtual_arm.move_delay_s = None
+        self.release_while_it_moves(stop=14)
+        page.wait("!!document.querySelector('.stop-check') && !document.querySelector('.stop-check .stop-note').hidden", 3)
+        self.assertEqual(page.js("document.querySelector('.stop-check').innerText").split("\n")[-1],
+                         "没能发出停止指令，请按下急停按钮。")
+        page.wait("window.fr5desk.sent.some(m => m.type === 'alert_shown' && m.call === 'estop_first')", 1)
+        pump(0.8)
+        self.assertEqual(shell, [])     # the page shows it
+        shot = os.environ.get("FR5DESK_ESTOP_SHOT")
+        if shot:
+            page.screenshot(Path(shot))
+        harness.controller.estop = 1
+        page.wait("!document.querySelector('.stop-check')", 3)
+
+    def test_a_late_stop_is_an_error_whoever_caused_it(self):
+        self.page.load(self.harness.page_url)
+        verdicts = self.page.js("""import(location.origin + '/static/js/ui.js').then((ui) => { window.verdicts = [
+            '松开运行按钮', '松开运行按钮；机械臂没有及时停下', '松开运行按钮；没能及时确认机械臂已经停住',
+            '实时数据中断'].map(ui.isUserStop); }), 0""")
+        self.assertEqual(verdicts, 0)
+        self.page.wait("!!window.verdicts", 3)
+        self.assertEqual(self.page.json("window.verdicts"), [True, False, False, False])
+
+    def test_a_teacher_confirms_the_stop_when_the_data_are_gone(self):
+        harness, page = self.harness, self.page
+        self.release_while_it_moves()
+        harness.controller.pause_stream()
+        page.wait("!!document.querySelector('.stop-alert')", 2.5)
+        page.wait("!document.querySelector('.stop-alert button').disabled", 2)
+        harness.controller.halt()
+        page.press(".stop-alert button")
+        page.release(".stop-alert button")
+        page.wait("!document.querySelector('.stop-alert')", 5)
+        self.assertIn("老师确认机械臂已停止", [item["text"] for item in harness.get("/api/state")["messages"]])
 
 
 if __name__ == "__main__":

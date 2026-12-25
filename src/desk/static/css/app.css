@@ -300,7 +300,7 @@ ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
 .btn-primary { background: var(--primary); color: #fff; }
 .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
 .btn-primary:active:not(:disabled) { background: var(--primary-pressed); }
-.btn-secondary { background: var(--surface); border-color: var(--border-strong); }
+.btn-secondary { background: var(--surface); border-color: var(--border-strong); color: var(--text); }
 .btn-secondary:hover:not(:disabled) { background: var(--surface-2); }
 .btn-ghost { background: transparent; color: var(--text-2); }
 .btn-ghost:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
@@ -491,6 +491,13 @@ details[open] .disc-chev { transform: rotate(90deg); }
 .log-time { color: var(--text-3); }
 .log-row[data-level="warn"] { color: var(--warning); }
 .log-row[data-level="error"] { color: var(--danger); }
+
+/* The arm did not come to rest: above everything, dialogs included. */
+.stop-alert { position: fixed; inset: 0; z-index: 110; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: var(--danger); color: #fff; text-align: center; }
+.stop-title { font-size: 44px; font-weight: var(--fw-semibold); line-height: 1.4; }
+.stop-note { margin: 28px 0 4px; font-size: var(--fs-h2); }
+.stop-check { position: fixed; left: 50%; bottom: 32px; z-index: 95; transform: translateX(-50%); padding: 10px 20px; border-radius: var(--r); background: var(--primary); color: #fff; text-align: center; box-shadow: var(--shadow-pop); }
+.stop-check .stop-note { margin: 8px 0 10px; font-size: inherit; }
 
 .boot { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: var(--bg-app); transition: opacity 260ms var(--ease); }
 .boot.is-done { opacity: 0; pointer-events: none; }

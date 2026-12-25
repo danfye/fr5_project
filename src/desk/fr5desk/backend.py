@@ -10,7 +10,12 @@ Shell channel (``--shell-pipe``):
   ``{"type": "pdf_done", "path": "...", "ok": true}``. End of file means the shell is gone: the
   motion stops and the backend exits.
 - stdout, lines ``FR5DESK-SHELL {json}`` to the shell: ``ready`` (port) once the site listens,
-  ``print_pdf`` (url, path) when a report is exported. Logs go to stderr.
+  ``print_pdf`` (url, path) when a report is exported, ``arm`` (state ``disconnected``, ``stopped``,
+  ``moving`` or ``unconfirmed``) whenever that changes, ``alert`` when the page does not show the call
+  for the emergency stop. Logs go to stderr.
+
+Exit code: 0 normally, 2 when another backend uses the work directory, 3 when the arm was not
+proven at rest before the backend had to leave.
 """
 from __future__ import annotations
 
@@ -34,6 +39,7 @@ from fr5desk.station import Station
 
 SHELL_PREFIX = "FR5DESK-SHELL "
 SHUTDOWN_TIMEOUT_S = 2.0  # bound on in-flight HTTP requests at exit; WebSockets are closed by DeskApp.stop
+EXIT_IN_USE, EXIT_NOT_AT_REST = 2, 3
 log = logging.getLogger("fr5desk")
 
 
@@ -113,12 +119,17 @@ def _lock(work: Path):
     return handle
 
 
-async def serve(args: argparse.Namespace, station: Station, token: str) -> None:
+async def serve(args: argparse.Namespace, station: Station, token: str) -> bool:
+    """Run until the shell goes or a signal arrives; whether the arm was at rest at the end."""
     shell_out = _ShellOut() if args.shell_pipe else None
     work = config.work_dir() if args.work_dir is None else args.work_dir
 
+    def arm_state(state: str) -> None:
+        shell_out({"type": "arm", "state": state})
+
     def factory(current: Station) -> Motion:
-        return Motion(motion_settings(current, shell_attached=args.shell_pipe))
+        return Motion(motion_settings(current, shell_attached=args.shell_pipe),
+                      on_state=arm_state if shell_out is not None else None)
 
     desk = api.DeskApp(station, factory, token, shell_attached=args.shell_pipe, shell_send=shell_out,
                        sessions_root=work / "sessions")
@@ -141,6 +152,7 @@ async def serve(args: argparse.Namespace, station: Station, token: str) -> None:
     await stop.wait()
     log.info("后端退出")
     await runner.cleanup()
+    return desk.arm_at_rest
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -159,16 +171,16 @@ def main(argv: Optional[list] = None) -> int:
     handle = _lock(work)
     if handle is None:
         print(f"另一个后端正在使用 {work}（{work / 'desk.lock'}）", file=sys.stderr)
-        return 2
+        return EXIT_IN_USE
     station = station_module.load(args.station)
     for problem in station.problems:
         log.warning("工位配置：%s", problem)
     token = os.environ.get(config.TOKEN_ENV) or secrets.token_urlsafe(24)
     try:
-        asyncio.run(serve(args, station, token))
+        at_rest = asyncio.run(serve(args, station, token))
     finally:
         handle.close()
-    return 0
+    return 0 if at_rest else EXIT_NOT_AT_REST
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 from _support import REPO_ROOT
-from _virtual_controller import RobotStatePkg, VirtualArm, VirtualController
+from _virtual_controller import PATIENT_STATION, RobotStatePkg, VirtualArm, VirtualController, patient_frames
 
 sys.path.insert(0, str(REPO_ROOT / "src" / "desk"))
 
@@ -37,7 +37,7 @@ ip = "127.0.0.1"
 global_speed = 30
 move_speed = 20
 restore_manual_on_exit = false
-"""
+""" + PATIENT_STATION
 
 
 @unittest.skipIf(TestClient is None or RobotStatePkg is None, "needs aiohttp and the vendor SDK (fr5-local)")
@@ -52,6 +52,9 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         root = Path(self.tmp.name)
         station_path = root / "station.toml"
         station_path.write_text(STATION_TOML, encoding="utf-8")
+        patience = patient_frames()
+        patience.start()
+        self.addCleanup(patience.stop)
         self.controller = VirtualController(q=START_B)
         self.virtual_arm = VirtualArm(self.controller)
 

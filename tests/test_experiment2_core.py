@@ -100,7 +100,7 @@ class PresetTest(unittest.TestCase):
         start = [value + 25 * (joint == 1) for joint, value in enumerate(presets.START_DEG)]
         planned = presets.check(presets.condition("B", amplitudes_deg=[40.0, 15.0], duration_s=8.0, start_deg=start))
         self.assertEqual([c.message for c in planned.checks if not c.ok],
-                         ["J2 转角 40°，建议 5°～30°", "时长 8 s，建议 1.5～6 s", "J2 起始角度 −34.43°，建议 −79.4°～−39.4°"])
+                         ["J2 转角 40°，建议 5°～30°", "时长 8 s，建议 1.5～6 s", "J2 起始角度 −34.43°，建议 −79.4°～−39.5°"])
 
 
 class FramesTest(unittest.TestCase):

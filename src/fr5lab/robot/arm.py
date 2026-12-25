@@ -20,11 +20,22 @@ ROBOT_MODES = {0: "自动", 1: "手动"}
 
 # A state frame older than this is not taken as the current state.
 FRESH_FRAME_S = 0.1
-# The first ServoJ point must be this close to where the arm is, or the controller gets a step.
-START_POSE_TOLERANCE_DEG = 0.5
+START_POSE_TOLERANCE_DEG = config.START_POSE_TOLERANCE_DEG
 # The two blocking reasons that enabling and switching to auto mode clear.
 NOT_ENABLED = "机械臂未使能"
 NOT_AUTO = "机械臂不在自动模式"
+SDK_PATCH = 2      # connection.FR5_PATCH of the copy in src/robot/vendor
+WRONG_SDK = "已安装的 akai_fr_xmlrpc 不是仓库内打过补丁的版本，请运行 scripts/install_robot_sdk.sh 重新安装"
+
+
+def sdk_problem() -> Optional[str]:
+    """Why the installed vendor SDK must not move the arm: a copy without the FR5 patches may send a MoveJ twice,
+    an older one may wait for its reply longer than it was told to."""
+    try:
+        from akai_fr_xmlrpc import connection
+    except ImportError:
+        return WRONG_SDK
+    return None if getattr(connection, "FR5_PATCH", 0) >= SDK_PATCH else WRONG_SDK
 
 
 def connect(ip: Optional[str] = None):
@@ -35,7 +46,7 @@ def connect(ip: Optional[str] = None):
     if getattr(client, "sock_cli_state", None) is not None:
         # An SDK without the FR5 vendor patch opens 20004 anyway and never reads it.
         client.CloseRPC()
-        raise RuntimeError("已安装的 akai_fr_xmlrpc 不是仓库内打过补丁的版本，请运行 scripts/install_robot_sdk.sh 重新安装")
+        raise RuntimeError(WRONG_SDK)
     return client
 
 

@@ -9,7 +9,7 @@ import socket
 import time
 import unittest
 import xmlrpc.client
-from http.client import CannotSendRequest
+from http.client import BadStatusLine, CannotSendRequest, RemoteDisconnected
 from unittest import mock
 
 try:
@@ -63,7 +63,6 @@ class BoundedRetryTest(unittest.TestCase):
         calls = {
             "ServoMoveEnd": lambda: sdk.ServoMoveEnd(cmdType=1),
             "ServoMoveStart": lambda: sdk.ServoMoveStart(cmdType=1),
-            "MoveJ": lambda: sdk.MoveJ(JOINTS, 1, 0, desc_pos=POSE, vel=10.0),
             "StopMotion": sdk.StopMotion,
         }
         for name, call in calls.items():
@@ -75,6 +74,21 @@ class BoundedRetryTest(unittest.TestCase):
                 self.assertIn(name, str(error))
                 self.assertEqual(requests, connection.XMLRPC_ATTEMPTS)
                 self.assertEqual(pauses, [mock.call(connection.XMLRPC_RETRY_PAUSE_S)] * (requests - 1))
+
+    def test_a_movej_is_sent_once_whatever_goes_wrong(self):
+        """It may already move the arm, and a second one would start the arm after the operator let go."""
+        for error in (ConnectionRefusedError(111, "Connection refused"), RemoteDisconnected("closed"),
+                      socket.timeout("timed out"), BadStatusLine("")):
+            with self.subTest(type(error).__name__):
+                sdk, sent = _MotionSdk(), []
+                with mock.patch.object(connection.http.client.HTTPConnection, "connect"), \
+                        mock.patch.object(connection._BoundedTransport, "single_request",
+                                          side_effect=_failing_request(error, sent)), \
+                        mock.patch.object(connection.time, "sleep") as sleep:
+                    with self.assertRaises(RobotError) as caught:
+                        sdk.MoveJ(JOINTS, 1, 0, desc_pos=POSE, vel=10.0)
+                self.assertIn("MoveJ", str(caught.exception))
+                self.assertEqual((len(sent), sleep.call_count), (1, 0))
 
     def test_bounds_are_small_and_finite(self):
         self.assertTrue(1 <= connection.XMLRPC_ATTEMPTS <= 5)
@@ -148,6 +162,20 @@ class TimeoutTest(unittest.TestCase):
         self.assertIn("MoveJ", message)
         self.assertGreaterEqual(elapsed, 0.7)
         self.assertLess(elapsed, 2.5)
+
+    def test_a_movej_has_one_limit_for_connecting_and_the_reply(self):
+        """0.5 s to connect leave 0.3 s for the reply: a release must not wait for twice the limit."""
+        connect = socket.create_connection
+
+        def slow(*args, **kwargs):
+            time.sleep(0.5)
+            return connect(*args, **kwargs)
+
+        with mock.patch.object(socket, "create_connection", slow):
+            elapsed, message = self.timed_failure(lambda: self.sdk.MoveJ(JOINTS, 1, 0, desc_pos=POSE, vel=10.0))
+        self.assertIn("0.8 s", message)
+        self.assertGreaterEqual(elapsed, 0.7)
+        self.assertLess(elapsed, 1.2)
 
 
 if __name__ == "__main__":

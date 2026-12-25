@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -66,6 +67,32 @@ PRESETS: Dict[str, Preset] = {
     "B": Preset("B", "工况 B：J2、J3 同步摆线", "J2、J3 同时转动，观察速度的合成和两个关节对加速度的共同影响。",
                 START_DEG, (0.0, -15.0, 15.0, 0.0, 0.0, 0.0), 2.0),
 }
+
+
+def start_range_deg(base: Preset) -> Tuple[Tuple[float, float], ...]:
+    """Start angles of each joint a student may choose, rounded inward to the 0.1° the form shows.
+
+    The form and the check use these same numbers, so an angle shown as the limit is accepted.
+    """
+    return tuple((math.ceil(round((value - START_RANGE_DEG) * 10, 6)) / 10,
+                  math.floor(round((value + START_RANGE_DEG) * 10, 6)) / 10) for value in base.start_deg)
+
+
+def travel_range_deg(margin_deg: float = robot_config.START_POSE_TOLERANCE_DEG) -> Tuple[Tuple[float, float], ...]:
+    """The joint angles any allowed condition can use: every start angle plus the largest amplitude.
+
+    The desktop software moves the arm only inside this range. ``margin_deg`` lets an arm that stopped
+    within the start tolerance of an edge be moved back.
+    """
+    ranges = []
+    for joint in range(6):
+        low, high = math.inf, -math.inf
+        for base in PRESETS.values():
+            start_low, start_high = start_range_deg(base)[joint]
+            reach = math.copysign(AMPLITUDE_RANGE_DEG[1], base.delta_deg[joint]) if base.delta_deg[joint] else 0.0
+            low, high = min(low, start_low + min(reach, 0.0)), max(high, start_high + max(reach, 0.0))
+        ranges.append((round(low - margin_deg, 6), round(high + margin_deg, 6)))
+    return tuple(ranges)
 
 
 @dataclass(frozen=True)
@@ -163,10 +190,9 @@ def check(item: Condition) -> Planned:
     low, high = DURATION_RANGE_S
     planned.checks.append(Check("时长范围", low <= item.duration_s <= high,
                                 f"时长 {item.duration_s:g} s，建议 {low:g}～{high:g} s", blocking=False))
-    unusual = [f"J{joint + 1} 起始角度 {_deg(value)}，建议 {_deg(round(default - START_RANGE_DEG, 1))}～"
-               f"{_deg(round(default + START_RANGE_DEG, 1))}"
-               for joint, (value, default) in enumerate(zip(item.start_deg, base.start_deg))
-               if abs(value - default) > START_RANGE_DEG]
+    unusual = [f"J{joint + 1} 起始角度 {_deg(value)}，建议 {_deg(low)}～{_deg(high)}"
+               for joint, (value, (low, high)) in enumerate(zip(item.start_deg, start_range_deg(base)))
+               if not low <= value <= high]
     planned.checks.append(Check("起始位形范围", not unusual, "；".join(unusual), blocking=False))
     outside = _outside_limits(item)
     if outside:

@@ -18,7 +18,7 @@ import urllib.request
 from pathlib import Path
 
 from _support import REPO_ROOT
-from _virtual_controller import VirtualArm, VirtualController
+from _virtual_controller import PATIENT_STATION, VirtualArm, VirtualController, patient_frames
 
 sys.path.insert(0, str(REPO_ROOT / "src" / "desk"))
 
@@ -33,7 +33,7 @@ institution = "力学实验教学中心"
 enabled = true
 ip = "127.0.0.1"
 restore_manual_on_exit = false
-"""
+""" + PATIENT_STATION
 QUIZ = {"q1": "a", "q2": "b", "q3": "a"}
 ORDER = ("prepare", "condition", "handcalc", "theory", "simulation", "real", "compare", "report")
 
@@ -51,6 +51,8 @@ class DeskHarness:
         self.root.mkdir(parents=True, exist_ok=True)
         station_path = self.root / "station.toml"
         station_path.write_text(station_toml, encoding="utf-8")
+        self._patience = patient_frames()
+        self._patience.start()
         self.controller = VirtualController(q=START_B)
         self.virtual_arm = VirtualArm(self.controller)
 
@@ -87,6 +89,7 @@ class DeskHarness:
         asyncio.run_coroutine_threadsafe(self._runner.cleanup(), self.loop).result(30)
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.controller.close()
+        self._patience.stop()
         if self._tmp is not None:
             self._tmp.cleanup()
 
