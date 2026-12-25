@@ -1,0 +1,5 @@
+Written 2026-12-24 before any 3D run with artificial viscosity 0.1.
+2D strip, no viscosity, zero spacing: SPH / improved theory = 1.12 (steady window 20-60 mm).
+If the finite-width factor is right, the 3D runs taken to zero viscosity and zero spacing give 1.12 x theory:
+  d50_a90 18.3 N   d50_a60 12.1 N   d30_a90 7.1 N   d30_a60 4.8 N
+A clear miss (> 10 %) in one case points at the width factor or at the 60 degree theory.

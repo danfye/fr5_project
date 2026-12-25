@@ -1,0 +1,12 @@
+{
+  "status": "complete",
+  "sand_particles": 167480,
+  "plate_markers": 776,
+  "all_markers": 252476,
+  "spacing_m": 0.005,
+  "time_step_s": 7.54717e-05,
+  "steps": 97608,
+  "simulated_time_s": 7.36664,
+  "wall_time_s": 968.902,
+  "frames": 16
+}

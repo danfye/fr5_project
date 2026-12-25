@@ -28,6 +28,8 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "src" / "sim"))
 sys.path.insert(0, str(ROOT / "src"))
 
+from fr5lab.experiments.dynamics import hand, wedge  # noqa: E402
+from fr5lab.experiments.dynamics.presets import CASES  # noqa: E402
 from fr5lab.model import J6_TO_FLANGE_MM, forward_kinematics  # noqa: E402
 
 logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
@@ -302,16 +304,6 @@ def figure_statics(path):
     plt.close(fig)
 
 
-def coulomb_wedge(phi_deg, delta_deg, alpha_deg):
-    """Coulomb passive wedge: N_gamma and the failure-plane angle beta (deg) for a plate at alpha."""
-    phi, delta, alpha = np.radians([phi_deg, delta_deg, alpha_deg])
-    beta = np.radians(np.linspace(5, 85, 8001))
-    denominator = np.cos(alpha + delta) + np.sin(alpha + delta) / np.tan(beta + phi)
-    n = np.where(denominator > 0, (1 / np.tan(alpha) + 1 / np.tan(beta)) / 2 / np.where(denominator > 0, denominator, 1), np.inf)
-    index = int(np.argmin(n))
-    return float(n[index]), float(np.degrees(beta[index]))
-
-
 def rotated_box(base, axis, length, width):
     """Corners of a rectangle starting at base, extending length along axis, width across it."""
     normal = np.array([-axis[1], axis[0]])
@@ -320,15 +312,17 @@ def rotated_box(base, axis, length, width):
 
 
 def figure_sand(path):
-    """Plate pushing sand: side view with the Coulomb wedge and forces, top view with the path."""
+    """Plate pushing sand: side view with the wedge, the swept sand and the force, top view with the path."""
     fig, (side, top) = plt.subplots(1, 2, figsize=(12.5, 5.6), gridspec_kw={"width_ratios": [1.45, 1]})
-    depth, alpha, phi, delta = 50.0, 60.0, 35.0, 17.5
-    _, beta = coulomb_wedge(phi, delta, alpha)
+    case = CASES["d50_a60_v30"]
+    result = wedge.extended(case, hand.STROKE_M)
+    depth, alpha, delta = case.depth * 1e3, case.rake_deg, case.sand.wall_friction_deg
+    beta, swept = result.beta_deg, hand.STROKE_M * 1e3
 
     side.add_patch(Rectangle((-120, -150), 520, 150, fc="#f1dfb5", ec="none"))
     side.plot([-120, 400], [0, 0], color="#a07b3c", lw=1.5)
     side.plot([-120, -120, 400, 400], [10, -150, -150, 10], color="black", lw=2)
-    side.text(320, -140, "沙箱（干砂）", fontsize=10)
+    side.text(320, -140, "沙箱（干沙）", fontsize=10)
     # The plate leans back at alpha to the horizontal; its tip is at depth d; push direction +x.
     tip = np.array([150.0, -depth])
     up = np.array([-np.cos(np.radians(alpha)), np.sin(np.radians(alpha))])
@@ -341,28 +335,32 @@ def figure_sand(path):
     label(side, head + 48 * up, "法兰（随机械臂运动）", (-110, 10), size=10)
     arrow(side, head + 75 * up + np.array([10, 0]), head + 75 * up + np.array([90, 0]), "black",
           "推进速度 v", offset=(6, -4), size=10)
-    # Coulomb wedge in front of the plate.
+    # Wedge in front of the plate, with the sand swept up over the stroke (area depth * swept) on top.
     at_surface = tip + up * depth / np.sin(np.radians(alpha))
     toe = tip + np.array([depth / np.tan(np.radians(beta)), depth])
+    heap = 2 * depth * swept / (toe[0] - at_surface[0])
+    crest = at_surface + up * heap / np.sin(np.radians(alpha))
+    side.add_patch(Polygon([at_surface, crest, toe], closed=True, fc="#d9a441", ec="#8e5b10", lw=1.2, alpha=0.85))
+    side.annotate("堆沙（推板扫过的沙）", ((crest[0] + 2 * at_surface[0] + 2 * toe[0]) / 5, heap / 4),
+                  (toe[0] - 45, 48), fontsize=10, color="#8e5b10", arrowprops=dict(arrowstyle="-", color="#8e5b10", lw=1))
     side.add_patch(Polygon([tip, at_surface, toe], closed=True, fc="#e4b866", ec="#8e5b10", ls="--", lw=1.2, alpha=0.85))
-    side.text(toe[0] - 10, 8, "破坏楔体", fontsize=10, color="#8e5b10")
-    side.text(tip[0] + 38, tip[1] + 4, f"β≈{beta:.0f}°", fontsize=9, color="#8e5b10")
+    side.text(tip[0] + 62, tip[1] + 1, f"破坏楔体，β≈{beta:.0f}°", fontsize=10, color="#8e5b10")
     side.annotate("", (tip[0] - 70, tip[1]), (tip[0] - 70, 0), arrowprops=dict(arrowstyle="<->", color="black", lw=1))
     side.plot([tip[0] - 75, tip[0]], [tip[1], tip[1]], ":", color="black", lw=0.8)
     side.text(tip[0] - 112, tip[1] / 2 - 4, "深度 d", fontsize=10)
     side.text(tip[0] - 30, tip[1] - 22, f"倾角 α（图示 {alpha:.0f}°）", fontsize=10)
-    # Resultant of the sand on the plate, at d/3 above the tip, inclined by delta to the plate normal.
-    point = tip + up * (depth / 3) / np.sin(np.radians(alpha))
+    # Resultant of the sand on the plate, inclined by delta to the plate normal.
+    point = tip + up * result.point_height * 1e3 / np.sin(np.radians(alpha))
     force = -np.array([np.sin(np.radians(alpha + delta)), np.cos(np.radians(alpha + delta))])
     arrow(side, point - 85 * force, point, BLUE)
-    side.text(*(point - 92 * force + np.array([2, 6])), "P", color=BLUE, fontsize=13, weight="bold")
-    side.text(-112, -178, "沙对板的分布力系可简化为合力 P（作用点约在 d/3 高度，与板面法线夹角 δ），\n"
+    side.text(*(point - 45 * force + np.array([-8, 5])), "F", color=BLUE, fontsize=13, weight="bold")
+    side.text(-112, -178, "沙对板的分布力系可简化为合力 F（与板面法线夹角 δ，作用点在板尖以上 h），\n"
               "其水平分量 H 即推进阻力；再向传感器原点 $O_s$ 简化，得到传感器测得的主矢与主矩。", fontsize=10, va="top")
     side.set_xlim(-130, 410)
     side.set_ylim(-215, 200)
     side.set_aspect("equal")
     side.set_axis_off()
-    side.set_title("(a) 侧视：推板、Coulomb 破坏楔体与板受的力", fontsize=12)
+    side.set_title("(a) 侧视：推板、破坏楔体、堆沙与板受的力（推进 40 mm 时）", fontsize=12)
 
     top.add_patch(Rectangle((0, 0), 500, 350, fc="#f1dfb5", ec="black", lw=2))
     top.add_patch(Rectangle((100, 125), 6, 100, fc="#7f8c8d"))
