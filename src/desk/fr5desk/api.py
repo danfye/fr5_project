@@ -28,7 +28,7 @@ import numpy as np
 from aiohttp import WSMsgType, web
 
 from fr5desk import compare, config, gating, kinematics, report, station as station_module, words
-from fr5desk.records import Session
+from fr5desk.records import Session, unfinished
 from fr5desk.station import Station
 from fr5lab import frames
 from fr5lab.model import forward_kinematics
@@ -73,6 +73,8 @@ class DeskApp:
         self.shell_send = shell_send
         self.sessions_root = sessions_root or config.work_dir() / "sessions"
         self.session: Optional[Session] = None
+        self.last_session = unfinished(self.sessions_root)      # offered until a session is open
+        self.simulation_error = ""      # why the last simulation gave no result, for the teacher
         self.current_step = "prepare"
         self.maintenance = False
         self.control_ws: Optional[web.WebSocketResponse] = None
@@ -82,6 +84,7 @@ class DeskApp:
         self._revision = itertools.count(1)     # snapshot order: a page drops a snapshot older than its own
         self.real: Dict[str, object] = dict(REAL_IDLE)
         self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self.arm_access: Optional[asyncio.Lock] = None          # connecting, enabling and releasing, one at a time
         self.chrono = _chrono_available()
         self.commit = config.software_commit()
         self._tasks: List[asyncio.Task] = []
@@ -216,10 +219,12 @@ class DeskApp:
 
         ``Motion.disconnect`` ends servo mode, switches to manual and disables the arm when the
         station asks for it (``restore_manual_on_exit``) and closes XMLRPC; 20004 stays open. It
-        refuses (MotionError) while the arm is not proven at rest.
+        refuses (MotionError) while the arm is not proven at rest. A connecting or enabling under way
+        ends first, so it cannot bring the arm back afterwards.
         """
-        await asyncio.to_thread(self.motion.disconnect)
-        self.real = dict(REAL_IDLE)
+        async with self.arm_access:
+            await asyncio.to_thread(self.motion.disconnect)
+            self.real = dict(REAL_IDLE)
 
     @contextlib.asynccontextmanager
     async def busy_with(self, what: str):
@@ -231,6 +236,23 @@ class DeskApp:
             yield
         finally:
             self.busy = None
+
+    async def refresh_compare(self) -> None:
+        """Bring the comparison to the latest complete run; returns with nothing newer in the records."""
+        while self.session is not None and compare.outdated(self.session):
+            if self.busy:
+                await asyncio.sleep(0.05)
+            else:
+                async with self.busy_with("生成对照"):
+                    await asyncio.to_thread(compare.build, self.session, compare.default_run(self.session))
+
+    async def follow_runs(self) -> None:
+        """The comparison is on the page while a run is added to the records."""
+        try:
+            await self.refresh_compare()
+        except (ValueError, OSError) as error:
+            log.exception("对照没有更新")
+            self.note(words.plain(error), "warn")
 
     # --- gating --------------------------------------------------------------------------------
 
@@ -250,10 +272,9 @@ class DeskApp:
         for fingerprint, other in session.data["progress"].items():
             if fingerprint == session.fingerprint:
                 continue
-            for key, field_name in (("theory", "theory"), ("simulation", "simulation"), ("compare", "compare"),
-                                    ("report", "report")):
-                if other.get(field_name):
-                    done_elsewhere.add(key)
+            done_elsewhere.update(key for key in ("theory", "compare", "report") if other.get(key))
+            if (other.get("simulation") or {}).get("state") == "done":
+                done_elsewhere.add("simulation")
             if other.get("handcalc"):
                 done_elsewhere.add("handcalc")
             if any(run.get("outcome") == "completed" for run in other.get("runs", [])):
@@ -270,6 +291,7 @@ class DeskApp:
             robot_problems=status["problems"] if self.station.robot_enabled else (),
             completed_runs=kinematics.completed_runs(session) if session.fingerprint else 0,
             analysis_done=compare.analysis_done(session) if session.fingerprint else False,
+            analysis_overtaken=bool((progress.get("compare") or {}).get("analysis")),
             report_done=bool(progress.get("report")),
             moving=status["moving"],
             maintenance=self.maintenance,
@@ -317,6 +339,7 @@ class DeskApp:
             "maintenance": self.maintenance,
             "busy": self.busy,
             "session": session.summary() if session else None,
+            "resume": {"started_at": self.last_session.data["started_at"]} if self.last_session and not session else None,
             "current_step": self.current_step,
             "steps": steps,
             "prepare": kinematics.prepare_payload(session),
@@ -340,6 +363,7 @@ class DeskApp:
 
     async def start(self, app: web.Application) -> None:
         self.loop = asyncio.get_running_loop()
+        self.arm_access = asyncio.Lock()
         self.motion.start()
         self._tasks = [asyncio.create_task(loop()) for loop in (self._alert_loop, self._status_loop, self._live_loop)]
 
@@ -447,6 +471,8 @@ class DeskApp:
                 summary = await asyncio.to_thread(kinematics.finish_run, session, fingerprint, record)
                 level = "info" if summary["outcome"] == "completed" else "warn"
                 self.note(f"第 {summary['index']} 次运行" + ("完成" if level == "info" else f"中断：{summary['reason']}"), level)
+                if self.current_step == "compare":      # the student went on before the run was in the records
+                    await self.follow_runs()
         if record.outcome != "completed":
             await self.push("stopped", {"reason": reason, "phase": record.phase,
                                         "k": (record.stop or {}).get("k"), "time": datetime.now().strftime("%H:%M:%S.%f")[:-3]})
@@ -523,10 +549,11 @@ def _not_moving(desk: DeskApp) -> None:
                                content_type="application/json")
 
 
-async def _compare_run(desk: DeskApp, session: Session, index: int) -> None:
-    """Theory, simulation and measured run ``index`` side by side; the comparison step opens with it."""
-    async with desk.busy_with("生成对照"):
-        await asyncio.to_thread(compare.build, session, index)
+def _at_real_step(desk: DeskApp) -> None:
+    """The arm is connected, enabled and armed on the page of the real step only; leaving it releases the arm."""
+    desk.require("real")
+    if desk.current_step != "real":
+        raise ValueError("请先回到「实机」")
 
 
 # --- routes ------------------------------------------------------------------------------------
@@ -590,6 +617,44 @@ async def start_session(request: web.Request) -> web.Response:
     return _ok(desk)
 
 
+@routes.post("/api/session/resume")
+async def resume_session(request: web.Request) -> web.Response:
+    """Go on with the last session after the software ended in the middle of it."""
+    desk = _desk(request)
+    _not_moving(desk)
+    if desk.maintenance:
+        raise ValueError("维护模式中，不能开始实验")
+    if desk.busy:
+        raise ValueError(f"正在{desk.busy}，请稍候")
+    session = desk.last_session
+    if session is None or desk.session is not None:
+        raise ValueError("没有可以继续的实验")
+    async with desk.busy_with("打开上次的实验"):
+        await desk.release_arm()
+        try:
+            await asyncio.to_thread(kinematics.reopen, session, desk.allow_slow)
+            desk.session = session
+            session.event("session_resumed")
+            step = desk.last_open_step(session.last_step())
+            desk.snapshot()                 # the page can show all of it
+        except OSError:                     # the disk, not the file: worth another try
+            desk.session = None
+            raise
+        except Exception as error:
+            log.exception("上次的实验不能继续")
+            desk.session = desk.last_session = None
+            raise ValueError("上次的实验不能继续，请开始新实验") from error
+    if step == "compare":
+        try:
+            await desk.refresh_compare()
+        except (ValueError, OSError):       # its data are gone; the student can run again
+            log.exception("上次的对照没有更新")
+            step = desk.last_open_step("real")
+    desk.current_step = step
+    desk.note("继续上次的实验")
+    return _ok(desk)
+
+
 @routes.post("/api/step")
 async def set_step(request: web.Request) -> web.Response:
     desk = _desk(request)
@@ -599,12 +664,15 @@ async def set_step(request: web.Request) -> web.Response:
     if key not in gating.KEYS:
         raise ValueError(f"没有步骤 {key}")
     desk.require(key)
+    if key == "compare":
+        await desk.refresh_compare()        # takes seconds, in which the page of the real step still works
     if desk.current_step == "real" and key != "real":
+        _not_moving(desk)
         await desk.release_arm()
-    if key == "compare" and compare.payload(session) is None:
-        await _compare_run(desk, session, compare.default_run(session))
     desk.current_step = key
-    session.event("step", step=key)
+    session.enter_step(key)
+    if key == "compare":
+        await desk.follow_runs()            # a run can have ended while the arm was released
     return _ok(desk)
 
 
@@ -662,18 +730,21 @@ async def simulation(request: web.Request) -> web.Response:
     desk.require("simulation")
     if desk.busy:
         raise ValueError(f"正在{desk.busy}，请稍候")
-    desk.busy = "仿真"
     fingerprint = session.fingerprint
+    session.update_progress(fingerprint=fingerprint, simulation={"state": "running", "progress": None})   # an earlier result is void
+    desk.busy = "仿真"
 
     async def solve() -> None:
         try:
             await asyncio.to_thread(kinematics.run_simulation, session, fingerprint,
                                     lambda data: desk.push_soon("progress", data))
-            stored = session.progress(fingerprint).get("simulation") or {}
-            desk.note(stored.get("message") or "仿真完成", "warn" if stored.get("preview") else "info")
+            desk.simulation_error = ""
+            desk.note("仿真完成")
         except Exception as error:
             session.update_progress(fingerprint=fingerprint, simulation={"state": "failed", "message": str(error)})
+            session.event("simulation_failed", reason=str(error))
             log.exception("仿真失败")
+            desk.simulation_error = str(error) or type(error).__name__
             desk.note("仿真没有完成", "warn")
         finally:
             desk.busy = None
@@ -687,9 +758,10 @@ async def simulation(request: web.Request) -> web.Response:
 async def real_prepare(request: web.Request) -> web.Response:
     desk = _desk(request)
     _need_session(desk)
-    desk.require("real")
-    result = await asyncio.to_thread(desk.motion.prepare)
-    desk.real.update(result)
+    async with desk.arm_access:
+        _at_real_step(desk)
+        result = await asyncio.to_thread(desk.motion.prepare)
+        desk.real.update(result)
     desk.session.event("real_prepare", connected=result.get("connected"), reasons=result.get("reasons"))
     return _ok(desk)
 
@@ -698,9 +770,10 @@ async def real_prepare(request: web.Request) -> web.Response:
 async def real_enable(request: web.Request) -> web.Response:
     desk = _desk(request)
     _need_session(desk)
-    desk.require("real")
-    result = await asyncio.to_thread(desk.motion.enable_auto)
-    desk.real.update(result)
+    async with desk.arm_access:
+        _at_real_step(desk)
+        result = await asyncio.to_thread(desk.motion.enable_auto)
+        desk.real.update(result)
     desk.session.event("real_enable", reasons=result.get("reasons"))
     return _ok(desk)
 
@@ -710,7 +783,7 @@ async def real_arm(request: web.Request) -> web.Response:
     desk = _desk(request)
     epoch = desk.motion.arm_epoch    # a disarm or disconnect from here on cancels this arming
     session = _need_session(desk)
-    desk.require("real")
+    _at_real_step(desk)
     _not_moving(desk)
     phase = str((await _body(request)).get("phase", ""))
     if phase not in ("start", "trajectory"):
@@ -755,7 +828,9 @@ async def compare_select(request: web.Request) -> web.Response:
     desk = _desk(request)
     session = _need_session(desk)
     desk.require("compare")
-    await _compare_run(desk, session, int((await _body(request)).get("run") or compare.default_run(session) or 0))
+    index = int((await _body(request)).get("run") or compare.default_run(session) or 0)
+    async with desk.busy_with("生成对照"):
+        await asyncio.to_thread(compare.build, session, index)
     return _ok(desk)
 
 
@@ -917,7 +992,9 @@ async def maintenance_diagnostics(request: web.Request) -> web.Response:
     ]
     checks = [
         {"label": "中文字体", "ok": bool(font), "detail": font or "未找到（fc-list :lang=zh）"},
-        {"label": "仿真计算", "ok": desk.chrono, "detail": "Chrono 8 可用" if desk.chrono else "Chrono 8 不可用，仿真一步只显示理论结果"},
+        {"label": "仿真计算", "ok": desk.chrono and not desk.simulation_error,
+         "detail": f"上次仿真失败：{desk.simulation_error}" if desk.simulation_error
+         else "Chrono 8 可用" if desk.chrono else "Chrono 8 不可用，仿真和后面的实机步骤做不了"},
         {"label": "三维模型", "ok": all((config.STL_DIR / f"{name}.stl").is_file() for name in STL_NAMES),
          "detail": str(config.STL_DIR)},
         {"label": "参数设置", "ok": not desk.station.problems, "detail": "；".join(desk.station.problems) or "完整"},

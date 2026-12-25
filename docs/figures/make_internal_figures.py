@@ -15,6 +15,9 @@ checked against the figures.
 from __future__ import annotations
 
 import csv
+import itertools
+import json
+import logging
 import subprocess
 import sys
 import tempfile
@@ -27,6 +30,7 @@ from scipy.signal import lfilter
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "src" / "sim"))
 sys.path.insert(0, str(ROOT / "src"))
 
 from fr5lab.data import (  # noqa: E402
@@ -35,11 +39,15 @@ from fr5lab.data import (  # noqa: E402
     local_polynomial_fit,
     read_kinematics_csv,
 )
+from fr5lab import frames  # noqa: E402
+from fr5lab.experiments.kinematics import presets  # noqa: E402
 from fr5lab.experiments.kinematics.theory import joint_center_table  # noqa: E402
 from fr5lab.model import forward_kinematics  # noqa: E402
 from fr5lab.plotting import style  # noqa: E402
 from fr5lab.plotting.kinematics import write_figures  # noqa: E402
 from fr5lab.trajectory import cycloidal_trajectory, save_angles, save_rates  # noqa: E402
+
+logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
 
 EVIDENCE = ROOT / "work" / "verified" / "real_arm_20261219"
 RUNS = [EVIDENCE / f"accel_j1_cycloid_r{index}" for index in range(1, 7)]
@@ -242,6 +250,65 @@ def figure_timestamps(path: Path) -> None:
     print("控制器时间步长计数：", dict(zip(values.tolist(), counts.tolist())))
 
 
+def reach_by_azimuth():
+    """Largest distance from the column axis (m) at every whole degree of azimuth in the base frame, of the link
+    boxes and of a 195 mm tool, over the range the desktop software moves the arm in (presets.travel_range_deg)."""
+    import collision
+
+    checker = collision.CollisionChecker(json.loads((ROOT / "src/sim/assets/geometry.json").read_text(encoding="utf-8")), 0.0)
+    (first_low, first_high), *others = presets.travel_range_deg()
+    corners = np.array(np.meshgrid(*[[-1.0, 1.0]] * 3)).reshape(3, -1).T
+    edges = [(i, j) for i in range(8) for j in range(i + 1, 8) if np.abs(corners[i] - corners[j]).sum() == 2]
+    along = np.linspace(0.0, 1.0, 25)[:, None]
+    outline = np.concatenate([corners[i] + along * (corners[j] - corners[i]) for i, j in edges])
+    reach = np.zeros(360)       # at J1 = 0; J1 only turns it about the column
+    for pose in itertools.product([0.0], *[np.linspace(low, high, n) for (low, high), n in zip(others, (7, 7, 4, 3, 2))]):
+        points = [frames.cad_point_to_base(centre + (outline * half) @ np.asarray(axes).T)
+                  for centre, axes, half in checker.boxes(pose)[1:]]
+        points.append(forward_kinematics(pose).point("tcp")[None, :])
+        x, y = np.concatenate(points)[:, :2].T / 1000.0
+        np.maximum.at(reach, np.round(np.degrees(np.arctan2(y, x))).astype(int) % 360, np.hypot(x, y))
+    turned = [np.roll(reach, shift) for shift in range(int(np.floor(first_low)), int(np.ceil(first_high)) + 1)]
+    return np.arange(360), np.max(turned, axis=0)
+
+
+def figure_clearance(path: Path) -> None:
+    """Plan view for the teacher's checklist: where the arm can be, and the floor to keep clear."""
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Circle, Wedge
+
+    azimuth, reach = reach_by_azimuth()
+    far = azimuth[reach > 0.35]
+    print(f"学生能用的范围内，机械臂离立柱轴线最远 {reach.max():.2f} m；0.35 m 以外的部分在方位角 {far.min()}°～{far.max()}°")
+    work = (120.0, 300.0)
+    with plt.rc_context({"font.family": ["Noto Sans CJK SC", "Noto Sans CJK JP", "WenQuanYi Micro Hei", "DejaVu Sans"],
+                         "axes.unicode_minus": False, "font.size": 13}):
+        fig, ax = plt.subplots(figsize=(8.6, 7.4))
+        ax.add_patch(Wedge((0, 0), 1.0, *work, facecolor="#dcebf7", edgecolor="none"))
+        ax.add_patch(Wedge((0, 0), 0.5, work[1], work[0] + 360, facecolor="#dcebf7", edgecolor="none"))
+        ax.add_patch(Circle((0, 0), 1.0, fill=False, linestyle="--", linewidth=1.8, color="#1f5aa6"))
+        angle = np.radians(np.append(azimuth, azimuth[0]))
+        distance = np.append(reach, reach[0])
+        ax.fill(distance * np.cos(angle), distance * np.sin(angle), color="#f3c9a5", zorder=2)
+        centers = forward_kinematics(START)
+        points = np.vstack([centers.centers[:, :2], centers.point("tcp")[:2]]) / 1000.0
+        ax.plot(*points.T, color="#555555", linewidth=9, solid_capstyle="round", solid_joinstyle="round", zorder=3)
+        ax.add_patch(Circle((0, 0), 0.09, facecolor="#333333", zorder=4))
+        for direction, name, offset in (((0.28, 0), "$x_0$", (0.03, -0.02)), ((0, 0.28), "$y_0$", (-0.02, 0.03))):
+            ax.annotate("", direction, (0, 0), arrowprops={"arrowstyle": "-|>", "color": "#c0392b", "linewidth": 2}, zorder=5)
+            ax.text(direction[0] + offset[0], direction[1] + offset[1], name, color="#c0392b", fontsize=15)
+        for text, xy, at in (("机械臂在默认起点", points[3], (-1.42, 0.62)), ("立柱", (0.03, -0.06), (0.30, -0.42)),
+                             ("运动中可能到达的范围", (-0.45, -0.62), (-1.42, -1.16)),
+                             ("工作一侧清空 1 m", (-0.55, 0.62), (-1.42, 0.92)),
+                             ("场地不够时，\n其余方向至少 0.5 m", (0.36, 0.30), (0.62, 0.86)),
+                             ("场地够时整圈清空 1 m，\n人站在圈外", (0.92, -0.39), (0.62, -1.12))):
+            ax.annotate(text, xy, at, fontsize=13, arrowprops={"arrowstyle": "-", "color": "#333333", "linewidth": 1.1}, zorder=6)
+        ax.set(xlim=(-1.5, 1.5), ylim=(-1.25, 1.12), aspect="equal")
+        ax.axis("off")
+        fig.savefig(path, dpi=200, bbox_inches="tight", pad_inches=0.05)
+        plt.close(fig)
+
+
 def main() -> int:
     trajectory = cycloidal_trajectory(START, DELTA, DURATION_S)
     recorded = np.loadtxt(RUNS[0] / "trajectory.txt", delimiter=",")
@@ -253,6 +320,7 @@ def main() -> int:
         figure_jitter(HERE / "sampling_time_jitter.png")
         figure_lag(HERE / "lag_model.png")
         figure_timestamps(HERE / "controller_time_steps.png")
+    figure_clearance(HERE / "real_arm_clearance.png")
     return 0
 
 

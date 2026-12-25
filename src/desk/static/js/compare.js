@@ -55,7 +55,7 @@ export class CompareView extends StepView {
     const cmp = snap.compare;
     if (cmp?.run !== this.loadedRun) this.load();
     this.renderHead();
-    this.side.render([cmp?.rows, cmp?.lag], (node) => this.renderSide(node, cmp));
+    this.side.render([cmp?.rows, cmp?.lag, cmp?.run, this.overtaken(cmp)], (node) => this.renderSide(node, cmp));
     const saved = cmp?.analysis || "";
     if (saved !== this.analysisText) {
       // Another save arrived: take it over unless the student has typed something newer.
@@ -65,11 +65,16 @@ export class CompareView extends StepView {
     this.renderFoot();
   }
 
+  /** The saved analysis was written for another run than the one shown now. */
+  overtaken(cmp) {
+    return !!cmp?.analysis && !cmp.analysis_done;
+  }
+
   /** One action at a time: save the analysis while it has changes, then go on to the report. */
   renderFoot() {
     clear(this.f.foot);
     const text = this.area.value.trim();    // the backend stores it trimmed
-    if (text && text === this.analysisText.trim()) {
+    if (text && text === this.analysisText.trim() && this.snap.compare?.analysis_done) {
       this.f.foot.append(this.nextButton("下一步：报告", "report"));
       return;
     }
@@ -138,6 +143,9 @@ export class CompareView extends StepView {
 
   /** Position, velocity and acceleration as rows; simulation and measurement as columns. */
   renderSide(node, cmp) {
+    if (this.overtaken(cmp)) {
+      node.append(section(null, {}, banner("info", `现在对照的是第 ${cmp.run} 次运行`, "请检查下面的误差分析是否仍然合适，然后重新保存。")));
+    }
     if (!cmp?.rows?.length) return;
     const cell = (r) => (r
       ? h("div.err", { dataset: { state: r.passed === false ? "over" : "ok" } },
@@ -149,11 +157,12 @@ export class CompareView extends StepView {
     node.append(section("与理论的误差", {},
       table(["J4", { label: "仿真", num: true }, { label: "实测", num: true }], rows, { cls: "dtable-err" }),
       h("p.note", "百分比以理论最大值为准。实测的速度和加速度取均方根误差，其余取最大误差。"),
-      cmp.rows.filter((r) => r.passed === null).map((r) => h("p.note", `${r.note}。`)),
-      cmp.lag?.value != null
-        ? cmp.lag.passed === false
-          ? banner("warn", `实测比理论滞后 ${num(cmp.lag.value, 0)} ms，超出正常范围`, "这次运行的数据可能有问题，建议重新运行一次。")
-          : h("p.note", `实测比理论滞后 ${num(cmp.lag.value, 0)} ms，曲线已按此对齐。`)
-        : null));
+      cmp.lag?.value != null ? cmp.rows.filter((r) => r.passed === null).map((r) => h("p.note", `${r.note}。`)) : null,
+      !cmp.lag ? null
+        : cmp.lag.value == null
+          ? banner("warn", "实测与理论的时间没有对上", "实测误差不作判定，建议重新运行一次。")
+          : cmp.lag.passed === false
+            ? banner("warn", `实测比理论滞后 ${num(cmp.lag.value, 0)} ms，超出正常范围`, "这次运行的数据可能有问题，建议重新运行一次。")
+            : h("p.note", `实测比理论滞后 ${num(cmp.lag.value, 0)} ms，曲线已按此对齐。`)));
   }
 }

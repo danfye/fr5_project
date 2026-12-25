@@ -17,9 +17,10 @@ judgement" (">" when a single run fails; units on the axis), the judgement by :m
 reference lines, have no entries of their own.
 
 Measured runs are compared at the theory times shifted by their lag behind the theory,
-estimated from the joint angles (:func:`fr5lab.data.estimate_lag`); the simulation shares
-the theory's time base and is not shifted. Pass measured tables already re-derived by local
-fits (:func:`fr5lab.data.filtered_kinematics`), as the run pipeline writes them.
+estimated from the joint angles (:func:`fr5lab.data.estimate_lag`); a run whose lag cannot be
+found is drawn as recorded and not judged. The simulation shares the theory's time base and is
+not shifted. Pass measured tables already re-derived by local fits
+(:func:`fr5lab.data.filtered_kinematics`), as the run pipeline writes them.
 """
 from __future__ import annotations
 
@@ -68,7 +69,7 @@ class ThreeWay:
     theory: np.ndarray
     simulation: Optional[np.ndarray] = None
     measured: List[np.ndarray] = field(default_factory=list)
-    lags_s: List[float] = field(default_factory=list)
+    lags_s: List[Optional[float]] = field(default_factory=list)     # None: no lag found, drawn as recorded
 
     def magnitude(self, vectors: np.ndarray) -> np.ndarray:
         if self.quantity.key == "position":
@@ -88,7 +89,8 @@ class ThreeWay:
         return {
             "simulation": (None if self.simulation is None
                            else tolerance.judge_simulation(key, self.error(self.simulation), peak)),
-            "measured": [tolerance.judge_measured(key, self.error(run), peak) for run in self.measured],
+            "measured": [tolerance.judge_measured(key, self.error(run), peak, aligned=lag is not None)
+                         for run, lag in zip(self.measured, self.lags_s)],
             "lag": [tolerance.judge_lag(lag) for lag in self.lags_s],
         }
 
@@ -130,8 +132,7 @@ def three_way(theory: KinematicsTable, quantity: str, point: str = "J4",
         if vectors is None:
             continue
         lag = estimate_lag(theory.time_s, theory.q_deg, table.time_s, table.q_deg)
-        lag = 0.0 if lag is None else lag
-        result.measured.append(interpolate(table.time_s, vectors, theory.time_s + lag))
+        result.measured.append(interpolate(table.time_s, vectors, theory.time_s + (lag or 0.0)))
         result.lags_s.append(lag)
     return result
 
@@ -150,7 +151,7 @@ def format_value(value: float) -> str:
 
 
 def verdict(judgements) -> str:
-    """合格 / 超差, or k/n 合格 for several runs; 不作判定 for a motion too slow to judge."""
+    """合格 / 超差, or k/n 合格 for several runs; 不作判定 when any of them is not judged (too slow, no lag)."""
     judgements = [item for item in judgements if item is not None]
     if not judgements:
         return ""
@@ -217,7 +218,7 @@ def figure(data: ThreeWay, *, time_label: str = "时间 t (s)") -> Figure:
                                    alpha=0.35, linewidth=0)
         statistic = f"实测 {_STATISTIC_NAMES[threshold.statistic]} {text}"
         error_values.append(run_errors.ravel())
-        if tolerance.measured_is_judged(spec.key, data.theory_peak):
+        if all(item.passed is not None for item in judged["measured"]):
             line = errors.axhline(threshold.value, zorder=2, **style.MEASURED_THRESHOLD)
             entries.append(((level, line), f"{statistic} {_criterion(threshold, judged['measured'])}"))
             error_values.append(np.array([threshold.value]))

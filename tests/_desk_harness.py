@@ -34,7 +34,7 @@ enabled = true
 ip = "127.0.0.1"
 restore_manual_on_exit = false
 """ + PATIENT_STATION
-QUIZ = {"q1": "a", "q2": "b", "q3": "a"}
+QUIZ = {"q1": "a", "q2": "b", "q3": "a", "q4": "b"}
 ORDER = ("prepare", "condition", "handcalc", "theory", "simulation", "real", "compare", "report")
 
 
@@ -87,6 +87,8 @@ class DeskHarness:
 
     def close(self) -> None:
         asyncio.run_coroutine_threadsafe(self._runner.cleanup(), self.loop).result(30)
+        # A worker thread may still add its last records; the caller deletes the directory next.
+        asyncio.run_coroutine_threadsafe(self.loop.shutdown_default_executor(), self.loop).result(30)
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.controller.close()
         self._patience.stop()
@@ -114,7 +116,8 @@ class DeskHarness:
             with urllib.request.urlopen(request, timeout=120) as response:
                 status, data = response.status, json.load(response)
         except urllib.error.HTTPError as error:
-            status, data = error.code, json.loads(error.read() or b"{}")
+            status, text = error.code, error.read().decode()
+            data = json.loads(text or "{}") if error.headers.get_content_type() == "application/json" else {"error": text}
         if status not in expect:
             raise AssertionError(f"POST {path} -> {status}: {data}")
         return data

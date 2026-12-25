@@ -41,6 +41,13 @@ class ToleranceTest(unittest.TestCase):
         self.assertTrue(tolerance.judge_measured("acceleration", np.full(10, 11.0), 120.0).passed)
         self.assertIsNotNone(tolerance.judge_measured("velocity", np.full(10, 1.0), 40.0).passed)
 
+    def test_a_run_that_is_not_aligned_is_not_judged(self):
+        for quantity in tolerance.QUANTITY_UNITS:
+            judged = tolerance.judge_measured(quantity, np.full(10, 0.01), 151.3, aligned=False)
+            self.assertIsNone(judged.passed)
+            self.assertEqual(judged.note, tolerance.NOT_ALIGNED)
+            self.assertGreater(judged.value, 0)
+
     def test_thresholds_in_quantity_units(self):
         self.assertEqual(tolerance.measured_threshold("position", 151.0).value, 0.5)
         self.assertAlmostEqual(tolerance.measured_threshold("velocity", 151.3).value, 7.565)
@@ -52,7 +59,8 @@ class ToleranceTest(unittest.TestCase):
         self.assertFalse(tolerance.judge_simulation("acceleration", np.array([0.3]), 237.8).passed)
         self.assertTrue(tolerance.judge_lag(0.072).passed)
         self.assertFalse(tolerance.judge_lag(0.2).passed)
-        self.assertFalse(tolerance.judge_lag(None).passed)
+        unknown = tolerance.judge_lag(None)
+        self.assertEqual((unknown.value, unknown.passed), (None, False))
         self.assertFalse(tolerance.judge_measured("velocity", np.array([np.nan]), 151.3).passed)
 
     def test_handcalc_relative_to_the_vector_norm_with_floor(self):

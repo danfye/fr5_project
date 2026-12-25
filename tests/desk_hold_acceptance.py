@@ -64,7 +64,7 @@ from fr5lab.robot import arm as robot_arm, config as robot_config  # noqa: E402
 from fr5lab.robot.state import StateReader, write_state_csv  # noqa: E402
 
 TOKEN = "acceptance-" + os.urandom(6).hex()
-QUIZ = {"q1": "a", "q2": "b", "q3": "a"}
+QUIZ = {"q1": "a", "q2": "b", "q3": "a", "q4": "b"}
 # How long the button is held before each release; None: released as soon as the arm is reported moving.
 # Shortened together when they would use more than HELD_SHARE of the way at the station's speed.
 START_RELEASES_S = (None, 0.6, 1.0, 0.8, 1.2)

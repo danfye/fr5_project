@@ -589,6 +589,8 @@ function vectorLabel(label) {
   return String(label).replace(/ ([pva])(?:_(\d))?$/, (_, symbol, index) => ` $\\mathbf ${symbol}${index ? `_${index}` : ""}$`);
 }
 
+const coordinates = (values, digits) => values.map((v) => num(Math.abs(v) < 0.5 / 10 ** digits ? 0 : v, digits)).join(", ");
+
 export class HandcalcView extends StepView {
   mount() {
     this.app.layout("split");
@@ -638,7 +640,7 @@ export class HandcalcView extends StepView {
     this.items.render([hc?.items, this.app.moving], (node) => this.renderItems(node, hc));
     this.renderFoot(hc);
     if (this.dock.active === "given") {
-      const key = JSON.stringify([hc?.time_s, hc?.q_deg]);
+      const key = JSON.stringify([hc?.time_s, hc?.q_deg, hc?.centers_mm]);
       if (key !== this.givenKey) {
         this.givenKey = key;
         this.dock.refresh();
@@ -693,11 +695,15 @@ export class HandcalcView extends StepView {
         type: "text", inputmode: "decimal", value: this.inputs[item.key][i], disabled: locked,
         "aria-label": `${item.label} ${n}`.trim(), autocomplete: "off", spellcheck: "false",
       });
+      const cell = h("label.hc-cell", n ? h("span.hc-axis", n) : null, input);
+      const mark = () => cell.classList.toggle("is-invalid", input.value.trim() !== "" && !Number.isFinite(parseNumber(input.value)));
+      mark();
       input.addEventListener("input", () => {
         this.inputs[item.key][i] = input.value;
+        mark();
         this.renderFoot(this.snap.handcalc);
       });
-      inputs.append(h("label.hc-cell", n ? h("span.hc-axis", n) : null, input));
+      inputs.append(cell);
     });
     const j = item.judgement;
     const left = item.max_tries - item.tries;
@@ -749,25 +755,35 @@ export class HandcalcView extends StepView {
     const hc = this.snap.handcalc;
     if (!hc) return;
     const moving = movingJoints(this.snap);
-    const rows = JOINTS.map((name, j) => [h("strong", name), num(hc.q_deg[j], 3), num(hc.qd_deg_s[j], 3), num(hc.qdd_deg_s2[j], 3)]);
-    const tableNode = table(["关节", { label: symLabel("q", "°"), num: true }, { label: symLabel("\\dot q", "°/s"), num: true },
-      { label: symLabel("\\ddot q", "°/s²"), num: true }], rows, { rowClass: (r, i) => (moving.includes(i) ? "is-hl" : "") });
+    const rowClass = (r, i) => (moving.includes(i) ? "is-hl" : "");
+    // J1–J3 only: J4 lies on the axis of joint 4, so the joints from there on do not move it.
+    const joints = JOINTS.slice(0, hc.centers_mm.length);
+    const column = (label) => ({ label, num: true });
+    const motion = table(["关节", column(symLabel("q", "°")), column(symLabel("\\dot q", "°/s")), column(symLabel("\\ddot q", "°/s²"))],
+      joints.map((name, j) => [h("strong", name), num(hc.q_deg[j], 3), num(hc.qd_deg_s[j], 3), num(hc.qdd_deg_s2[j], 3)]), { rowClass });
+    const place = table(["关节", column(h("span", "中心 ", symLabel("\\mathbf p", "mm"))), column(h("span", "转轴 ", tex("\\mathbf k")))],
+      joints.map((name, j) => [h("strong", name), coordinates(hc.centers_mm[j], 2), coordinates(hc.axes[j], 4)]), { rowClass });
+    const given = h("div.given", motion, place, h("p.note", "J4、J5、J6 的转动不改变 J4 中心的位置。"));
     if (this.compactQuery.matches) {
-      body.append(tableNode);
+      body.append(given);
       return;
     }
-    body.append(h("div.dock-split", h("div.dock-main", tableNode), h("div.dock-side", this.formulas())));
+    body.append(h("div.dock-split", h("div.dock-main", given), h("div.dock-side", this.formulas())));
   }
 
-  /** Base-point formulas of guide §4.2. */
+  /** Where J4 is, and the base-point formulas of guide §4.2. A is given as a formula only: its numbers are the student's. */
   formulas() {
+    const link = (this.snap.handcalc?.link_zero_mm || []).map((v) => num(v, 0).replace("−", "-")).join(",\\ ");
     return h("div.formulas",
+      tex(`\\mathbf p_{J_4}=\\mathbf p_{J_3}+\\mathbf A\\,(${link})^{\\mathrm T}\\ \\mathrm{mm}`),
+      tex("\\mathbf A=\\begin{bmatrix}c_1c_{23}&-s_1&-c_1s_{23}\\\\ s_1c_{23}&c_1&-s_1s_{23}\\\\ s_{23}&0&c_{23}\\end{bmatrix}"),
+      h("p", mathText("$\\mathbf A$ 是小臂的方向余弦阵，$s_1=\\sin q_1$，$c_{23}=\\cos(q_2+q_3)$，其余类推；括号里是各关节转角为零时从 J3 指向 J4 的矢量。")),
       tex("\\mathbf v_i=\\dot q_i\\,\\mathbf k_i\\times\\mathbf r_i,\\quad \\mathbf r_i=\\mathbf p_{J_4}-\\mathbf p_{J_i}"),
       tex("\\mathbf v=\\textstyle\\sum_i\\mathbf v_i"),
       tex("\\mathbf a_{\\mathrm t i}=\\ddot q_i\\,\\mathbf k_i\\times\\mathbf r_i"),
       tex("\\mathbf a_{\\mathrm n i}=\\dot q_i^{\\,2}\\,\\mathbf k_i\\times(\\mathbf k_i\\times\\mathbf r_i)"),
       tex("\\mathbf a=\\mathbf J\\ddot{\\mathbf q}+\\dot{\\mathbf J}\\dot{\\mathbf q}"),
-      h("p", "单个关节转动时，加速度等于切向项与法向项之和；多个关节同时转动时用最后一式。角度先换成弧度。"));
+      h("p", mathText("单个关节转动时，加速度等于切向项与法向项之和。多个关节同时转动时用最后一式，也可以先求 J3 的加速度，再以 J3 为基点求 J4 的加速度。角速度和角加速度先换成弧度。")));
   }
 
   renderChart(body) {
@@ -935,8 +951,7 @@ export class SimulationView extends StepView {
     this.loadedState = sim?.state;
     const [theory, simulation] = await Promise.all([
       this.app.series("theory"),
-      // Without a simulation the backend answers with the theory; that is no simulation curve.
-      sim?.state === "done" && !sim.preview ? this.app.series("simulation") : Promise.resolve(null),
+      sim?.state === "done" ? this.app.series("simulation") : Promise.resolve(null),
     ]);
     if (!this.app.isMounted(this)) return;
     this.theory = theory;
@@ -976,10 +991,9 @@ export class SimulationView extends StepView {
       return;
     }
     if (sim.state === "failed") {
-      node.append(section(null, {}, banner("warn", "仿真没有完成", "请再试一次，仍不成功时告诉老师。")));
+      node.append(section(null, {}, banner("warn", "仿真没有完成", "请再试一次。仍不成功时告诉老师，仿真完成后才能做实机。")));
       return;
     }
-    if (sim.preview === true) node.append(section(null, {}, banner("warn", "仿真暂时不能用", "这里只显示理论结果，不影响后面的步骤。请告诉老师。")));
     const judgements = sim.judgements || [];
     if (judgements.length) {
       node.append(section("与理论的最大误差", {},

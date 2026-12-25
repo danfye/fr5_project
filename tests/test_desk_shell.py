@@ -240,6 +240,25 @@ class ShellTest(unittest.TestCase):
                 self.close()
                 self.assertTrue(self.wait(lambda: not self.window.isVisible()))
 
+    def test_ctrl_r_opens_a_crashed_page_again_and_leaves_a_working_one(self):
+        """What the student has typed but not sent is only in the page."""
+        from PySide6.QtGui import QKeySequence
+
+        window = self.open("stopped", 0.1)
+        action, = [item for item in window.actions() if item.shortcut() == QKeySequence("Ctrl+R")]
+        with mock.patch.object(window.view, "setUrl") as opened:
+            window._control({"type": "ready", "port": 1})
+            self.assertEqual(opened.call_count, 1)
+            action.trigger()
+            self.assertEqual(opened.call_count, 1)
+            window._render_crashed(None, 0)
+            action.trigger()
+            self.assertEqual(opened.call_count, 2)
+            action.trigger()
+            self.assertEqual(opened.call_count, 2)
+        self.close()
+        self.assertTrue(self.wait(lambda: not self.window.isVisible()))
+
     def test_a_crashed_page_leaves_the_call_for_the_emergency_stop_to_the_shell(self):
         window = self.open("moving", 0.1)
         window._render_crashed(None, 0)

@@ -126,6 +126,31 @@ class ThreeWayTest(unittest.TestCase):
         black = [line for line in errors.lines if line.get_color() == style.MEASURED_THRESHOLD["color"]]
         self.assertEqual([line.get_linewidth() for line in black], [style.SIMULATION_THRESHOLD["linewidth"]])
 
+    def test_a_run_whose_lag_is_not_found_is_drawn_as_recorded_without_a_verdict(self):
+        def part(first_s, last_s, shift_s=0.0):
+            """What was recorded between two times, as if the rest had been lost."""
+            table = self.measured
+            keep = (table.time_s >= first_s) & (table.time_s <= last_s)
+            cut = {field.name: getattr(table, field.name)[keep] for field in dataclasses.fields(table)
+                   if isinstance(getattr(table, field.name), np.ndarray) and len(getattr(table, field.name)) == len(keep)}
+            return dataclasses.replace(table, **{**cut, "time_s": cut["time_s"] + shift_s})
+
+        # Too short to align; and no sample at the theory times at all.
+        for run, statistic in ((part(0.0, 0.5), r"[\d.]+"), (part(0.0, 0.5, shift_s=9.0), "—")):
+            for quantity in ("position", "velocity", "acceleration"):
+                with self.subTest(quantity=quantity, statistic=statistic), style.paper_rc():
+                    data = kinematics.three_way(self.theory, quantity, "J4", self.simulation, [run])
+                    self.assertEqual(data.lags_s, [None])
+                    judged = data.summary()
+                    self.assertIsNone(judged["measured_judgements"][0]["passed"])
+                    self.assertIsNone(judged["lag_judgements"][0]["value"])
+                    self.assertTrue(judged["simulation_judgement"]["passed"])
+                    fig = kinematics.figure(data)
+                    fig.canvas.draw()
+                    errors = next(ax for ax in fig.axes if ax.get_yscale() == "log")
+                    self.assertRegex(errors.get_legend().get_texts()[0].get_text(),
+                                     rf"^实测 (max|RMS) {statistic}（不作判定）$")
+
     def test_format_value(self):
         self.assertEqual(kinematics.format_value(5.6e-5), "5.6×10⁻⁵")
         self.assertEqual(kinematics.format_value(6.873), "6.87")

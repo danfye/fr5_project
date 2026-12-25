@@ -35,6 +35,7 @@ VELOCITY_RMS_RELATIVE = 0.05
 ACCELERATION_RMS_RELATIVE = 0.10
 ACCELERATION_MIN_PEAK_MM_S2 = 120.0
 LAG_RANGE_S = (0.0, 0.150)
+NOT_ALIGNED = "实测与理论的时间没有对上，不作判定"
 
 # Norm floors for hand-calculation items, per unit, so a nearly zero vector is not judged on noise.
 HANDCALC_FLOORS = {"mm": 0.1, "mm/s": 1.0, "mm/s²": 1.0}
@@ -47,13 +48,14 @@ QUANTITY_NAMES = {"position": "位置", "velocity": "速度", "acceleration": "�
 class Judgement:
     """One judged item: ``value`` and ``threshold`` share ``unit`` (``%`` for relative items).
 
-    ``passed`` is None when the item is measured but not judged; ``note`` then says why.
+    ``passed`` is None when the item is measured but not judged; ``note`` then says why. ``value`` is
+    None only for a lag that could not be found.
     """
 
     key: str
     label: str
     statistic: str
-    value: float
+    value: Optional[float]
     threshold: float
     unit: str
     passed: Optional[bool]
@@ -108,21 +110,26 @@ def measured_is_judged(quantity: str, theory_peak: float) -> bool:
     return quantity != "acceleration" or theory_peak >= ACCELERATION_MIN_PEAK_MM_S2
 
 
-def judge_measured(quantity: str, errors: np.ndarray, theory_peak: float, label: Optional[str] = None) -> Judgement:
-    """Measured against theory; ``errors`` are the norms of the lag-aligned vector differences."""
+def judge_measured(quantity: str, errors: np.ndarray, theory_peak: float, label: Optional[str] = None,
+                   aligned: bool = True) -> Judgement:
+    """Measured against theory; ``errors`` are the norms of the lag-aligned vector differences.
+
+    Without a lag to align with (``aligned`` False) the errors say nothing about the arm: not judged.
+    """
     threshold = measured_threshold(quantity, theory_peak)
     unit = QUANTITY_UNITS[quantity]
     name = label or f"实测{QUANTITY_NAMES[quantity]}"
     if threshold.statistic == "max":
         value = largest(errors)
         return Judgement(f"measured_{quantity}", name, "max", value, threshold.value, unit,
-                         bool(np.isfinite(value) and value <= threshold.value))
+                         bool(np.isfinite(value) and value <= threshold.value) if aligned else None,
+                         note="" if aligned else NOT_ALIGNED)
     value = rms(errors)
     relative = value / theory_peak if theory_peak > 0 else float("nan")
     fraction = threshold.value / theory_peak if theory_peak > 0 else float("nan")
-    if not measured_is_judged(quantity, theory_peak):
+    if not aligned or not measured_is_judged(quantity, theory_peak):
         return Judgement(f"measured_{quantity}", name, "rms/peak", 100 * relative, 100 * fraction, "%", None,
-                         note="动作较慢，加速度不作判定")
+                         note="动作较慢，加速度不作判定" if aligned else NOT_ALIGNED)
     return Judgement(f"measured_{quantity}", name, "rms/peak", 100 * relative, 100 * fraction, "%",
                      bool(np.isfinite(relative) and relative <= fraction),
                      note=f"RMS {value:.3g} {unit}，理论峰值 {theory_peak:.3g} {unit}")
@@ -139,9 +146,10 @@ def judge_simulation(quantity: str, errors: np.ndarray, theory_peak: float) -> J
 
 def judge_lag(lag_s: Optional[float]) -> Judgement:
     low, high = LAG_RANGE_S
-    value = float("nan") if lag_s is None else float(lag_s)
-    passed = lag_s is not None and low <= value <= high
-    return Judgement("lag", "实测滞后", "lag", 1000 * value, 1000 * high, "ms", bool(passed),
+    if lag_s is None:
+        return Judgement("lag", "实测滞后", "lag", None, 1000 * high, "ms", False, note=NOT_ALIGNED)
+    passed = low <= lag_s <= high
+    return Judgement("lag", "实测滞后", "lag", 1000 * float(lag_s), 1000 * high, "ms", bool(passed),
                      note="" if passed else "滞后不在 0–150 ms 内，实测与理论未能可靠对齐")
 
 

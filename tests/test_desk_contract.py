@@ -239,25 +239,6 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
             response = await self.client.get(path)
             self.assertEqual(response.status, 404, path)
 
-    async def test_a_preview_instead_of_the_simulation_is_not_judged(self):
-        """Without Chrono the page shows the theory again; calling that 合格 would be wrong."""
-        from pathlib import Path
-        from unittest import mock
-        from fr5desk import kinematics, report
-
-        await self.post("/api/session", {"group": "5", "students": ["2026001"]})
-        await self.post("/api/e2/quiz", {"answers": {"q1": "a", "q2": "b", "q3": "a"}})
-        await self.post("/api/e2/condition", {"preset": "A"})
-        session = self.desk.session
-        kinematics.run_theory(session)
-        with mock.patch.object(kinematics, "CHRONO_SOLVER", Path(self.tmp.name) / "missing.py"):
-            kinematics.run_simulation(session, session.fingerprint, lambda data: None)
-        simulation = (await self.state())["simulation"]
-        self.assertEqual((simulation["state"], simulation["preview"], simulation["judgements"]), ("done", True, []))
-        section = report.render(session, self.desk.station).split("<h2>5 仿真</h2>")[1].split("<h2>")[0]
-        self.assertIn("没有与理论结果比较", section)
-        self.assertNotIn("<table", section)
-
     async def test_full_experiment_two_walk(self):
         from fr5desk import kinematics
         from fr5lab.experiments.kinematics import handcalc
@@ -265,8 +246,8 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         state = await self.post("/api/session", {"group": "5", "students": ["2026001", "2026002"]})
         self.assertEqual(self.step(state, "prepare")["state"], "active")
         self.assertIsNone(state["prepare"]["solutions"])        # the page gets the answers only once the student submitted
-        state = await self.post("/api/e2/quiz", {"answers": {"q1": "a", "q2": "b", "q3": "a"}})
-        self.assertEqual(state["prepare"]["solutions"], {"q1": "a", "q2": "b", "q3": "a"})
+        state = await self.post("/api/e2/quiz", {"answers": {"q1": "a", "q2": "b", "q3": "a", "q4": "b"}})
+        self.assertEqual(state["prepare"]["solutions"], {"q1": "a", "q2": "b", "q3": "a", "q4": "b"})
         state = await self.post("/api/e2/condition", {"preset": "B"})
         self.assertTrue(state["condition"]["ok"], state["condition"])
         self.assertEqual(self.step(state, "condition")["state"], "done")

@@ -37,6 +37,7 @@ python3 docs/figures/build_formal_docx.py       # 由总纲 md 重新生成正�
 | `accel_fit_window_sweep.png` | 拟合半窗 0–240 ms 的误差 RMS：对理论（偏差 + 噪声）与对同样滤波的理论（只含噪声） | `accel_j1_cycloid_check_r1-6/acceleration_check.csv` |
 | `sampling_time_jitter.png` | 关节角对 ±48 ms 局部二次拟合的残差随角速度线性增大，折算的采样时刻偏差分布 | r1–r6 状态 CSV |
 | `lag_model.png` | 指令到实测 q<sub>1</sub> 的滞后：纯延时与“延时 + 一阶低通”两种模型的残差 | r1–r6 的 `trajectory.txt` 与状态 CSV |
+| `real_arm_clearance.png` | 实机运动时可能到达的范围和需要清空的范围（俯视），嵌在 `docs/hardware/实机上课准备清单.md` | `presets.travel_range_deg` 的全部位形，正运动学算出连杆轴线与工具尖端，连杆外形按半径计入 |
 | `controller_time_steps.png` | 20004 相邻帧的控制器时间间隔（6/12 ms 台阶）与 PC 接收间隔（约 10 ms） | `state_capture_10s/state_20004.csv` |
 
 脚本打印的数值（2026-12-19 生成）：J4 对理论的误差 RMS，位置 0.091–0.136 mm、速度 1.25–1.42 mm/s、加速度 6.87–8.54 mm/s²（峰值 238）；Chrono 对理论 2.0 × 10⁻⁵ mm、2.4 × 10⁻⁶ mm/s、5.6 × 10⁻⁵ mm/s²；滞后 68–77 ms；六次运行误差最小的半窗都是 144 ms；残差斜率 0.55 mdeg/(°/s)，折算采样时刻偏差 RMS 0.59 ms；纯延时残差 9.3–11.5 mdeg，延时 36–46 ms + 一阶低通 τ 27–35 ms 后为 6.9–8.2 mdeg。

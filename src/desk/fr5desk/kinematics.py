@@ -81,6 +81,12 @@ QUIZ = [
     {"key": "q3", "text": "实测曲线比理论曲线晚一小段时间，计算误差之前应当",
      "options": [{"key": "a", "text": "先按滞后时间把两条曲线对齐"}, {"key": "b", "text": "把实测曲线放大到与理论曲线峰值相同"},
                  {"key": "c", "text": "不作处理，直接相减"}], "answer": "a"},
+    {"key": "q4", "text": r"转动副 J2 连接转台和大臂，限制 5 个自由度，只留下绕轴的转动。用 $\mathbf r$、$\mathbf k$、$\mathbf A$ "
+                          r"表示从两个刚体分别得到的 J2 中心位置、转轴方向和姿态，约束方程是",
+     "options": [{"key": "a", "text": r"$\mathbf r_1=\mathbf r_2$（3 个方程）"},
+                 {"key": "b", "text": r"$\mathbf r_1=\mathbf r_2$（3 个方程）和 $\mathbf k_1=\mathbf k_2$（2 个独立方程）"},
+                 {"key": "c", "text": r"$\mathbf r_1=\mathbf r_2$（3 个方程）和 $\mathbf A_1=\mathbf A_2$（3 个独立方程）"}],
+     "answer": "b"},
 ]
 
 
@@ -275,6 +281,16 @@ def _judged_condition(item: presets.Condition, fingerprint: str, allow_slow: boo
     }
 
 
+def reopen(session: Session, allow_slow: bool = False) -> None:
+    """Make what an earlier program left in the session true again: a solve that was still running is
+    not done, and the condition is checked against the limits that hold now."""
+    for fingerprint, progress in session.data["progress"].items():
+        simulation = progress.get("simulation") or {}
+        if simulation.get("state") == "running" or simulation.get("preview"):   # preview: sessions before 2026-12-25
+            session.update_progress(fingerprint=fingerprint, simulation=None)
+    recheck_condition(session, allow_slow)
+
+
 def condition_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
     if session is None or session.fingerprint is None:
         return None
@@ -309,6 +325,10 @@ def handcalc_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
     state = session.progress().get("handcalc", {})
     remaining = handcalc_remaining(session)
     reveal = remaining == 0
+    given = question.public()
+    # The same numbers as the page shows; they are exact enough for 0.1 % of the answers.
+    given["centers_mm"] = _list(np.array(given["centers_mm"]), 2)
+    given["axes"] = _list(np.array(given["axes"]), 4)
     answers = handcalc.answers(planned(session).trajectory, question.index, POINT) if reveal else {}
     items = []
     for entry in question.items:
@@ -317,8 +337,7 @@ def handcalc_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
                       "passed": bool(record.get("passed")), "last": record.get("last"),
                       "judgement": record.get("judgement"),
                       "answer": _list(answers[entry.key], 4) if reveal else None})
-    return {**{key: value for key, value in question.public().items() if key != "items"},
-            "items": items, "remaining": remaining, "unlocked": reveal}
+    return {**given, "items": items, "remaining": remaining, "unlocked": reveal}
 
 
 def submit_handcalc(session: Session, values: Dict[str, Sequence[float]]) -> None:
@@ -438,53 +457,44 @@ def simulation_dir(session: Session, fingerprint: Optional[str] = None) -> Path:
 
 
 def run_simulation(session: Session, fingerprint: str, progress: Callable[[Dict[str, object]], None]) -> None:
-    """Chrono solve of condition ``fingerprint`` (subprocess); the base-point preview, flagged, when Chrono fails."""
+    """Chrono solve of condition ``fingerprint`` (subprocess); raises when there is no result."""
     item = planned(session, fingerprint)
     directory = simulation_dir(session, fingerprint)
     directory.mkdir(parents=True, exist_ok=True)
     out = directory / CHRONO_CSV
+    out.unlink(missing_ok=True)         # nothing later may take an earlier solve for this one
     started = time.monotonic()
-    session.update_progress(fingerprint=fingerprint,
-                            simulation={"state": "running", "engine": "Chrono 8", "progress": None,
-                                        "elapsed_s": 0.0, "message": "仿真计算中…"})
     progress({"task": "simulation", "fraction": None, "message": "仿真计算中…"})
     theory = theory_dir(session, fingerprint)
     command = [sys.executable, str(CHRONO_SOLVER), "--trajectory", str(theory / "trajectory.txt"),
                "--rates", str(theory / RATES_FILE), "--out", str(out)]
-    engine, message = "Chrono 8", "仿真完成"
     try:
         completed = subprocess.run(command, capture_output=True, text=True, timeout=CHRONO_TIMEOUT_S)
-        lines = completed.stdout.splitlines()
-        summary = [line for line in lines if line.startswith(CHRONO_SUMMARY_PREFIX)]
-        if completed.returncode != 0 or not out.is_file():
-            tail = (completed.stderr or completed.stdout).strip().splitlines()
-            raise RuntimeError(tail[-1] if tail else f"退出码 {completed.returncode}")
-        if summary:
-            log.info("%s", summary[0])
-        simulation = read_kinematics_csv(out)
-    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as error:
-        log.warning("Chrono 不可用（%s），改用基点法预览", error)
-        engine = "基点法预览"
-        message = "仿真暂时不能用，没有与理论结果比较"
-        simulation = joint_center_table(item.trajectory)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"计算超过 {CHRONO_TIMEOUT_S:g} s 没有结束")
+    if completed.returncode != 0 or not out.is_file():
+        tail = (completed.stderr or completed.stdout).strip().splitlines()
+        raise RuntimeError(tail[-1] if tail else f"退出码 {completed.returncode}")
+    for line in completed.stdout.splitlines():
+        if line.startswith(CHRONO_SUMMARY_PREFIX):
+            log.info("%s", line)
+    simulation = read_kinematics_csv(out)
     theory = theory_table(session, fingerprint)
-    preview = engine != "Chrono 8"
     judgements = []
-    for quantity in () if preview else ("position", "velocity", "acceleration"):    # theory against itself says nothing
+    for quantity in ("position", "velocity", "acceleration"):
         data = three_way_plots.three_way(theory, quantity, POINT, simulation)
         if data is not None and data.simulation is not None:
             judgements.append(data.judgements()["simulation"].as_dict())
     collision = collision_screen(item.trajectory)
     elapsed = time.monotonic() - started
     session.update_progress(fingerprint=fingerprint,
-                            simulation={"state": "done", "engine": engine, "progress": 1.0, "elapsed_s": elapsed,
-                                        "message": message, "judgements": judgements, "collision": collision,
-                                        "preview": preview})
-    session.event("simulation", engine=engine, elapsed_s=round(elapsed, 2), collision=collision["ok"],
-                  passed=None if preview else all(j["passed"] for j in judgements))
+                            simulation={"state": "done", "engine": "Chrono 8", "progress": 1.0, "elapsed_s": elapsed,
+                                        "message": "仿真完成", "judgements": judgements, "collision": collision})
+    session.event("simulation", engine="Chrono 8", elapsed_s=round(elapsed, 2), collision=collision["ok"],
+                  passed=all(j["passed"] for j in judgements))
     if collision["ok"]:
         session.complete_step("simulation", fingerprint)
-    progress({"task": "simulation", "fraction": 1.0, "message": message})
+    progress({"task": "simulation", "fraction": 1.0, "message": "仿真完成"})
 
 
 def simulation_table(session: Session, fingerprint: Optional[str] = None) -> Optional[KinematicsTable]:
@@ -523,7 +533,7 @@ def curves(theory: KinematicsTable, simulation: Optional[KinematicsTable] = None
             entry["error_meas"] = _list(data.error(data.measured[0])[index], 9)
             threshold = tolerance.measured_threshold(quantity, peak)
             entry["statistic_meas"] = threshold.statistic
-            if tolerance.measured_is_judged(quantity, peak):
+            if data.lags_s[0] is not None and tolerance.measured_is_judged(quantity, peak):
                 entry["threshold_meas"] = threshold.value
         if others:
             extra = three_way_plots.three_way(theory, quantity, POINT, None, others)
@@ -553,7 +563,7 @@ def simulation_series(session: Session) -> Dict[str, object]:
     item = planned(session)
     simulation = simulation_table(session)
     if simulation is None:
-        simulation = joint_center_table(item.trajectory)
+        raise ValueError("还没有仿真结果")
     return {**trajectory_series(item.trajectory), **curves(theory_table(session), simulation)}
 
 
@@ -588,6 +598,8 @@ def finish_run(session: Session, fingerprint: str, record) -> Dict[str, object]:
             lag_ms = None if lag is None else round(lag * 1000, 1)
         except (OSError, ValueError, RuntimeError) as error:
             message = f"实测数据处理失败：{error}"
+    elif record.outcome == "completed":
+        message = "没有收到实测数据"
     stop = record.stop or {}
     duration = None
     if len(record.send_times) > 1:
@@ -606,6 +618,8 @@ def finish_run(session: Session, fingerprint: str, record) -> Dict[str, object]:
     session.add_run(summary, fingerprint)
     session.event("run_finished", condition=fingerprint, index=summary["index"], outcome=summary["outcome"],
                   reason=record.reason + (f"；{message}" if message else ""), lag_ms=lag_ms)
+    if summary["outcome"] == "completed":
+        session.update_progress(fingerprint=fingerprint, report=None)       # an exported one is about an earlier run
     if completed_runs(session, fingerprint) >= 1:
         session.complete_step("real", fingerprint)
     return summary

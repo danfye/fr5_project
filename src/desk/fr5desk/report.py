@@ -148,9 +148,13 @@ def _sha256(path: Path) -> str:
 
 
 def _measured_rows(result: Dict[str, object]) -> List[Dict[str, object]]:
-    """Measured-vs-theory judgements and the lag (the simulation rows have their own section)."""
+    """Measured-vs-theory judgements and the lag, when one was found (the simulation has its own section)."""
     rows = [row for row in result.get("rows", []) if row.get("source") != "仿真"]
-    return rows + ([dict(result["lag"], quantity="滞后", statistic="lag")] if result.get("lag") else [])
+    return rows + ([dict(result["lag"], quantity="滞后", statistic="lag")] if _aligned(result) else [])
+
+
+def _aligned(result: Dict[str, object]) -> bool:
+    return (result.get("lag") or {}).get("value") is not None
 
 
 def outline(session: Optional[Session], condition: Optional[Dict[str, object]], hand: Optional[Dict[str, object]],
@@ -230,15 +234,12 @@ def render(session: Session, station: Station) -> str:
 
     parts.append("<h2>5 仿真</h2>")
     if simulation.get("state") == "done":
-        if simulation.get("preview"):
-            parts.append(f"<p class='muted'>{_e(simulation.get('message'))}。</p>")
-        else:
-            parts.append("<p>让机械臂的三维模型按同样的关节运动转动，与理论结果比较。误差以理论最大值的百分比表示。</p>")
-            parts.append(_table(["物理量", "比较方法", "误差", "允许误差", "结果"], [
-                [_e(j["label"].removeprefix("仿真")), _e(STATISTICS.get(j["statistic"], j["statistic"])),
-                 f"<td class='num'>{_num(j['value'], 3)} {_e(j['unit'])}</td>",
-                 f"<td class='num'>{_num(j['threshold'], 3)} {_e(j['unit'])}</td>", _verdict(j["passed"])]
-                for j in simulation.get("judgements", [])]))
+        parts.append("<p>让机械臂的三维模型按同样的关节运动转动，与理论结果比较。误差以理论最大值的百分比表示。</p>")
+        parts.append(_table(["物理量", "比较方法", "误差", "允许误差", "结果"], [
+            [_e(j["label"].removeprefix("仿真")), _e(STATISTICS.get(j["statistic"], j["statistic"])),
+             f"<td class='num'>{_num(j['value'], 3)} {_e(j['unit'])}</td>",
+             f"<td class='num'>{_num(j['threshold'], 3)} {_e(j['unit'])}</td>", _verdict(j["passed"])]
+            for j in simulation.get("judgements", [])]))
     else:
         parts.append("<p class='muted'>未完成。</p>")
 
@@ -254,8 +255,9 @@ def render(session: Session, station: Station) -> str:
 
     parts.append("<h2>7 三方对照</h2>")
     if result:
-        parts.append(f"<p>采用第 {result['run']} 次运行的实测数据，已按滞后时间与理论曲线对齐。"
-                     "实测加速度由前后 144 ms 内的实测位置作二次拟合求得。</p>")
+        parts.append(f"<p>采用第 {result['run']} 次运行的实测数据，"
+                     + ("已按滞后时间与理论曲线对齐。" if _aligned(result) else "它与理论曲线的时间没有对上，误差不作判定。")
+                     + "实测加速度由前后 144 ms 内的实测位置作二次拟合求得。</p>")
         rows = []
         for r in _measured_rows(result):
             judged = r["passed"] is not None
@@ -265,7 +267,8 @@ def render(session: Session, station: Station) -> str:
                          f"<td class='num'>{_num(r['value'], 3)} {_e(r['unit'])}</td>",
                          f"<td class='num'>{threshold}</td>", _verdict(r["passed"]) if judged else "不作判定"])
         parts.append(_table(["物理量", "比较方法", "误差", "允许误差", "结果"], rows))
-        parts.extend(f"<p class='muted note'>{_e(r['note'])}。</p>" for r in result["rows"] if r["passed"] is None)
+        parts.extend(f"<p class='muted note'>{_e(r['note'])}。</p>" for r in result["rows"]
+                     if r["passed"] is None and _aligned(result))
         figures = [(figure["title"], session.directory / figure["png"].removeprefix("/files/"))
                    for figure in result.get("figures", [])]
         figures = [(title, path) for title, path in figures if path.is_file()]

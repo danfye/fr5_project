@@ -9,10 +9,13 @@ Layout (UI spec §8)::
 
 Every student action is appended to ``events`` with a timestamp; nothing is deleted when the
 condition changes (the old fingerprint's folder stays and the steps are marked for redo).
+A session the software left unfinished can be opened again (:meth:`Session.load`,
+:func:`unfinished`): ``session.json`` always holds everything up to the last action.
 """
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from datetime import datetime
@@ -20,7 +23,10 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 SCHEMA = "fr5desk.session/1"
+EXPERIMENT = "e2"
 STEP_KEYS = ("prepare", "condition", "handcalc", "theory", "simulation", "real", "compare", "report")
+
+log = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -68,7 +74,6 @@ class Session:
             "started_at": now.isoformat(timespec="seconds"),
             "software_commit": commit,
             "steps": {key: {"state": "pending", "completed_at": None} for key in STEP_KEYS},
-            "current_step": "prepare",
             "conditions": [],
             "current_condition": None,
             "progress": {},
@@ -77,6 +82,21 @@ class Session:
         session = cls(directory, data)
         session.event("session_started", group=str(group), students=len(students))
         return session
+
+    @classmethod
+    def load(cls, directory: Path) -> "Session":
+        """The session in ``directory`` as its last action left it; ValueError when its file cannot be used."""
+        try:
+            data = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise ValueError(f"{directory.name}/session.json 读不出来：{error}")
+        kinds = {"group": str, "students": list, "started_at": str, "steps": dict, "conditions": list,
+                 "progress": dict, "events": list}
+        if not isinstance(data, dict) or data.get("schema") != SCHEMA or data.get("experiment") != EXPERIMENT \
+                or not all(isinstance(data.get(key), kind) for key, kind in kinds.items()) \
+                or data.get("current_condition") not in (None, *data["conditions"]):
+            raise ValueError(f"{directory.name}/session.json 的内容不完整")
+        return cls(directory, data)
 
     @property
     def id(self) -> str:
@@ -97,6 +117,14 @@ class Session:
 
     def _save(self) -> None:
         write_json(self.directory / "session.json", self.data)
+
+    def enter_step(self, key: str) -> None:
+        self.event("step", step=key)
+
+    def last_step(self) -> str:
+        """The step the student was on (the first until another one was entered)."""
+        steps = [event.get("step") for event in self.data["events"] if event.get("type") == "step"]
+        return steps[-1] if steps and steps[-1] in STEP_KEYS else STEP_KEYS[0]
 
     # Step completion log; gating reads the per-condition results through progress().
     def complete_step(self, key: str, fingerprint: Optional[str] = None) -> None:
@@ -178,3 +206,20 @@ class Session:
             "events": len(self.data["events"]),
             "dir": str(self.directory),
         }
+
+
+def unfinished(sessions_root: Path) -> Optional[Session]:
+    """The latest session anything was done in, when it has no report for its condition yet.
+
+    One without quiz answers is passed over: somebody typed the numbers after a crash and holds nothing.
+    An earlier one than that is never offered; it would not be 「上次」.
+    """
+    for directory in sorted((path.parent for path in Path(sessions_root).glob("*/*/session.json")), reverse=True):
+        try:
+            session = Session.load(directory)
+            if session.data.get("quiz"):
+                return None if session.progress().get("report") else session
+        except Exception as error:      # whatever is wrong with the file, the software has to start
+            log.warning("上次的实验不能继续：%s", error)
+            return None
+    return None

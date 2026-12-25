@@ -41,6 +41,7 @@ class Inputs:
     completed_runs: int = 0
     runs_required: int = 1
     analysis_done: bool = False
+    analysis_overtaken: bool = False             # an analysis is saved, but for another run than the one to compare
     report_done: bool = False
     moving: bool = False
     maintenance: bool = False
@@ -75,7 +76,7 @@ def _specific_reason(key: str, inputs: Inputs) -> Optional[str]:
     if key == "compare" and inputs.completed_runs < inputs.runs_required:
         return f"还差 {inputs.runs_required - inputs.completed_runs} 次完整的实机运行"
     if key == "report" and not inputs.analysis_done:
-        return "请填写误差分析"
+        return "实测数据换过了，请检查误差分析并重新保存" if inputs.analysis_overtaken else "请填写误差分析"
     return None
 
 

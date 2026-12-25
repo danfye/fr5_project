@@ -1,7 +1,7 @@
 // Maintenance mode (spec §9), for the teacher: 参数设置 (station.toml) and 诊断. The step rail is
 // hidden and an amber bar marks the mode; leaving it reloads the station file on the backend.
 
-import { h, clear, button, busy, banner, chip, table, toast, section } from "./ui.js";
+import { h, clear, button, busy, banner, chip, parseNumber, table, toast, section } from "./ui.js";
 import * as link from "./link.js";
 
 const PAGES = [["station", "参数设置"], ["diagnostics", "诊断"]];
@@ -103,7 +103,7 @@ export class MaintenanceView {
     }
     const input = h("input.input", { type: "text", value: value ?? "", inputmode: f.type === "number" ? "decimal" : undefined, spellcheck: "false", autocomplete: "off" });
     input.addEventListener("input", () => {
-      this.values[f.key] = f.type === "number" ? (input.value.trim() === "" ? null : Number(input.value)) : input.value;
+      this.values[f.key] = f.type === "number" ? (input.value.trim() === "" ? null : parseNumber(input.value)) : input.value;
       const v = this.values[f.key];
       const bad = f.type === "number" && (v === null || Number.isNaN(v) || (f.min != null && v < f.min) || (f.max != null && v > f.max));
       input.closest(".field").classList.toggle("is-invalid", bad);

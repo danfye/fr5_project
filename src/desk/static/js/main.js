@@ -3,7 +3,7 @@
 
 import * as link from "./link.js";
 import { Link, sent, hasToken } from "./link.js";
-import { h, icon, mark, clear, toast, modal, button, isUserStop } from "./ui.js";
+import { h, icon, mark, clear, toast, modal, busy, button, isUserStop } from "./ui.js";
 import { StatusBar } from "./statusbar.js";
 import { Rail } from "./rail.js";
 import { Scene3D } from "./scene.js";
@@ -442,7 +442,8 @@ class App {
       replacing ? null : h("div.start-brand", mark(44), h("div", h("div.start-name", snap.app?.name), h("div.start-sub", snap.app?.subtitle))),
       replacing ? null : h("div.start-exp", "实验二　运动学"),
       h("label.field", h("span.field-label", "学号"), students, h("span.field-hint", "多人一组时每行填一个")),
-      replacing ? h("p.note", "当前实验会结束，已完成的数据会保留。") : null);
+      replacing ? h("p.note", "当前实验会结束，已完成的数据会保留。") : null,
+      !replacing && snap.resume ? this.resumeRow(snap.resume) : null);
     return modal({
       title: replacing ? "开始新实验" : "",
       body,
@@ -468,6 +469,14 @@ class App {
         },
       ],
     });
+  }
+
+  /** In the first dialog: the experiment the software was closed in the middle of. */
+  resumeRow(resume) {
+    const [, month, day, time] = /^\d+-(\d+)-(\d+)T(\d+:\d+)/.exec(resume.started_at) || [];
+    const again = button("继续上次实验", { kind: "secondary" });
+    again.addEventListener("click", () => busy(again, () => this.post("/api/session/resume", {})));
+    return h("div.start-resume", h("span", `上次的实验没有做完（${Number(month)} 月 ${Number(day)} 日 ${time} 开始）`), again);
   }
 
   enterMaintenance() {

@@ -4,6 +4,8 @@ Runs in any interpreter: gating and records need only the standard library, the 
 fr5lab (numpy) like the rest of tests/.
 """
 
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -122,11 +124,12 @@ class FingerprintTest(unittest.TestCase):
             condition_b = session.fingerprint
             kinematics.run_theory(session)
 
-            def switch_then_fail(*args, **kwargs):
+            def switch_then_solve(command, **options):
                 kinematics.set_condition(session, {"preset": "A"})
-                raise OSError("Chrono not started (test)")
+                shutil.copy(kinematics.theory_dir(session, condition_b) / kinematics.THEORY_CSV, command[-1])
+                return subprocess.CompletedProcess(command, 0, "", "")
 
-            with mock.patch.object(kinematics.subprocess, "run", switch_then_fail):
+            with mock.patch.object(kinematics.subprocess, "run", switch_then_solve):
                 kinematics.run_simulation(session, condition_b, lambda data: None)
             self.assertEqual(session.fingerprint, condition_a)
             self.assertIsNone(session.progress(condition_a).get("simulation"))

@@ -363,11 +363,15 @@ export function field({ label, unit, hint, value, type = "number", step, min, ma
   return { node, input };
 }
 
+/**
+ * A typed number, or NaN. A Chinese input method may give full-width characters, 。 for the point
+ * and − for the minus; commas are only taken between groups of three digits (1,234.5).
+ */
+const NUMBER = /^[+-]?([1-9]\d{0,2}(,\d{3})+|\d+)?(\.\d*)?(e[+-]?\d+)?$/i;
 export function parseNumber(text) {
-  if (text === null || text === undefined) return NaN;
-  const clean = String(text).trim().replace("−", "-").replace("，", ".").replace(",", ".");
-  if (clean === "" || clean === "-" || clean === ".") return NaN;
-  return Number(clean);
+  const clean = String(text ?? "").normalize("NFKC").trim().replace("\u2212", "-").replace("\u3002", ".");
+  if (!NUMBER.test(clean) || !/^[+-]?\.?\d/.test(clean)) return NaN;
+  return Number(clean.replaceAll(",", ""));
 }
 
 export function segmented(options, value, onChange, { size } = {}) {
