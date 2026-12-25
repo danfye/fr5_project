@@ -87,12 +87,13 @@ class DeskApp:
         self._tasks: List[asyncio.Task] = []
         self.arm_at_rest = True         # what closing the motion layer found; the backend's exit code
         self._transports: Dict[web.WebSocketResponse, object] = {}
-        # The call for the emergency stop that is due: "alert" (the arm may be moving), "estop_first" (it may
-        # still start) or None; whether the page said it shows it, the calls left to the shell and since when
-        # the page has owed an answer; and an answer that came before the call was noticed here.
-        self._alert: Optional[str] = None
-        self._alert_shown, self._alert_told, self._alert_since = False, set(), 0.0
-        self._alert_early: object = None
+        # Calls for the emergency stop, "alert" (the arm may be moving) and "estop_first" (it may still start):
+        # the one the page says is on its screen (or None), since when one is due that it does not show,
+        # when one was due last, and the calls left to the shell.
+        self.page_shows: object = None
+        self._alert_owed: Optional[float] = None
+        self._alert_due_at = 0.0
+        self._alert_told: set = set()
 
     # --- messages and pushes -------------------------------------------------------------------
 
@@ -343,28 +344,22 @@ class DeskApp:
         """Leave a call for the emergency stop to the shell when the page does not show it: it may hang."""
         now = time.monotonic()
         call = next((name for name in ("alert", "estop_first") if stop and stop[name]), None)
-        early, self._alert_early = self._alert_early, None
-        if call != self._alert:         # the page has to show each of them
-            if self._alert is None or self._alert_shown:    # one that is owed keeps its time, or changing calls never end
-                self._alert_told, self._alert_since = set(), now
-            self._alert, self._alert_shown = call, call == early
-        if call and not self._alert_shown and call not in self._alert_told \
-                and now - self._alert_since >= ALERT_SHOWN_WITHIN_S:
-            self._alert_told.add(call)
-            if self.shell_send is not None:
-                self.shell_send({"type": "alert"})
-
-    def alert_shown(self, call: object) -> None:
-        """The page shows ``call``; it may have heard of it before the next look at the stop."""
-        if call == self._alert:
-            self._alert_shown = True
-        else:
-            self._alert_early = call
+        if call is not None:
+            self._alert_due_at = now
+        over = stop is None or now - self._alert_due_at >= ALERT_SHOWN_WITHIN_S     # a short break is no end
+        if (over if call is None else call == self.page_shows):
+            self._alert_owed, self._alert_told = None, set()
+        elif call is not None:
+            if self._alert_owed is None:
+                self._alert_owed = now
+            if call not in self._alert_told and now - self._alert_owed >= ALERT_SHOWN_WITHIN_S:
+                self._alert_told.add(call)
+                if self.shell_send is not None:
+                    self.shell_send({"type": "alert"})
 
     def control_page_gone(self) -> None:
         """What it showed is gone with it: the shell takes over unless another page does."""
-        self._alert_shown, self._alert_told, self._alert_since = False, set(), time.monotonic()
-        self._alert_early = None
+        self.page_shows, self._alert_owed, self._alert_told = None, None, set()
 
     async def _alert_loop(self) -> None:
         """Notices a stop that is overdue, with or without a page; on its own, so that no slow page delays it."""
@@ -960,7 +955,7 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
             if kind == "beat":
                 desk.motion.page_beat()
             elif kind == "alert_shown":
-                desk.alert_shown(message.get("call"))
+                desk.page_shows = message.get("call")
             elif kind == "hold":
                 down = bool((message.get("data") or message).get("down"))
                 desk.motion.hold(down)

@@ -145,6 +145,7 @@ class DeskHoldButtonTest(unittest.TestCase):
         harness.virtual_arm.stop_default = "ok"
         page.wait("!document.querySelector('.stop-alert')", 3)
         self.assertFalse(harness.get("/api/state")["status"]["moving"])
+        page.wait("window.fr5desk.sent.filter(m => m.type === 'alert_shown').at(-1).call === null", 1)      # it is gone
 
     def test_a_page_that_hangs_leaves_the_call_to_the_window(self):
         """The heartbeat stops, the arm does not, and the page cannot say so."""

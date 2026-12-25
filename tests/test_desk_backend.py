@@ -4,6 +4,7 @@ The process is the real ``fr5desk.backend``; a small wrapper lets it hold the ru
 virtual controller listens on the controller's own ports at a loopback address of its own.
 """
 
+import itertools
 import json
 import os
 import random
@@ -12,8 +13,10 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -154,6 +157,36 @@ class BackendProcessTest(unittest.TestCase):
 
 
 @unittest.skipIf(RobotStatePkg is None or aiohttp is None, "needs the vendor SDK and aiohttp (fr5-local)")
+class AlertOrderTest(unittest.TestCase):
+    def test_a_call_that_no_page_shows_always_reaches_the_shell(self):
+        """Every order of calls in steps of 0.1 s, with a page that shows them a step later and hangs at some point."""
+        from fr5desk import api
+
+        clock, calls = types.SimpleNamespace(now=0.0), (None, "alert", "estop_first")
+        with mock.patch.object(api, "time", types.SimpleNamespace(monotonic=lambda: clock.now)):
+            for order in itertools.product(calls, repeat=6):
+                for hangs_at in range(7):
+                    for last in calls[1:]:
+                        self.assertTrue(self.told(api, clock, [*order, *[last] * 6], hangs_at), (order, hangs_at, last))
+
+    @staticmethod
+    def told(api, clock, order, hangs_at) -> bool:
+        sent = []
+        desk = types.SimpleNamespace(shell_send=sent.append)
+        api.DeskApp.control_page_gone(desk)
+        desk._alert_due_at = clock.now = 100.0
+        on_screen = None
+        for step, call in enumerate(order):
+            clock.now += 0.1
+            if on_screen == call:
+                sent.clear()        # whatever was told before, the page shows what matters now
+            api.DeskApp._check_alert(desk, {name: name == call for name in ("alert", "estop_first")})
+            if step < hangs_at:
+                on_screen = desk.page_shows = call
+        return on_screen == order[-1] or bool(sent)
+
+
+@unittest.skipIf(RobotStatePkg is None or aiohttp is None, "needs the vendor SDK and aiohttp (fr5-local)")
 class AlertTest(unittest.TestCase):
     """The shell is asked to call for the emergency stop when no page says that it does."""
 
@@ -180,9 +213,10 @@ class AlertTest(unittest.TestCase):
 
         self.assertEqual(look(checking, 0.6), 0)
         self.assertEqual(look(alert, 0.3), 0)
-        desk.alert_shown("alert")
+        desk.page_shows = "alert"
         self.assertEqual(look(alert, 0.4), 0)
-        self.assertEqual(look(None, 0.05), 0)       # over; the next alert needs its own answer
+        desk.page_shows = None
+        self.assertEqual(look(None, 0.05), 0)       # over; the next alert has to be shown too
         self.assertEqual(look(alert, 0.3), 0)
         self.assertEqual(look(alert, 0.4), 1)
         self.assertEqual(look(alert, 0.5), 1)
@@ -190,44 +224,36 @@ class AlertTest(unittest.TestCase):
 
         self.lines.clear()
         look(None, 0.05)
-        look(alert, 0.05)
-        desk.alert_shown("alert")
+        desk.page_shows = "alert"                   # the page may hear of it before this look
         self.assertEqual(look(alert, 0.5), 0)
         desk.control_page_gone()                    # and what it showed with it
         self.assertEqual(look(alert, 0.3), 0)
         self.assertEqual(look(alert, 0.3), 1)
 
-        # An arm that may still start: the same, and what was shown for one call does not count for the other.
+        # An arm that may still start: the same, and what is shown for one call does not count for the other.
         self.lines.clear()
         look(None, 0.05)
-        look(estop_first, 0.05)
-        desk.alert_shown("estop_first")
+        desk.page_shows = "estop_first"
         self.assertEqual(look(estop_first, 0.5), 0)
-        look(alert, 0.05)
-        desk.alert_shown("estop_first")
         self.assertEqual(look(alert, 0.3), 0)
         self.assertEqual(look(alert, 0.3), 1)
+        desk.page_shows = "alert"
         self.assertEqual(look(estop_first, 0.6), 2)
 
-        # The page hears of a call from another loop: its answer may come before the next look here.
+        # A page that hangs, and data that stutter or an arm at the edge of standing.
+        self.lines.clear()
+        desk.page_shows = None
+        look(None, 0.05)
+        for _ in range(3):
+            look(alert, 0.3)
+            look(checking, 0.1)
+        self.assertGreater(len(self.lines), 0)
+        # Two short calls far apart leave the page its time.
         self.lines.clear()
         look(None, 0.05)
-        desk.alert_shown("alert")
-        self.assertEqual(look(alert, 0.6), 0)
-        desk.alert_shown("estop_first")
-        self.assertEqual(look(estop_first, 0.6), 0)
-        look(None, 0.05)
-        desk.alert_shown("alert")                   # late, for a call that is over
-        look(None, 0.05)
-        self.assertEqual(look(alert, 0.6), 1)
-
-        # Calls that take turns before the page has shown one.
-        self.lines.clear()
-        look(None, 0.05)
-        for turn in range(3):
-            look(alert, 0.1)
-            look(estop_first, 0.1)
-        self.assertEqual(len(self.lines), 2)        # one for each, and not again
+        look(alert, 0.1)
+        look(checking, 0.5)
+        self.assertEqual(look(alert, 0.3), 0)
 
     def test_a_page_that_stops_reading_is_cut_off_and_delays_nobody(self):
         """A page only watching stops taking data: the other one goes on getting its own, the alert its look."""

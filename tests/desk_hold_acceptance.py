@@ -40,10 +40,12 @@ import asyncio
 import csv
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
 import sys
+import termios
 import threading
 import time
 from pathlib import Path
@@ -103,11 +105,19 @@ def go_on(summary: dict) -> None:
 
 
 def ask(joints, target) -> None:
-    """Whoever stands at the emergency stop looks at the way before the first motion; no Enter, no motion."""
+    """Whoever stands at the emergency stop looks at the way before the first motion."""
+    if joints is None:
+        raise RuntimeError("no live data")
     print("第一次运动（从当前位置直接移到目标，J1–J6，°）：", flush=True)
     for name, pose in (("当前", joints), ("目标", target)):
         print(f"  {name}  " + "  ".join(f"{value:8.2f}" for value in pose), flush=True)
-    print("确认途中没有障碍物、有人守在急停旁，然后按回车开始：", flush=True)
+    if sys.stdin.isatty():
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)        # an Enter typed ahead is no answer
+    print("确认途中没有障碍物、有人守在急停旁，然后按一次回车。按下后几秒内开始运动：", flush=True)
+
+
+def answer() -> None:
+    """No Enter, no motion."""
     if not sys.stdin.readline():
         raise RuntimeError("nobody confirmed the first motion")
 
@@ -190,6 +200,7 @@ class Backend:
 class Driver:
     def __init__(self, backend: Backend, client: aiohttp.ClientSession):
         self.backend, self.client = backend, client
+        self.asked = False      # before the first motion
         self.ws = None
         self.page_beats = True
 
@@ -337,6 +348,13 @@ async def start_session(driver: Driver) -> None:
 
 
 async def ready_arm(driver: Driver) -> None:
+    if not driver.asked:
+        state = await driver.state()
+        ask(state["status"]["q_deg"], state["condition"]["start_deg"])
+        while not select.select([sys.stdin], [], [], 0)[0]:     # not on a thread: Ctrl+C has to end it
+            await asyncio.sleep(0.1)
+        answer()
+        driver.asked = True
     state = await driver.post("/api/e2/real/prepare")
     real = state["real"]
     if real["needs_enable"] or real["needs_auto"]:
@@ -467,6 +485,9 @@ def second_connection(args, out: Path, summary: dict) -> None:
             raise RuntimeError("arm not ready: " + "；".join(reasons))
         joints = [float(value) for value in frame.pkg.jt_cur_pos]
         ask(joints, [joints[0] + SECOND_CONNECTION_MOVE_DEG, *joints[1:]])
+        answer()
+        if far_from(robot_arm.latest_frame(reader).value("jt_cur_pos"), joints):
+            raise RuntimeError("the arm was moved after its way was printed")
         try:
             robot_arm.check(first.RobotEnable(1), "RobotEnable(1)")
             if not robot_arm.wait_enable_state(reader, 1, 5.0):
@@ -571,10 +592,8 @@ async def backend_scenarios(args, wanted, out: Path, summary: dict) -> None:
         async with aiohttp.ClientSession() as client:
             driver = Driver(backend, client)
             await start_session(driver)
-            state = await driver.state()
-            session_dir = Path(state["session"]["dir"])
+            session_dir = Path((await driver.state())["session"]["dir"])
             summary["session"] = str(session_dir)
-            await asyncio.to_thread(ask, state["status"]["q_deg"], presets.START_DEG)
             if "start_release" in wanted:
                 await driver.condition("A")
                 await ready_arm(driver)
@@ -669,7 +688,6 @@ async def backend_kill(args, out: Path, summary: dict) -> None:
         async with aiohttp.ClientSession() as client:
             driver = Driver(backend, client)
             await start_session(driver)
-            await asyncio.to_thread(ask, (await driver.state())["status"]["q_deg"], presets.START_DEG)
             await driver.condition("B", duration_s=6.0)
             await ready_arm(driver)
 

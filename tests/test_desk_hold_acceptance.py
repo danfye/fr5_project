@@ -6,6 +6,7 @@ import csv
 import importlib.util
 import io
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -102,25 +103,58 @@ class StopProblemsTest(unittest.TestCase):
 @unittest.skipUnless(READY, "needs the vendor SDK and aiohttp (fr5-local)")
 class BeforeTheFirstMotionTest(unittest.TestCase):
     def test_the_way_is_printed_and_nothing_moves_without_an_answer(self):
-        for answer in ("\n", ""):
-            printed = io.StringIO()
-            with self.subTest(answer), mock.patch("sys.stdin", io.StringIO(answer)), contextlib.redirect_stdout(printed):
-                if answer:
-                    acceptance.ask([6.5, 0, 0, 0, 0, 0], [-3.5, 0, 0, 0, 0, 0])
-                else:
-                    self.assertRaises(RuntimeError, acceptance.ask, [6.5] * 6, [0.0] * 6)
-            self.assertIn("6.50", printed.getvalue())
+        """A closed input is no answer, and neither is one typed ahead at a terminal."""
+        for sent, posts in ((b"\n", ["prepare"]), (b"", [])):
+            with self.subTest(sent):
+                driver, printed = mock.Mock(asked=False), io.StringIO()
+                driver.state = mock.AsyncMock(return_value={"status": {"q_deg": [6.5] * 6}, "condition": {"start_deg": [1.25] * 6}})
+                driver.post = mock.AsyncMock(return_value={"real": {"needs_enable": False, "needs_auto": False,
+                                                                    "preflight": [], "reasons": []}})
+                reading, writing = os.pipe()
+                os.write(writing, sent)
+                os.close(writing)
+                with open(reading) as stdin, mock.patch("sys.stdin", stdin), contextlib.redirect_stdout(printed):
+                    if posts:
+                        asyncio.run(acceptance.ready_arm(driver))
+                    else:
+                        self.assertRaises(RuntimeError, asyncio.run, acceptance.ready_arm(driver))
+                self.assertRegex(printed.getvalue(), r"(?s)当前 +6\.50.*目标 +1\.25")
+                self.assertEqual([call.args[0].rsplit("/", 1)[1] for call in driver.post.await_args_list], posts)
+        self.assertRaises(RuntimeError, acceptance.ask, None, [0.0] * 6)
+
+    def test_an_enter_typed_ahead_is_no_answer(self):
+        import pty
+
+        ours, theirs = pty.openpty()
+        self.addCleanup(os.close, ours)
+        os.write(ours, b"\n\n")
+        with open(theirs) as stdin, mock.patch("sys.stdin", stdin), contextlib.redirect_stdout(io.StringIO()):
+            acceptance.ask([0.0] * 6, [1.0] * 6)
+            self.assertFalse(acceptance.select.select([stdin], [], [], 0.2)[0])
+            os.write(ours, b"\n")
+            self.assertTrue(acceptance.select.select([stdin], [], [], 2.0)[0])
+            acceptance.answer()
+
+    def test_an_arm_moved_after_the_question_is_left_alone(self):
+        self.assert_not_enabled("\n", moved_to=[9.0, -59.0, 35.0, -67.0, -85.0, -136.0])
 
     def test_the_second_connection_asks_before_it_enables_the_arm(self):
+        self.assert_not_enabled("")
+
+    def assert_not_enabled(self, typed, moved_to=None):
         arm, reader = mock.Mock(), mock.Mock()
         reader.start.return_value = reader
-        reader.wait_for_frame.return_value.pkg.jt_cur_pos = [6.5, -59.0, 35.0, -67.0, -85.0, -136.0]
+        pose = [6.5, -59.0, 35.0, -67.0, -85.0, -136.0]
+        reader.wait_for_frame.return_value.pkg.jt_cur_pos = pose
+        latest = mock.Mock()
+        latest.value.return_value = moved_to or pose
         args, summary = mock.Mock(station=None), {"results": []}
         with mock.patch.object(acceptance.station_module, "load"), \
                 mock.patch.object(acceptance, "StateReader", return_value=reader), \
                 mock.patch.object(acceptance.robot_arm, "connect", return_value=arm), \
                 mock.patch.object(acceptance.robot_arm, "blocking_reasons", return_value=[]), \
-                mock.patch("sys.stdin", io.StringIO("")), contextlib.redirect_stdout(io.StringIO()):
+                mock.patch.object(acceptance.robot_arm, "latest_frame", return_value=latest), \
+                mock.patch("sys.stdin", io.StringIO(typed)), contextlib.redirect_stdout(io.StringIO()):
             self.assertRaises(RuntimeError, acceptance.second_connection, args, Path("."), summary)
         self.assertEqual([call[0] for call in arm.method_calls], ["CloseRPC", "CloseRPC"])
 

@@ -100,6 +100,7 @@ class App {
         // A new connection may be to a restarted backend whose revision count starts again;
         // the state message that follows hello is the current snapshot either way.
         this.revisionFloor = null;
+        this.stopCall = null;       // and it does not know what this page shows
       },
       // The link comes back as a viewer: `control` renders the page read-only, the header says why.
       rejected: () => (this.readOnly = true),
@@ -237,21 +238,18 @@ class App {
         this.stopNode = h("div.stop-alert", { role: "alertdialog", "aria-label": "机械臂没有停下" },
           h("div.stop-title", "机械臂没有停下"), h("div.stop-title", "请立即按下急停按钮"),
           ...this.stopQuestion("按下急停按钮并确认机械臂不再运动后，请老师点下面的按钮。"));
-        this.tellShown("alert");
       }
       if (this.stopNode) document.body.append(this.stopNode);
     }
     if (this.stopConfirm) this.stopConfirm.disabled = !stop.can_confirm;
     if (this.stopAsk) this.stopAsk.hidden = this.readOnly || !stop.can_confirm;
-    if (this.stopEstop) {
-      if (stop.estop_first && this.stopEstop.hidden) this.tellShown("estop_first");
-      this.stopEstop.hidden = !stop.estop_first;
+    if (this.stopEstop) this.stopEstop.hidden = !stop.estop_first;
+    const call = kind === "alert" ? "alert" : stop?.estop_first ? "estop_first" : null;
+    if (call !== this.stopCall) {
+      this.stopCall = call;
+      // Which call for the emergency stop is on the screen now, or none: the second frame starts after the first was painted.
+      requestAnimationFrame(() => requestAnimationFrame(() => this.ws?.send({ type: "alert_shown", call })));
     }
-  }
-
-  /** Tell the backend that a call for the emergency stop is on the screen: the second frame starts after the first was painted. */
-  tellShown(call) {
-    requestAnimationFrame(() => requestAnimationFrame(() => this.ws?.send({ type: "alert_shown", call })));
   }
 
   /** What a teacher at the arm can say about it; a window that only watches does not ask. */
