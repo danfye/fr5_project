@@ -142,13 +142,14 @@ export class CompareView extends StepView {
     const cell = (r) => (r
       ? h("div.err", { dataset: { state: r.passed === false ? "over" : "ok" } },
         h("span.err-value", measure(r.value, r.unit)),
-        h("span.err-limit", `${r.passed === false ? "超过" : "允许"} ${limit(r.threshold, r.unit)}`))
+        h("span.err-limit", r.passed == null ? "不作判定" : `${r.passed ? "允许" : "超过"} ${limit(r.threshold, r.unit)}`))
       : "—");
     const pick = (source, quantity) => cmp.rows.find((r) => r.source === source && String(r.quantity).replace(source, "") === quantity);
     const rows = QUANTITIES.map((q) => [q.tab, cell(pick("仿真", q.tab)), cell(pick("实测", q.tab))]);
     node.append(section("与理论的误差", {},
       table(["J4", { label: "仿真", num: true }, { label: "实测", num: true }], rows, { cls: "dtable-err" }),
       h("p.note", "百分比以理论最大值为准。实测的速度和加速度取均方根误差，其余取最大误差。"),
+      cmp.rows.filter((r) => r.passed === null).map((r) => h("p.note", `${r.note}。`)),
       cmp.lag?.value != null
         ? cmp.lag.passed === false
           ? banner("warn", `实测比理论滞后 ${num(cmp.lag.value, 0)} ms，超出正常范围`, "这次运行的数据可能有问题，建议重新运行一次。")

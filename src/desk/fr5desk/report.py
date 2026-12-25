@@ -258,12 +258,14 @@ def render(session: Session, station: Station) -> str:
                      "实测加速度由前后 144 ms 内的实测位置作二次拟合求得。</p>")
         rows = []
         for r in _measured_rows(result):
-            threshold = (f"{_num(r['threshold'], 3)} {_e(r['unit'])}" if r["statistic"] != "lag"
+            judged = r["passed"] is not None
+            threshold = ("—" if not judged else f"{_num(r['threshold'], 3)} {_e(r['unit'])}" if r["statistic"] != "lag"
                          else _e(r.get("note") or "0～150 ms"))
             rows.append([_e(r["quantity"]), _e(STATISTICS.get(r["statistic"], r["statistic"])),
                          f"<td class='num'>{_num(r['value'], 3)} {_e(r['unit'])}</td>",
-                         f"<td class='num'>{threshold}</td>", _verdict(r["passed"])])
+                         f"<td class='num'>{threshold}</td>", _verdict(r["passed"]) if judged else "不作判定"])
         parts.append(_table(["物理量", "比较方法", "误差", "允许误差", "结果"], rows))
+        parts.extend(f"<p class='muted note'>{_e(r['note'])}。</p>" for r in result["rows"] if r["passed"] is None)
         figures = [(figure["title"], session.directory / figure["png"].removeprefix("/files/"))
                    for figure in result.get("figures", [])]
         figures = [(title, path) for title, path in figures if path.is_file()]

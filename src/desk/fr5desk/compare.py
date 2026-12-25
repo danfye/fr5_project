@@ -64,7 +64,7 @@ def build(session: Session, index: int) -> Dict[str, object]:
         if lag is None and summary["lag_judgements"]:
             lag = summary["lag_judgements"][0]
     result = {"run": index, "judgements": judgements, "lag": lag, "figures": figures, "rows": rows,
-              "passed": all(item["passed"] for item in judgements) and (lag is None or lag["passed"])}
+              "passed": all(item["passed"] is not False for item in judgements) and (lag is None or lag["passed"])}
     write_json(out / "compare.json", result)
     stored = session.progress(fingerprint).get("compare", {})
     session.update_progress(fingerprint=fingerprint, compare={**result, "analysis": stored.get("analysis", "")})

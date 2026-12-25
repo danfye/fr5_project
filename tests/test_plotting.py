@@ -114,6 +114,18 @@ class ThreeWayTest(unittest.TestCase):
             label = errors.get_legend().get_texts()[0].get_text()
         self.assertRegex(label, r"^实测 max [\d.]+ > 0\.5 超差$")
 
+    def test_a_slow_motion_shows_its_acceleration_error_without_a_verdict(self):
+        slow = joint_center_table(cycloidal_trajectory(START, (15.0, 0, 0, 0, 0, 0), 4.0))
+        with style.paper_rc():
+            data = kinematics.three_way(slow, "acceleration", "J4", slow, [delayed(slow, LAG_S)])
+            self.assertLess(data.theory_peak, 120.0)
+            fig = kinematics.figure(data)
+            errors = next(ax for ax in fig.axes if ax.get_yscale() == "log")
+            labels = [text.get_text() for text in errors.get_legend().get_texts()]
+        self.assertRegex(labels[0], r"^实测 RMS \S+（不作判定）$")
+        black = [line for line in errors.lines if line.get_color() == style.MEASURED_THRESHOLD["color"]]
+        self.assertEqual([line.get_linewidth() for line in black], [style.SIMULATION_THRESHOLD["linewidth"]])
+
     def test_format_value(self):
         self.assertEqual(kinematics.format_value(5.6e-5), "5.6×10⁻⁵")
         self.assertEqual(kinematics.format_value(6.873), "6.87")

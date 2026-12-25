@@ -150,10 +150,12 @@ def format_value(value: float) -> str:
 
 
 def verdict(judgements) -> str:
-    """合格 / 超差, or k/n 合格 for several runs."""
+    """合格 / 超差, or k/n 合格 for several runs; 不作判定 for a motion too slow to judge."""
     judgements = [item for item in judgements if item is not None]
     if not judgements:
         return ""
+    if any(item.passed is None for item in judgements):
+        return "不作判定"
     passed = sum(item.passed for item in judgements)
     if len(judgements) == 1:
         return "合格" if passed else "超差"
@@ -162,7 +164,7 @@ def verdict(judgements) -> str:
 
 def _criterion(threshold: tolerance.Threshold, judgements) -> str:
     """"≤ threshold 合格" after the statistic; ">" for a single run that failed, so the relation holds as printed."""
-    failed = [item for item in judgements if item is not None and not item.passed]
+    failed = [item for item in judgements if item is not None and item.passed is False]
     sign = ">" if len(judgements) == 1 and failed else "≤"
     return f"{sign} {format_value(threshold.value)} {verdict(judgements)}"
 
@@ -213,10 +215,14 @@ def figure(data: ThreeWay, *, time_label: str = "时间 t (s)") -> Figure:
         else:
             level = errors.axhspan(min(values), max(values), zorder=2, color=style.MEASURED_LEVEL["color"],
                                    alpha=0.35, linewidth=0)
-        line = errors.axhline(threshold.value, zorder=2, **style.MEASURED_THRESHOLD)
-        entries.append(((level, line), f"实测 {_STATISTIC_NAMES[threshold.statistic]} {text} "
-                                       f"{_criterion(threshold, judged['measured'])}"))
-        error_values += [run_errors.ravel(), np.array([threshold.value])]
+        statistic = f"实测 {_STATISTIC_NAMES[threshold.statistic]} {text}"
+        error_values.append(run_errors.ravel())
+        if tolerance.measured_is_judged(spec.key, data.theory_peak):
+            line = errors.axhline(threshold.value, zorder=2, **style.MEASURED_THRESHOLD)
+            entries.append(((level, line), f"{statistic} {_criterion(threshold, judged['measured'])}"))
+            error_values.append(np.array([threshold.value]))
+        else:
+            entries.append((level, f"{statistic}（{verdict(judged['measured'])}）"))
     if data.simulation is not None:
         curves.plot(time_s, data.magnitude(data.simulation), label="仿真", zorder=4,
                     markevery=style.markevery(samples, 1), **style.SIMULATION)

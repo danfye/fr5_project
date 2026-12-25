@@ -45,9 +45,9 @@ class TravelRangeTest(unittest.TestCase):
             limits = presets.start_range_deg(base)
             for start in ([low for low, _ in limits], [high for _, high in limits]):
                 with self.subTest(preset=name, start=start):
-                    hint = next(item for item in presets.check(presets.condition(name, start_deg=start)).checks
-                                if item.name == "起始位形范围")
-                    self.assertTrue(hint.ok, hint.message)
+                    check = next(item for item in presets.check(presets.condition(name, start_deg=start)).checks
+                                 if item.name == "起始位形范围")
+                    self.assertTrue(check.ok, check.message)
 
     def test_every_allowed_condition_starts_and_ends_inside(self):
         limits = presets.travel_range_deg(0.0)

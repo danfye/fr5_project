@@ -234,6 +234,10 @@ class DeskApp:
 
     # --- gating --------------------------------------------------------------------------------
 
+    @property
+    def allow_slow(self) -> bool:
+        return bool(self.station.get("motion.allow_slow"))
+
     def gate_inputs(self, status: Optional[Dict[str, object]] = None) -> gating.Inputs:
         status = status or self.status()
         session = self.session
@@ -275,6 +279,12 @@ class DeskApp:
     def steps(self, status: Optional[Dict[str, object]] = None) -> List[Dict[str, object]]:
         return gating.evaluate(self.gate_inputs(status), self.current_step)
 
+    def last_open_step(self, key: str) -> str:
+        """The step itself, or the last one before it that is open under the rules of now."""
+        steps = self.steps()
+        return next((item for item in reversed(gating.KEYS[:gating.KEYS.index(key) + 1])
+                     if gating.unlocked(steps, item)), gating.KEYS[0])
+
     def require(self, key: str) -> None:
         steps = self.steps()
         if not gating.unlocked(steps, key):
@@ -310,7 +320,7 @@ class DeskApp:
             "current_step": self.current_step,
             "steps": steps,
             "prepare": kinematics.prepare_payload(session),
-            **kinematics.presets_payload(),
+            **kinematics.presets_payload(self.allow_slow),
             "condition": condition,
             "handcalc": hand,
             "theory": theory,
@@ -615,7 +625,7 @@ async def condition(request: web.Request) -> web.Response:
     desk.require("condition")
     if desk.busy:
         raise ValueError(f"正在{desk.busy}，完成后再改工况")
-    changed = await asyncio.to_thread(kinematics.set_condition, session, await _body(request))
+    changed = await asyncio.to_thread(kinematics.set_condition, session, await _body(request), desk.allow_slow)
     if changed:
         await desk.release_arm()
     stored = kinematics.condition_payload(session)
@@ -825,7 +835,10 @@ async def maintenance_exit(request: web.Request) -> web.Response:
         desk.motion = desk.motion_factory(reloaded)
         desk.motion.start()
         desk.real = dict(REAL_IDLE)
+        if desk.session is not None and desk.session.fingerprint:
+            await asyncio.to_thread(kinematics.recheck_condition, desk.session, desk.allow_slow)
     desk.maintenance = False
+    desk.current_step = desk.last_open_step(desk.current_step)
     if desk.session is not None:
         desk.session.event("maintenance_exit")
     desk.note("退出维护模式")

@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -31,6 +32,14 @@ class ToleranceTest(unittest.TestCase):
         self.assertEqual(velocity.threshold, 5.0)
         self.assertFalse(acceleration.passed)
         self.assertEqual(acceleration.unit, "%")
+
+    def test_an_acceleration_too_small_for_its_noise_is_not_judged(self):
+        slow = tolerance.judge_measured("acceleration", np.full(10, 11.0), 78.0)
+        self.assertIsNone(slow.passed)
+        self.assertAlmostEqual(slow.value, 100 * 11.0 / 78.0)
+        self.assertEqual(slow.note, "动作较慢，加速度不作判定")
+        self.assertTrue(tolerance.judge_measured("acceleration", np.full(10, 11.0), 120.0).passed)
+        self.assertIsNotNone(tolerance.judge_measured("velocity", np.full(10, 1.0), 40.0).passed)
 
     def test_thresholds_in_quantity_units(self):
         self.assertEqual(tolerance.measured_threshold("position", 151.0).value, 0.5)
@@ -64,7 +73,7 @@ class PresetTest(unittest.TestCase):
 
     def test_condition_b_moves_j2_and_j3_together(self):
         item = presets.condition("B")
-        self.assertEqual(item.delta_deg, (0.0, -15.0, 15.0, 0.0, 0.0, 0.0))
+        self.assertEqual(item.delta_deg, (0.0, -15.0, 10.0, 0.0, 0.0, 0.0))     # unequal, so that the forearm turns
         self.assertEqual(item.duration_s, 2.0)            # 3 s left the measured acceleration in the noise (2026-12-20)
         self.assertEqual(item.start_deg, presets.START_DEG)
 
@@ -81,7 +90,8 @@ class PresetTest(unittest.TestCase):
             presets.condition("C")
 
     def test_too_fast_or_outside_limits_is_blocked(self):
-        fast = presets.check(presets.condition("A", amplitudes_deg=[30], duration_s=0.5))
+        with mock.patch.object(presets.robot_config, "MAX_SERVO_RATE_DEG_S", 30.0):
+            fast = presets.check(presets.condition("A", amplitudes_deg=[30], duration_s=1.5))
         self.assertFalse(fast.ok)
         self.assertIn("伺服步进", [check.name for check in fast.checks if not check.ok])
         self.assertIn("请加长时长或减小转角", fast.checks[-1].message)
@@ -91,16 +101,68 @@ class PresetTest(unittest.TestCase):
         self.assertFalse(outside.ok)
         self.assertIn("软限位", [check.name for check in outside.checks if not check.ok])
         self.assertIn("J1 终止角度 185°，机械臂只能到", outside.checks[-1].message)
-        self.assertEqual(presets.check(presets.condition("A", duration_s=0)).checks[-1].message, "时长必须大于 0")
 
-    def test_ranges_are_hints_only(self):
-        planned = presets.check(presets.condition("A", amplitudes_deg=[3.0]))
-        self.assertTrue(planned.ok)
-        self.assertEqual([c.message for c in planned.checks if not c.ok], ["J1 转角 3°，建议 5°～30°"])
+    def refused(self, *args, **kwargs):
+        """The messages of a refused condition."""
+        planned = presets.check(presets.condition(*args, **kwargs))
+        self.assertFalse(planned.ok)
+        return [check.message for check in planned.checks if not check.ok]
+
+    def test_parameters_outside_the_ranges_are_refused_with_the_allowed_values(self):
+        self.assertEqual(self.refused("A", amplitudes_deg=[3.0]), ["J1 转角 3°，允许 5°～30°"])
+        self.assertEqual(self.refused("A", amplitudes_deg=[31.0]), ["J1 转角 31°，允许 5°～30°"])
+        self.assertEqual(self.refused("A", duration_s=1.4), ["时长 1.4 s，允许 1.5～4 s"])
+        self.assertEqual(self.refused("A", duration_s=4.1), ["时长 4.1 s，允许 1.5～4 s"])
+        start = list(presets.START_DEG)
+        start[0] = 150.0
+        self.assertEqual(self.refused("A", start_deg=start), ["J1 起始角度 150°，允许 −13.4°～26.5°"])
         start = [value + 25 * (joint == 1) for joint, value in enumerate(presets.START_DEG)]
-        planned = presets.check(presets.condition("B", amplitudes_deg=[40.0, 15.0], duration_s=8.0, start_deg=start))
-        self.assertEqual([c.message for c in planned.checks if not c.ok],
-                         ["J2 转角 40°，建议 5°～30°", "时长 8 s，建议 1.5～6 s", "J2 起始角度 −34.43°，建议 −79.4°～−39.5°"])
+        self.assertEqual(self.refused("B", amplitudes_deg=[40.0, 15.0], duration_s=1.0, start_deg=start),
+                         ["J2 转角 40°，允许 5°～30°", "时长 1 s，允许 1.5～4 s", "J2 起始角度 −34.43°，允许 −79.4°～−39.5°"])
+        self.assertEqual(self.refused("A", duration_s=0), ["时长 0 s，允许 1.5～4 s"])
+        # Nothing is computed for such a value: 1500 s used to take minutes.
+        with mock.patch.object(presets, "cycloidal_trajectory", side_effect=AssertionError("built")):
+            self.assertEqual(self.refused("B", duration_s=1500), ["时长 1500 s，允许 1.5～4 s"])
+
+    def test_a_motion_whose_acceleration_drowns_in_the_noise_is_refused(self):
+        slow = "动作太慢，加速度测不准，这组参数的时长最长 {:g} s"
+        self.assertEqual(self.refused("A", amplitudes_deg=[5.0]), [slow.format(1.6)])
+        self.assertEqual(self.refused("A", amplitudes_deg=[30.0], duration_s=6.0),
+                         ["时长 6 s，允许 1.5～4 s"])
+        self.assertEqual(self.refused("B", duration_s=3.0), [slow.format(2.7)])
+        self.assertEqual(self.refused("B", amplitudes_deg=[5.0, 5.0], duration_s=1.5), ["转角太小，加速度测不准，请加大 J2 转角"])
+        self.assertTrue(presets.check(presets.condition("B", amplitudes_deg=[10.0, 5.0], duration_s=1.5)).ok)
+
+    def test_the_longest_duration_shown_is_accepted_and_the_next_one_is_not(self):
+        random = np.random.default_rng(20261225)
+        shown = 0
+        for _ in range(25):
+            name = str(random.choice(list(presets.PRESETS)))
+            base = presets.PRESETS[name]
+            amplitudes = np.round(random.uniform(*presets.AMPLITUDE_RANGE_DEG, len(base.moving_joints)), 1)
+            start = [round(random.uniform(low, high), 1) for low, high in presets.start_range_deg(base)]
+            longest = presets.longest_duration_s(presets.condition(name, amplitudes, 2.0, start).trajectory(), 2.0)
+            if not presets.DURATION_RANGE_S[0] <= longest < presets.DURATION_RANGE_S[1]:
+                continue
+            shown += 1
+            with self.subTest(preset=name, amplitudes=list(amplitudes), start=start, longest=longest):
+                def acceleration(duration):
+                    checks = presets.check(presets.condition(name, amplitudes, duration, start)).checks
+                    return next((check.ok for check in checks if check.name == "加速度大小"), None)
+                self.assertIsNot(acceleration(longest), False)
+                self.assertIs(acceleration(round(longest + 0.1, 1)), False)
+        self.assertGreater(shown, 10)
+
+    def test_a_teacher_may_allow_slow_motions(self):
+        planned = presets.check(presets.condition("B", duration_s=6.0), allow_slow=True)
+        self.assertTrue(planned.ok)
+        self.assertEqual([c.message for c in planned.checks if not c.ok], ["动作较慢，加速度不作判定"])
+        self.assertFalse(presets.check(presets.condition("B", duration_s=6.1), allow_slow=True).ok)
+        # The form and the comparison use the same limit: A at 2.81 s peaks just above 120 mm/s².
+        item = presets.condition("A", duration_s=2.81)
+        self.assertTrue(tolerance.measured_is_judged("acceleration", presets.peak_acceleration(item.trajectory())))
+        self.assertTrue(all(c.ok for c in presets.check(item, allow_slow=True).checks))
+        self.assertTrue(all(c.ok for c in presets.check(presets.condition("B"), allow_slow=True).checks))
 
 
 class FramesTest(unittest.TestCase):

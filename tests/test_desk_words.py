@@ -35,7 +35,7 @@ CASES = {
 }
 # Texts that are plain already, and those the page matches to tell a student's own stop from a fault.
 UNCHANGED = ("松开运行按钮", "窗口失去焦点", "已取消运行", "断开实机连接", "软件退出", "控制连接断开", "机械臂未使能", "机械臂不在自动模式",
-             "机械臂未连接，请先点「连接机械臂」", "请先完成：仿真", "正在仿真，请稍候", "J2 转角 40°，建议 5°～30°；时长 8 s，建议 1.5～6 s")
+             "机械臂未连接，请先点「连接机械臂」", "请先完成：仿真", "正在仿真，请稍候", "J2 转角 40°，允许 5°～30°；时长 8 s，允许 1.5～4 s")
 
 
 class WordsTest(unittest.TestCase):

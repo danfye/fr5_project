@@ -39,7 +39,7 @@ RAMP_MIN_S = 0.1
 
 
 class StopRampTest(unittest.TestCase):
-    CONDITIONS = {"A": ([15.0, 0, 0, 0, 0, 0], 2.0), "B": ([0, -15.0, 15.0, 0, 0, 0], 2.0)}
+    CONDITIONS = {"A": ([15.0, 0, 0, 0, 0, 0], 2.0), "B": ([0, -15.0, 10.0, 0, 0, 0], 2.0)}
 
     def test_every_ramp_of_conditions_a_and_b(self):
         dt = SAMPLE_PERIOD_S

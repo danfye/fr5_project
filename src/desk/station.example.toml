@@ -21,6 +21,7 @@ beat_timeout_ms = 200           # 软件界面无响应的停止时间
 shell_timeout_ms = 300          # 软件窗口无响应的停止时间
 stop_accel_deg_s2 = 500         # 受控停止的减速度 a_stop
 stop_ramp_min_s = 0.1           # 受控停止的最短斜坡
+allow_slow = false              # 老师试走或检查设备时改为 true：时长可以到 6 s，动作太慢时加速度不作判定
 
 [server]
 control_port = 8095             # 控制站点端口，只绑 127.0.0.1

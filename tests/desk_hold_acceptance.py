@@ -30,7 +30,8 @@ problem it ends as well: no scenario follows one that went wrong.
 Every stop's ``stop.json`` (reason, release-to-ramp latency, stop time) is collected into
 OUT_DIR/summary.json with the run directories and the ``problems`` found; the exit code is 1 when there
 are any. The station file must enable the robot; the backend restores manual mode and disables the arm on
-exit when the station says so. Only run this with a
+exit when the station says so. The 6 s motions are slower than students may choose, so the backends run on
+a temporary copy of the station file with ``motion.allow_slow`` on. Only run this with a
 cleared workspace and the emergency stop in reach; ``second_connection,start_release`` come first, in this
 order, after any change of the stop logic.
 """
@@ -45,6 +46,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import termios
 import threading
 import time
@@ -241,7 +243,7 @@ class Driver:
         state = await self.post("/api/e2/condition", {"preset": preset, "duration_s": duration_s, "start_deg": start_deg})
         done = {step["key"]: step["done"] for step in state["steps"]}
         if not done["handcalc"]:
-            item = presets.check(presets.condition(preset, None, duration_s, start_deg))
+            item = presets.check(presets.condition(preset, None, duration_s, start_deg), allow_slow=True)
             question = handcalc.question(item.trajectory, group)
             values = {key: [float(x) for x in (value if hasattr(value, "__len__") else [value])]
                       for key, value in handcalc.answers(item.trajectory, question.index).items()}
@@ -750,6 +752,16 @@ def _arm_snapshot(reader) -> dict:
             "qd_deg_s": [round(v, 3) for v in frame.value("actual_qd")]}
 
 
+def slow_station(path: Path, directory: Path) -> Path:
+    """A copy of the station file that allows slow motions."""
+    station = station_module.load(path)
+    if station.problems:
+        raise SystemExit("；".join(station.problems))
+    copy = directory / "station.toml"
+    station_module.save({**station.values, "motion.allow_slow": True}, copy)
+    return copy
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--station", type=Path, required=True)
@@ -764,15 +776,17 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     summary = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "results": [], "notes": []}
     try:
-        # First whether StopMotion ends a MoveJ at all: every stop on the way to the start relies on it.
-        if "second_connection" in wanted:
-            second_connection(args, args.out, summary)
-            go_on(summary)
-        if set(wanted) - {"second_connection", "backend_kill"}:
-            asyncio.run(backend_scenarios(args, wanted, args.out, summary))
-            go_on(summary)
-        if "backend_kill" in wanted:
-            asyncio.run(backend_kill(args, args.out, summary))
+        with tempfile.TemporaryDirectory(prefix="fr5_acceptance_") as directory:    # it names the controller: not in OUT_DIR
+            args.station = slow_station(args.station, Path(directory))
+            # First whether StopMotion ends a MoveJ at all: every stop on the way to the start relies on it.
+            if "second_connection" in wanted:
+                second_connection(args, args.out, summary)
+                go_on(summary)
+            if set(wanted) - {"second_connection", "backend_kill"}:
+                asyncio.run(backend_scenarios(args, wanted, args.out, summary))
+                go_on(summary)
+            if "backend_kill" in wanted:
+                asyncio.run(backend_kill(args, args.out, summary))
     except (Danger, Problem):
         pass        # told and recorded; no further scenario
     finally:

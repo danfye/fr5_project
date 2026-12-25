@@ -494,8 +494,7 @@ export class ConditionView extends StepView {
     if (!preset) return;
     const ranges = snap.ranges || {};
     const [aLo, aHi] = ranges.amplitude_deg || [5, 30];
-    const [dLo, dHi] = ranges.duration_s || [1.5, 6];
-    const off = ranges.start_offset_deg ?? 20;
+    const [dLo, dHi] = ranges.duration_s || [1.5, 4];
     // POST /api/e2/condition is refused while a job runs (正在…，完成后再改工况).
     const disabled = this.app.moving || !!snap.busy;
 
@@ -530,8 +529,8 @@ export class ConditionView extends StepView {
     add(rows, "时长", "s", this.form.duration, `${dLo}～${dHi}`, (v) => v >= dLo && v <= dHi, (v) => (this.form.duration = v));
 
     const starts = h("div.prows");
-    preset.start_deg.forEach((def, j) => {
-      add(starts, JOINTS[j], "°", this.form.start[j], `${num(def - off, 1)}～${num(def + off, 1)}`, (v) => Math.abs(v - def) <= off,
+    preset.start_range_deg.forEach(([lo, hi], j) => {
+      add(starts, JOINTS[j], "°", this.form.start[j], `${num(lo, 1)}～${num(hi, 1)}`, (v) => v >= lo && v <= hi,
         (v) => (this.form.start[j] = v));
     });
     const details = h("details.disclosure", { open: this.form.openStart },
@@ -564,6 +563,7 @@ export class ConditionView extends StepView {
       return;
     }
     await busy(btn, () => this.app.post("/api/e2/condition", v));
+    this.result.node.scrollIntoView({ block: "nearest" });      // the start angles may have pushed it out of view
   }
 
   /** Only what the student has to act on: the checks that did not pass. */
@@ -574,8 +574,9 @@ export class ConditionView extends StepView {
     const lines = failed.map((check) => check.message);
     if (c.collision && !c.collision.ok) lines.push(c.collision.message);
     if (!lines.length) return;
-    node.append(section(null, {}, banner(c.ok ? "info" : "warn", c.ok ? "参数超出建议范围" : "这组参数不能用，请调整",
-      h("ul.plain", lines.map((line) => h("li", line))))));
+    node.append(section(null, {}, c.ok
+      ? banner("info", lines.join("；"))
+      : banner("warn", "这组参数不能用，请调整", h("ul.plain", lines.map((line) => h("li", line))))));
   }
 }
 

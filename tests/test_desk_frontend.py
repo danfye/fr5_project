@@ -104,6 +104,34 @@ class DeskHoldButtonTest(unittest.TestCase):
         self.assertTrue(ids)
         self.assertTrue(any(page.json(f"window.fr5desk.chartSeries({json.dumps(chart)})") > 0 for chart in ids), ids)
 
+    def test_the_form_shows_the_allowed_values_and_refuses_others(self):
+        from _desk_qt import pump
+
+        harness, page = self.harness, self.page
+        harness.walk("condition")
+        page.load(harness.page_url)
+        page.wait("!!document.querySelector('.prow')")
+        page.js("document.querySelector('details.disclosure').open = true")
+        ranges = page.json("[...document.querySelectorAll('.prow-range')].map(e => e.textContent)")
+        self.assertEqual(ranges[:4], ["5～30", "1.5～4", "−13.4～26.5", "−79.4～−39.5"])
+        invalid = "document.querySelectorAll('.prow.is-invalid').length"
+        fill = ("(() => {{ const i = document.querySelectorAll('.prow input')[{}]; i.value = '{}';"
+                " i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
+        page.js(fill.format(2, "26.5"))
+        self.assertEqual(page.json(invalid), 0)
+        page.js(fill.format(2, "26.6"))
+        self.assertEqual(page.json(invalid), 1)
+        page.js(fill.format(2, "6.545"))
+        page.js(fill.format(1, "3.5"))
+        page.js("document.querySelector('.panel-foot button, .btn-block').click()")
+        page.wait("!!document.querySelector('.banner-warn')")
+        text = page.js("document.querySelector('.banner-warn').textContent")
+        self.assertIn("这组参数的时长最长 2.8 s", text)
+        self.assertFalse(harness.get("/api/state")["condition"]["ok"])
+        if os.environ.get("FR5DESK_LIMITS_SHOT"):
+            pump(0.5)
+            page.view.grab().save(os.environ["FR5DESK_LIMITS_SHOT"])
+
     # --- the arm does not stop (plan 1.1) ----------------------------------------------------------
 
     def release_while_it_moves(self, stop="ignored", state_word=None, release=True):

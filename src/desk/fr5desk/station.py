@@ -47,6 +47,8 @@ FIELDS: Tuple[Field, ...] = (
     Field("motion.stop_accel_deg_s2", "停止时的减速度", "number", 500, "°/s²", minimum=100,
           maximum=robot_config.MAX_SERVO_ACCEL_DEG_S2),
     Field("motion.stop_ramp_min_s", "停止时的最短减速时间", "number", 0.1, "s", minimum=0.05, maximum=0.5),
+    Field("motion.allow_slow", "允许慢速运动", "bool", False,
+          help="老师试走或检查设备时打开，时长可以到 6 s；动作太慢时加速度不作判定"),
     Field("server.control_port", "软件端口", "number", config.DEFAULT_CONTROL_PORT, minimum=1024, maximum=65535),
 )
 FIELD_BY_KEY = {item.key: item for item in FIELDS}

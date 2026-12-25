@@ -14,6 +14,10 @@ first classroom runs.
 | acceleration| RMS ‖Δa‖ / max ‖a‖ (local quadratic fit)         | <= 10 %              |
 | lag         | estimated delay of the measurement               | 0 to 150 ms          |
 
+The noise of the measured acceleration is 10 to 12 mm/s² RMS whatever the motion, so 10 % of the
+peak can only be met when the peak is at least 120 mm/s². Slower motions are not judged
+(``passed`` is None); students' conditions are kept above it by :mod:`presets`.
+
 Errors of hand calculations are divided by the vector norm rather than by each component,
 because a component can be close to zero; a floor keeps nearly zero vectors judgeable.
 """
@@ -29,6 +33,7 @@ SIMULATION_RELATIVE = 0.001
 POSITION_MAX_MM = 0.5
 VELOCITY_RMS_RELATIVE = 0.05
 ACCELERATION_RMS_RELATIVE = 0.10
+ACCELERATION_MIN_PEAK_MM_S2 = 120.0
 LAG_RANGE_S = (0.0, 0.150)
 
 # Norm floors for hand-calculation items, per unit, so a nearly zero vector is not judged on noise.
@@ -40,7 +45,10 @@ QUANTITY_NAMES = {"position": "位置", "velocity": "速度", "acceleration": "�
 
 @dataclass(frozen=True)
 class Judgement:
-    """One judged item: ``value`` and ``threshold`` share ``unit`` (``%`` for relative items)."""
+    """One judged item: ``value`` and ``threshold`` share ``unit`` (``%`` for relative items).
+
+    ``passed`` is None when the item is measured but not judged; ``note`` then says why.
+    """
 
     key: str
     label: str
@@ -48,7 +56,7 @@ class Judgement:
     value: float
     threshold: float
     unit: str
-    passed: bool
+    passed: Optional[bool]
     note: str = ""
 
     def as_dict(self) -> Dict[str, object]:
@@ -95,6 +103,11 @@ def simulation_threshold(quantity: str, theory_peak: float) -> Threshold:
     return Threshold("max", value, f"仿真判据 max ≤ {SIMULATION_RELATIVE:.1%} 峰值 = {value:.2g} {unit}")
 
 
+def measured_is_judged(quantity: str, theory_peak: float) -> bool:
+    """False for an acceleration too small to stand out from the noise of the measurement."""
+    return quantity != "acceleration" or theory_peak >= ACCELERATION_MIN_PEAK_MM_S2
+
+
 def judge_measured(quantity: str, errors: np.ndarray, theory_peak: float, label: Optional[str] = None) -> Judgement:
     """Measured against theory; ``errors`` are the norms of the lag-aligned vector differences."""
     threshold = measured_threshold(quantity, theory_peak)
@@ -107,6 +120,9 @@ def judge_measured(quantity: str, errors: np.ndarray, theory_peak: float, label:
     value = rms(errors)
     relative = value / theory_peak if theory_peak > 0 else float("nan")
     fraction = threshold.value / theory_peak if theory_peak > 0 else float("nan")
+    if not measured_is_judged(quantity, theory_peak):
+        return Judgement(f"measured_{quantity}", name, "rms/peak", 100 * relative, 100 * fraction, "%", None,
+                         note="动作较慢，加速度不作判定")
     return Judgement(f"measured_{quantity}", name, "rms/peak", 100 * relative, 100 * fraction, "%",
                      bool(np.isfinite(relative) and relative <= fraction),
                      note=f"RMS {value:.3g} {unit}，理论峰值 {theory_peak:.3g} {unit}")

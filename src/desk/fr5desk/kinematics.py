@@ -171,13 +171,14 @@ def trajectory_series(trajectory: JointTrajectory) -> Dict[str, object]:
     }
 
 
-def presets_payload() -> Dict[str, object]:
+def presets_payload(allow_slow: bool = False) -> Dict[str, object]:
     return {
         "presets": [{"key": item.key, "name": item.name, "summary": item.summary, "start_deg": list(item.start_deg),
                      "delta_deg": list(item.delta_deg), "duration_s": item.duration_s,
+                     "start_range_deg": [list(limits) for limits in presets.start_range_deg(item)],
                      "moving_joints": list(item.moving_joints)} for item in presets.PRESETS.values()],
-        "ranges": {"amplitude_deg": list(presets.AMPLITUDE_RANGE_DEG), "duration_s": list(presets.DURATION_RANGE_S),
-                   "start_offset_deg": presets.START_RANGE_DEG},
+        "ranges": {"amplitude_deg": list(presets.AMPLITUDE_RANGE_DEG),
+                   "duration_s": list(presets.duration_range_s(allow_slow))},
     }
 
 
@@ -227,38 +228,51 @@ def planned(session: Session, fingerprint: Optional[str] = None) -> Optional[pre
         if stored is None:
             return None
         item = presets.condition(stored["preset"], stored["amplitudes_deg"], stored["duration_s"], stored["start_deg"])
-        _PLANNED[fingerprint] = presets.check(item)
+        _PLANNED[fingerprint] = presets.check(item, bool(stored.get("allow_slow")))
     return _PLANNED[fingerprint]
 
 
-def set_condition(session: Session, payload: Dict[str, object]) -> bool:
+def set_condition(session: Session, payload: Dict[str, object], allow_slow: bool = False) -> bool:
     """Check the student's condition; returns True when the fingerprint changed (later steps redo)."""
     item = presets.condition(str(payload.get("preset", "A")), payload.get("amplitudes_deg"),
                              payload.get("duration_s"), payload.get("start_deg"))
-    result = presets.check(item)
+    stored = _judged_condition(item, item.fingerprint, allow_slow)
+    changed = session.set_condition(item.fingerprint, item.canonical())
+    session.update_progress(fingerprint=item.fingerprint, condition=stored)
+    session.event("condition", fingerprint=item.fingerprint, ok=stored["ok"], preset=item.preset,
+                  amplitudes_deg=stored["amplitudes_deg"], duration_s=item.duration_s,
+                  failed=[check["name"] for check in stored["checks"] if not check["ok"]])
+    if stored["ok"]:
+        session.complete_step("condition")
+    return changed
+
+
+def recheck_condition(session: Session, allow_slow: bool) -> None:
+    """Judge the current condition again by the limits that hold now."""
+    stored = session.progress().get("condition")
+    if stored:
+        item = presets.condition(stored["preset"], stored["amplitudes_deg"], stored["duration_s"], stored["start_deg"])
+        session.update_progress(condition=_judged_condition(item, session.fingerprint, allow_slow))
+
+
+def _judged_condition(item: presets.Condition, fingerprint: str, allow_slow: bool) -> Dict[str, object]:
+    result = presets.check(item, allow_slow)
     collision = collision_screen(result.trajectory) if result.trajectory is not None else None
     ok = result.ok and (collision is None or collision["ok"])
-    _PLANNED[item.fingerprint] = result
+    _PLANNED[fingerprint] = result
     base = presets.PRESETS[item.preset]
-    stored = {
+    return {
         "preset": item.preset,
         "amplitudes_deg": [abs(item.delta_deg[j]) for j in base.moving_joints],
         "duration_s": item.duration_s,
         "start_deg": list(item.start_deg),
         "end_deg": list(item.end_deg),
         "delta_deg": list(item.delta_deg),
+        "allow_slow": allow_slow,
         "ok": ok,
         "checks": [check.__dict__ for check in result.checks],
         "collision": collision,
     }
-    changed = session.set_condition(item.fingerprint, item.canonical())
-    session.update_progress(fingerprint=item.fingerprint, condition=stored)
-    session.event("condition", fingerprint=item.fingerprint, ok=ok, preset=item.preset,
-                  amplitudes_deg=stored["amplitudes_deg"], duration_s=item.duration_s,
-                  failed=[check.name for check in result.checks if not check.ok])
-    if ok:
-        session.complete_step("condition")
-    return changed
 
 
 def condition_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
@@ -508,7 +522,9 @@ def curves(theory: KinematicsTable, simulation: Optional[KinematicsTable] = None
             entry["measured"] = _list(data.magnitude(data.measured[0])[index])
             entry["error_meas"] = _list(data.error(data.measured[0])[index], 9)
             threshold = tolerance.measured_threshold(quantity, peak)
-            entry["threshold_meas"], entry["statistic_meas"] = threshold.value, threshold.statistic
+            entry["statistic_meas"] = threshold.statistic
+            if tolerance.measured_is_judged(quantity, peak):
+                entry["threshold_meas"] = threshold.value
         if others:
             extra = three_way_plots.three_way(theory, quantity, POINT, None, others)
             entry["others"] = [_list(extra.magnitude(run)[index]) for run in extra.measured]
