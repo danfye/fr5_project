@@ -72,6 +72,7 @@ class DeskApp:
         self.shell_attached = shell_attached
         self.shell_send = shell_send
         self.sessions_root = sessions_root or config.work_dir() / "sessions"
+        self.layout_path = self.sessions_root.parent / "layout.json"
         self.session: Optional[Session] = None
         self.last_session = unfinished(self.sessions_root)      # offered until a session is open
         self.simulation_error = ""      # why the last simulation gave no result, for the teacher
@@ -595,6 +596,31 @@ async def get_state(request: web.Request) -> web.Response:
 @routes.get("/api/scene")
 async def get_scene(request: web.Request) -> web.Response:
     return web.json_response(kinematics.scene())
+
+
+@routes.get("/api/layout")
+async def get_layout(request: web.Request) -> web.Response:
+    """Where the dividers of the page were left; {} for the standard layout, also when the file is no good."""
+    try:
+        stored = json.loads(_desk(request).layout_path.read_text(encoding="utf-8"))
+        return web.json_response(_layout(stored))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return web.json_response({})
+
+
+@routes.post("/api/layout")
+async def save_layout(request: web.Request) -> web.Response:
+    path = _desk(request).layout_path
+    layout = _layout(await _body(request))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(layout), encoding="utf-8")
+    return web.json_response(layout)
+
+
+def _layout(sizes: Dict[str, object]) -> Dict[str, float]:
+    """Widths of the step rail and the panel in px and the height of the 3D view in %, those that were changed."""
+    return {key: float(sizes[key]) for key in ("rail", "panel", "split")
+            if sizes.get(key) is not None and np.isfinite(float(sizes[key]))}
 
 
 @routes.post("/api/session")

@@ -139,8 +139,8 @@ class DeskHarness:
         self.post("/api/session", {"group": group, "students": list(students)})
         return self.walk_on(until)
 
-    def walk_on(self, until: str) -> dict:
-        """Finish the steps before ``until`` that are not done yet, then make ``until`` current."""
+    def walk_on(self, until: str, skip=()) -> dict:
+        """Finish the steps before ``until`` that are not done yet (but for ``skip``), then make ``until`` current."""
         from fr5desk import kinematics
         from fr5lab.experiments.kinematics import handcalc
 
@@ -157,7 +157,7 @@ class DeskHarness:
         stop = ORDER.index(until) if until in ORDER else len(ORDER)
         state = self.get("/api/state")
         for key in ORDER[:stop]:
-            if next(item for item in state["steps"] if item["key"] == key)["done"]:
+            if key in skip or next(item for item in state["steps"] if item["key"] == key)["done"]:
                 continue
             if key in ("real", "compare", "report"):
                 self.post("/api/step", {"step": key})

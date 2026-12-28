@@ -23,6 +23,8 @@ TITLES = dict(STEPS)
 KEYS = tuple(key for key, _ in STEPS)
 # Steps whose result belongs to one condition fingerprint; a new fingerprint asks for them again.
 PER_CONDITION = ("handcalc", "theory", "simulation", "real", "compare", "report")
+# Steps that may be left undone: the next one opens with the step before them.
+OPTIONAL = ("handcalc",)
 
 
 @dataclass
@@ -64,8 +66,6 @@ def _done(inputs: Inputs) -> Dict[str, bool]:
 
 def _specific_reason(key: str, inputs: Inputs) -> Optional[str]:
     """The rule of a step beyond 'the previous step is done'."""
-    if key == "theory" and inputs.handcalc_remaining:
-        return f"还有 {inputs.handcalc_remaining} 项手算未完成"
     if key == "real":
         if not inputs.simulation_done:
             return "请先完成仿真"
@@ -93,7 +93,7 @@ def evaluate(inputs: Inputs, current: Optional[str] = None) -> List[Dict[str, ob
         elif inputs.maintenance:
             reason = "维护模式中"
         elif not previous_done:
-            reason = _specific_reason(key, inputs) if key in ("theory", "real", "compare", "report") else None
+            reason = _specific_reason(key, inputs) if key in ("real", "compare", "report") else None
             reason = reason or f"请先完成：{previous_title}"
         else:
             reason = _specific_reason(key, inputs) or ""
@@ -109,8 +109,9 @@ def evaluate(inputs: Inputs, current: Optional[str] = None) -> List[Dict[str, ob
             state = "available"
         result.append({"key": key, "index": index, "title": title, "state": state, "reason": reason,
                        "done": done[key] and not reason})
-        previous_done = done[key] and not reason
-        previous_title = title
+        if key not in OPTIONAL:
+            previous_done = done[key] and not reason
+            previous_title = title
     return result
 
 

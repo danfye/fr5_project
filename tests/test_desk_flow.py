@@ -183,6 +183,22 @@ class LatestRunTest(HarnessCase):
         self.assertEqual((state["compare"]["run"], state["compare"]["analysis_done"]), (1, True))
         self.assertIn("采用第 1 次运行", self.report_text(harness))
 
+    def test_a_report_without_the_hand_calculation_says_so(self):
+        harness = self.harness()
+        harness.walk("handcalc")
+        state = harness.walk_on("end", skip=("handcalc",))
+        self.assertEqual([item["key"] for item in state["steps"] if not item["done"]], ["handcalc"])
+        self.assertEqual([part["name"] for part in state["report_outline"] if not part["ok"]], ["手算核对"])
+        self.assertIn("没有提交手算结果", self.report_text(harness))
+
+        # One item of six: the others stay blank.
+        values = {harness.get("/api/state")["handcalc"]["items"][0]["key"]: [1.0, 2.0, 3.0]}
+        harness.post("/api/e2/handcalc", {"values": values})
+        text = self.report_text(harness)
+        self.assertNotIn("没有提交手算结果", text)
+        self.assertNotIn("<td class='num'>— %", text)
+        self.assertEqual(text.split("3 手算核对")[1].split("4 理论计算")[0].count(" %"), 1)
+
     def test_a_changed_analysis_needs_a_new_export(self):
         harness = self.harness()
         harness.walk("end")

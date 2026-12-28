@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import secrets
 import subprocess
@@ -49,6 +50,10 @@ NOT_AT_REST = "还没有确认机械臂已经停下，请立即按下急停按�
 STOP_SENT = "已发出停止指令，请查看现场确认"
 ICON = config.STATIC_DIR / "assets" / "icon-256.png"
 MIN_SIZE = (1366, 768)
+# The window the page is laid out for. A larger one shows the page enlarged: a 4K screen without system
+# scaling (sjtu01) would otherwise give text of half the size and empty panes.
+DESIGN_SIZE = (1760, 990)
+ZOOM_STEP = 0.05
 # Offscreen (tests, screenshots, launcher check) Chromium only gives WebGL with this flag. Not for real
 # windows: on a software-GL display (Xvfb, a station without GPU drivers) it leaves the whole window
 # blank (compositor dma_buf failure, 2026-12-20), while without it the page renders and the 3D view
@@ -56,6 +61,12 @@ MIN_SIZE = (1366, 768)
 # QTWEBENGINE_CHROMIUM_FLAGS after checking that the window paints.
 OFFSCREEN_CHROMIUM_FLAGS = "--ignore-gpu-blocklist"
 
+
+
+def page_zoom(width: int, height: int) -> float:
+    """How much the page is enlarged in a window of this size; a small window gets the compact layout instead."""
+    ratio = min(width / DESIGN_SIZE[0], height / DESIGN_SIZE[1])
+    return max(1.0, round(math.floor(ratio / ZOOM_STEP + 1e-6) * ZOOM_STEP, 2))
 
 
 def report_page_layout() -> QPageLayout:
@@ -127,6 +138,7 @@ class Window(QMainWindow):
         self.token = os.environ.get(config.TOKEN_ENV) or secrets.token_urlsafe(24)   # tests may fix it
         self.base_url: Optional[str] = None
         self.closing = False
+        self.zoom = 1.0
         self.arm_state: Optional[str] = None        # the backend's last "arm" line
         self._close_started = 0.0
         self._may_close = False                     # everything closing had to wait for is done
@@ -237,6 +249,13 @@ class Window(QMainWindow):
         """Behind another program the page may show a call for the emergency stop that nobody sees."""
         self.backend.send({"type": "active", "value": QGuiApplication.applicationState() == Qt.ApplicationActive})
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        zoom = page_zoom(self.width(), self.height())
+        if zoom != self.zoom:       # else what the user set with Ctrl and the wheel stays
+            self.zoom = zoom
+            self.view.setZoomFactor(zoom)
+
     def changeEvent(self, event) -> None:
         if event.type() == event.Type.WindowStateChange and self.windowState() & Qt.WindowMinimized:
             self._event("minimized")
@@ -281,7 +300,9 @@ class Window(QMainWindow):
         if self._prompt is None:
             self._prompt = QMessageBox(QMessageBox.Critical, config.APP_NAME, "", QMessageBox.Ok, self)
             self._prompt.setWindowFlag(Qt.WindowStaysOnTopHint)     # also above another program
-            self._prompt.setStyleSheet("QLabel { font-size: 24px; } QPushButton { font-size: 16px; padding: 6px 18px; }")
+            px = [round(size * self.zoom) for size in (24, 16, 6, 18)]
+            self._prompt.setStyleSheet(f"QLabel {{ font-size: {px[0]}px; }} "
+                                       f"QPushButton {{ font-size: {px[1]}px; padding: {px[2]}px {px[3]}px; }}")
             self._prompt.button(QMessageBox.Ok).setText("知道了")
             self._prompt.finished.connect(self._prompt_closed)
         self._prompt.setText(text)

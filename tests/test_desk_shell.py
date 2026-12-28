@@ -105,6 +105,21 @@ class ShellTest(unittest.TestCase):
         self.closed_at = time.monotonic()
         self.window.close()
 
+    def test_the_page_grows_with_the_window(self):
+        from fr5desk.shell import page_zoom
+
+        for size, zoom in (((1366, 768), 1.0), ((1850, 1010), 1.0), ((1920, 1080), 1.05), ((2560, 1400), 1.4),
+                           ((3770, 2090), 2.1), ((3840, 1080), 1.05)):
+            self.assertEqual(page_zoom(*size), zoom, size)
+        window = self.open("stopped", 0)
+        for size, zoom in (((3770, 2090), 2.1), ((1400, 800), 1.0)):
+            window.resize(*size)
+            self.assertTrue(self.wait(lambda: abs(window.view.zoomFactor() - zoom) < 1e-3), size)
+        window.view.setZoomFactor(1.2)          # Ctrl and the wheel
+        window.resize(1410, 800)
+        self.pump(0.2)
+        self.assertAlmostEqual(window.view.zoomFactor(), 1.2, places=3)
+
     # Closing
 
     def test_closing_with_the_arm_at_rest_or_not_connected_says_nothing(self):

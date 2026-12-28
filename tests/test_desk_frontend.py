@@ -133,6 +133,54 @@ class DeskHoldButtonTest(unittest.TestCase):
             pump(0.5)
             page.view.grab().save(os.environ["FR5DESK_LIMITS_SHOT"])
 
+    def test_the_dividers_are_dragged_kept_and_put_back(self):
+        harness, page = self.harness, self.page
+        sizes = ("['rail', 'panel', 'viewport'].map((id) => { const r = document.getElementById(id).getBoundingClientRect();"
+                 " return id === 'viewport' ? r.height : r.width; })")
+        for window in ((1366, 768), (3840, 2160)):
+            page.resize(*window)
+            harness.desk.layout_path.unlink(missing_ok=True)
+            harness.walk("handcalc")
+            page.load(harness.page_url)
+            page.wait("!!document.querySelector('.hc-item')")
+            rail, panel, view = page.json(sizes)
+            page.drag(".divider-panel", -60, 0)
+            page.drag(".divider-rail", 24, 0)
+            page.drag(".divider-split", 0, -50)
+            dragged = page.json(sizes)
+            for value, wanted in zip(dragged, (rail + 24, panel + 60, view - 50)):
+                self.assertAlmostEqual(value, wanted, delta=2)
+            page.load(harness.page_url + "&again")           # the software opened the next time
+            for value, wanted in zip(page.json(sizes), dragged):
+                self.assertAlmostEqual(value, wanted, delta=1)
+            page.drag(".divider-panel", -3000, 0)
+            self.assertGreaterEqual(page.json("document.getElementById('viewport').clientWidth"), 640)
+            for name in ("rail", "panel", "split"):
+                page.js(f"document.querySelector('.divider-{name}').dispatchEvent(new MouseEvent('dblclick'))")
+            for value, wanted in zip(page.json(sizes), (rail, panel, view)):
+                self.assertAlmostEqual(value, wanted, delta=1)
+            page.wait("fetch('/api/layout').then((r) => r.text()).then((t) => { window.kept = t; }), window.kept === '{}'", 3)
+            page.unload()
+
+    def test_the_hand_calculation_can_be_skipped_and_keeps_what_was_typed(self):
+        harness, page = self.harness, self.page
+        harness.walk("handcalc")
+        page.load(harness.page_url)
+        page.wait("!!document.querySelector('.hc-item')")
+        page.js("(() => { const i = document.querySelector('.hc-input'); i.value = '12.5';"
+                " i.dispatchEvent(new Event('input', {bubbles: true})); })()")
+        labels = "[...document.querySelectorAll('.panel-foot button')].map((b) => [b.textContent, b.disabled])"
+        self.assertEqual(page.json(labels), [["提交", True], ["下一步：理论计算", False]])
+        page.click(".panel-foot .btn-secondary")
+        page.wait("window.fr5desk.snapshot.current_step === 'theory'")
+        state = harness.get("/api/state")
+        self.assertEqual({item["key"]: item["state"] for item in state["steps"]}["handcalc"], "available")
+        harness.post("/api/e2/theory")
+        harness.post("/api/step", {"step": "handcalc"})
+        page.wait("!!document.querySelector('.hc-item')")
+        self.assertEqual(page.js("document.querySelector('.hc-input').value"), "12.5")
+        self.assertFalse(harness.get("/api/state")["handcalc"]["unlocked"])
+
     # --- the arm does not stop (plan 1.1) ----------------------------------------------------------
 
     def release_while_it_moves(self, stop="ignored", state_word=None, release=True):

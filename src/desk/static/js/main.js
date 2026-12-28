@@ -6,6 +6,7 @@ import { Link, sent, hasToken } from "./link.js";
 import { h, icon, mark, clear, toast, modal, busy, button, isUserStop } from "./ui.js";
 import { StatusBar } from "./statusbar.js";
 import { Rail } from "./rail.js";
+import { Layout } from "./layout.js";
 import { Scene3D } from "./scene.js";
 import { chartIds, chartSeries } from "./charts.js";
 import { KINEMATICS_VIEWS } from "./exp_kinematics.js";
@@ -47,6 +48,7 @@ class App {
     this.readOnly = false;
     this.live = { t: [], speed: [], q: [], j4: [] };
     this.seriesCache = new Map();
+    this.handcalcInputs = {};       // per session and condition
     this.sessionPrompted = false;
     this.menuOpen = false;
 
@@ -56,6 +58,7 @@ class App {
       onLocked: (reason) => toast("info", reason),
     });
     this.scene = new Scene3D(this.dom.viewport);
+    this.dividers = new Layout(this.dom.workspace, this.dom.center);
     hooks.webgl = this.scene.webgl;
     this.renderHeader();
     document.addEventListener("click", (e) => {
@@ -69,7 +72,7 @@ class App {
 
   // ------------------------------------------------------------------ boot
   async boot() {
-    const [state, scene] = await Promise.allSettled([link.get("/api/state"), link.get("/api/scene")]);
+    const [state, scene] = await Promise.allSettled([link.get("/api/state"), link.get("/api/scene"), this.dividers.load()]);
     if (state.status !== "fulfilled") {
       this.bootError(state.reason?.message || "无法读取状态");
       return;

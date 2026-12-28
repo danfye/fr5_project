@@ -39,12 +39,12 @@
   /* Type */
   --font: "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", "Noto Sans Mono CJK SC", "DejaVu Sans Mono", monospace;
-  --fs-caption: 13px;
-  --fs-small: 14px;
-  --fs-body: 15px;
-  --fs-h3: 16px;
-  --fs-h2: 18px;
-  --fs-h1: 21px;
+  --fs-caption: 14px;
+  --fs-small: 15px;
+  --fs-body: 16px;
+  --fs-h3: 17px;
+  --fs-h2: 19px;
+  --fs-h1: 22px;
   --lh: 1.6;
   --fw-medium: 500;
   --fw-semibold: 600;
@@ -57,14 +57,17 @@
   --r: 4px;
   --shadow-pop: 0 6px 24px rgba(20, 28, 40, .16);
 
-  /* Frame */
-  --h-header: 52px;
-  --h-status: 38px;
-  --w-rail: 208px;
-  --w-panel: 424px;
-  --h-control: 34px;
-  --h-row: 36px;
-  --h-tabs: 44px;
+  /* Frame, laid out for 1760 × 990; the window enlarges the page beyond that (shell.py, page_zoom).
+     The three sizes the dividers change (layout.js): the two side panes and the height of the 3D view. */
+  --w-rail: 212px;
+  --w-panel: 440px;
+  --split: 56%;
+  --h-header: 54px;
+  --h-status: 40px;
+  --h-step: 52px;
+  --h-control: 36px;
+  --h-row: 37px;
+  --h-tabs: 46px;
 
   --ease: cubic-bezier(.2, .7, .2, 1);
   --t-fast: 120ms;
@@ -85,9 +88,32 @@
     --h-header: 44px;
     --h-status: 32px;
     --w-rail: 164px;
-    --w-panel: 344px;
+    --w-panel: 360px;
+    --h-step: 40px;
     --h-control: 32px;
     --h-row: 30px;
     --h-tabs: 38px;
+  }
+}
+
+/* The step panel is what the student reads and types in: one size larger than the rest. */
+.panel {
+  --fs-caption: 15px;
+  --fs-small: 16px;
+  --fs-body: 17px;
+  --fs-h3: 18px;
+  --fs-h1: 24px;
+  --h-control: 40px;
+  --h-row: 44px;
+}
+@media (max-width: 1600px), (max-height: 900px) {
+  .panel {
+    --fs-caption: 13px;
+    --fs-small: 14px;
+    --fs-body: 15px;
+    --fs-h3: 16px;
+    --fs-h1: 19px;
+    --h-control: 34px;
+    --h-row: 34px;
   }
 }

@@ -9,10 +9,9 @@ import {
 import { lineChart, destroyCharts, JOINT_COLORS, jointColor } from "./charts.js";
 import { HoldButton } from "./hold.js";
 
-// The compact layout of app.css (the 1366×768 class of screens).
-const COMPACT_QUERY = "(max-width: 1600px), (max-height: 900px)";
 // Decimals per quantity, the same in cards, readouts, legends and tables.
 export const DIGITS = { position: 2, velocity: 2, acceleration: 1, angle: 3 };
+const DOCK_TWO_COLUMNS = 340;      // height in px from which the pane under the 3D view shows two columns
 const QUANTITIES = [
   { key: "position", tab: "位置", digits: DIGITS.position },
   { key: "velocity", tab: "速度", digits: DIGITS.velocity },
@@ -59,6 +58,22 @@ export class StepView {
     return btn;
   }
 
+  /**
+   * Whether the pane under the 3D view has room for two columns; without it their contents get tabs of
+   * their own. It changes with the window and with the dividers.
+   */
+  watchDock(minWidth, onChange) {
+    const pane = this.app.dom.dock;
+    const roomy = () => pane.clientWidth >= minWidth && pane.clientHeight >= DOCK_TWO_COLUMNS;
+    this.roomy = roomy();
+    this.dockWatch = new ResizeObserver(() => requestAnimationFrame(() => {
+      if (!this.app.isMounted(this) || roomy() === this.roomy) return;
+      this.roomy = !this.roomy;
+      onChange();
+    }));
+    this.dockWatch.observe(pane);
+  }
+
   mount() {}
   update() {}
   onStatus() {}
@@ -67,6 +82,7 @@ export class StepView {
 
   unmount() {
     destroyCharts(this.prefix);
+    this.dockWatch?.disconnect();
     this.timeline?.destroy();
     this.timeline = null;
     this.app.scene.setFoot(null);
@@ -278,23 +294,15 @@ export class PrepareView extends StepView {
     this.quiz = new Region(h("div.quiz"));
     this.f.body.append(section(null, {}, this.intro.node), section("预习题", {}, this.quiz.node));
 
-    // On a small screen the frame notes get their own tab so the joint table keeps all six rows.
-    this.compactQuery = window.matchMedia(COMPACT_QUERY);
-    this.onCompact = () => this.dock.setItems(this.dockItems());
-    this.compactQuery.addEventListener("change", this.onCompact);
+    this.watchDock(880, () => this.dock.setItems(this.dockItems()));
     this.dock = new Dock(this.app, this.prefix, this.dockItems(), "joints",
       (key, body) => (key === "frames" ? body.append(this.framesNote()) : this.renderJoints(body)));
   }
 
   dockItems() {
-    return this.compactQuery.matches
-      ? [{ key: "joints", label: "关节" }, { key: "frames", label: "坐标系与单位" }]
-      : [{ key: "joints", label: "关节与坐标系" }];
-  }
-
-  unmount() {
-    this.compactQuery?.removeEventListener("change", this.onCompact);
-    super.unmount();
+    return this.roomy
+      ? [{ key: "joints", label: "关节与坐标系" }]
+      : [{ key: "joints", label: "关节" }, { key: "frames", label: "坐标系与单位" }];
   }
 
   framesNote() {
@@ -315,7 +323,7 @@ export class PrepareView extends StepView {
       ["J6", "腕部 3", "法兰绕自身轴线转动"],
     ].map(([j, part, motion]) => [h("strong", j), part, motion]);
     const tableNode = table(["关节", "部位", "运动"], rows);
-    if (this.compactQuery.matches) {
+    if (!this.roomy) {
       body.append(tableNode);
       return;
     }
@@ -594,16 +602,14 @@ const coordinates = (values, digits) => values.map((v) => num(Math.abs(v) < 0.5 
 export class HandcalcView extends StepView {
   mount() {
     this.app.layout("split");
-    this.inputs = {};
+    // Numbers typed but not submitted stay when the student goes to another step and back.
+    this.inputs = this.app.handcalcInputs[`${this.snap.session?.id} ${this.snap.condition?.fingerprint}`] ||= {};
     this.app.scene.clearTraces(["ghost"]);
-    this.f = this.frame("用基点法计算给定时刻 J4 的位置、速度和加速度。可以分次提交，每项有 3 次机会。");
+    this.f = this.frame("用基点法计算给定时刻 J4 的位置、速度和加速度。可以分次提交，每项有 3 次机会，也可以直接进入下一步。");
     this.head = new Region(h("div"));
     this.items = new Region(h("div"));
     this.f.body.append(this.head.node, this.items.node);
-    // On a small screen the formula card gets its own tab so the table keeps all six rows.
-    this.compactQuery = window.matchMedia(COMPACT_QUERY);
-    this.onCompact = () => this.dock.setItems(this.dockItems());
-    this.compactQuery.addEventListener("change", this.onCompact);
+    this.watchDock(1080, () => this.dock.setItems(this.dockItems()));
     this.dock = new Dock(this.app, this.prefix, this.dockItems(), "given", (key, body) => {
       if (key === "given") this.renderGiven(body);
       else if (key === "formula") body.append(this.formulas());
@@ -614,14 +620,9 @@ export class HandcalcView extends StepView {
 
   dockItems() {
     const items = [{ key: "given", label: "已知量" }];
-    if (this.compactQuery.matches) items.push({ key: "formula", label: "公式" });
+    if (!this.roomy) items.push({ key: "formula", label: "公式" });
     items.push({ key: "q", label: "关节转角" });
     return items;
-  }
-
-  unmount() {
-    this.compactQuery?.removeEventListener("change", this.onCompact);
-    super.unmount();
   }
 
   async loadSeries() {
@@ -742,13 +743,14 @@ export class HandcalcView extends StepView {
       this.f.foot.append(this.nextButton("下一步：理论计算", "theory"));
       return;
     }
+    // The hand calculation may be left as it is: the way on is always open.
     const values = this.pending(hc);
     const count = Object.keys(values).length;
     const btn = button(count ? `提交 ${count} 项` : "提交", { kind: "primary", cls: "btn-block", disabled: !count || this.app.moving });
     btn.addEventListener("click", () => busy(btn, async () => {
       await this.app.post("/api/e2/handcalc", { values });
     }));
-    this.f.foot.append(btn);
+    this.f.foot.append(btn, this.nextButton("下一步：理论计算", "theory", { kind: "secondary" }));
   }
 
   renderGiven(body) {
@@ -764,11 +766,11 @@ export class HandcalcView extends StepView {
     const place = table(["关节", column(h("span", "中心 ", symLabel("\\mathbf p", "mm"))), column(h("span", "转轴 ", tex("\\mathbf k")))],
       joints.map((name, j) => [h("strong", name), coordinates(hc.centers_mm[j], 2), coordinates(hc.axes[j], 4)]), { rowClass });
     const given = h("div.given", motion, place, h("p.note", "J4、J5、J6 的转动不改变 J4 中心的位置。"));
-    if (this.compactQuery.matches) {
+    if (!this.roomy) {
       body.append(given);
       return;
     }
-    body.append(h("div.dock-split", h("div.dock-main", given), h("div.dock-side", this.formulas())));
+    body.append(h("div.dock-split.is-given", h("div.dock-main", given), h("div.dock-side", this.formulas())));
   }
 
   /** Where J4 is, and the base-point formulas of guide §4.2. A is given as a formula only: its numbers are the student's. */

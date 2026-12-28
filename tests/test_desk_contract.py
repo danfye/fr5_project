@@ -231,6 +231,21 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["error"], "请先完成：准备与概念")
         self.assertEqual((await self.client.get("/api/e2/report/preview")).status, 409)
 
+    async def test_the_layout_is_kept_and_a_damaged_file_does_no_harm(self):
+        async def stored():
+            async with self.client.get("/api/layout") as response:
+                return await response.json()
+
+        self.assertEqual(await stored(), {})
+        kept = await self.post("/api/layout", {"panel": 520, "split": 48.5, "rail": None, "other": 1})
+        self.assertEqual(kept, {"panel": 520.0, "split": 48.5})
+        self.assertEqual(await stored(), kept)
+        await self.post("/api/layout", {"panel": "wide"}, expect=400)
+        self.assertEqual(await stored(), kept)
+        for damaged in ("{", "[1]", '{"panel": "wide"}'):
+            self.desk.layout_path.write_text(damaged, encoding="utf-8")
+            self.assertEqual(await stored(), {})
+
     async def test_files_stay_inside_the_session(self):
         await self.post("/api/session", {"group": "3", "students": ["s1"]})
         ok = await self.client.get("/files/session.json")

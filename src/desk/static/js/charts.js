@@ -79,6 +79,15 @@ function squarePaths(u, seriesIdx, idx0, idx1, filtIdxs) {
   return { stroke: fill, fill };
 }
 
+/** uPlot takes line widths in CSS px but dashes in device px: keep them in step on an enlarged page. */
+function scaleDashes(u) {
+  for (const line of [...u.series, ...u.axes.map((axis) => axis.grid)]) {
+    if (!line.dash?.length) continue;
+    line.cssDash ||= line.dash;
+    line.dash = line.cssDash.map((v) => v * uPlot.pxRatio);
+  }
+}
+
 function seriesOpts(spec, markers) {
   const style = { ...STYLES[spec.style || "theory"], ...(spec.styleOverride || {}) };
   const opt = {
@@ -283,7 +292,7 @@ export function lineChart(id, container, opts) {
     size: (u, values) => {
       if (!values) return 56;
       const longest = values.reduce((m, v) => Math.max(m, v ? String(v).length : 0), 0);
-      return Math.max(minWidth, longest * 7.5 + 22);
+      return Math.max(minWidth, longest * 8 + 22);
     },
     labelSize: 18,
   });
@@ -337,6 +346,7 @@ export function lineChart(id, container, opts) {
     },
     focus: { alpha: 0.35 },
     hooks: {
+      drawClear: [scaleDashes],
       draw: [(u) => drawOverlay(u, handle, thresholds)],
       setCursor: [(u) => updateLegendValues(u, handle)],
     },

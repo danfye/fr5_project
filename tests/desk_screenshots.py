@@ -3,9 +3,9 @@
     QT_QPA_PLATFORM=offscreen python tests/desk_screenshots.py OUT_DIR [--preset B]
 
 Runs the backend in-process on the virtual controller (tests/_desk_harness.py), walks experiment 2
-and grabs every step at 1920×1080 and 1366×768 (⑥ 实机 also while the trajectory runs under a held
-run button), then exports the report and prints it to PDF the way the shell does. Writes OUT_DIR/<size>/<nn>_<step>.png, the report files and
-OUT_DIR/manifest.json.
+and grabs every step at 3840×2160, 1920×1080 and 1366×768 (⑥ 实机 also while the trajectory runs under a held
+run button), then exports the report and prints it to PDF the way the shell does. Writes
+OUT_DIR/<size>/<nn>_<step>.png, the report files and OUT_DIR/manifest.json.
 """
 
 import argparse
@@ -17,7 +17,7 @@ from pathlib import Path
 from _desk_harness import DeskHarness
 from _desk_qt import Page, app, pump
 
-SIZES = ((1920, 1080), (1366, 768))
+SIZES = ((3840, 2160), (1920, 1080), (1366, 768))
 
 
 def grab_sizes(page: Page, out: Path, name: str, manifest: dict) -> None:

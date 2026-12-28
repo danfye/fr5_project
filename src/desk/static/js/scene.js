@@ -7,6 +7,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { Line2 } from "three/addons/lines/Line2.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { h, icon, clear, segmented } from "./ui.js";
@@ -157,7 +159,6 @@ export class Scene3D {
     if (hasWebGL2()) {
       try {
         this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         this.renderer.setClearColor(0x000000, 0);
         this.renderer.outputColorSpace = THREE.SRGBColorSpace;
         this.renderer.shadowMap.enabled = true;
@@ -244,7 +245,8 @@ export class Scene3D {
           }
         });
       });
-      this.resizeObserver.observe(this.stage);
+      // In device pixels, so that enlarging the page (Ctrl + wheel, a larger window) counts too.
+      this.resizeObserver.observe(this.stage, { box: "device-pixel-content-box" });
       this.resize();
     }
   }
@@ -253,6 +255,7 @@ export class Scene3D {
     if (!this.renderer) return;
     const width = Math.max(1, this.stage.clientWidth);
     const height = Math.max(1, this.stage.clientHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height, false);
     this.renderer.domElement.style.width = `${width}px`;
     this.renderer.domElement.style.height = `${height}px`;
@@ -494,11 +497,23 @@ export class Scene3D {
     const baseCentre = base.isEmpty() ? centre : base.getCenter(new THREE.Vector3());
     blob.position.set(baseCentre.x, floorY + 0.0008, baseCentre.z);
 
-    const grid = new THREE.GridHelper(4, 40, 0xb7c1cd, 0xd3d9e1);
+    // 4 m wide, one line every 0.1 m. Wide lines: drawn as 1 px GL lines the grid stays hairline thin on
+    // an enlarged page, and Mesa's software renderer fills some of its cells on a large canvas.
+    const cross = [];
+    const lines = [];
+    for (let i = -20; i <= 20; i++) {
+      (i ? lines : cross).push(i / 10, 0, -2, i / 10, 0, 2, -2, 0, i / 10, 2, 0, i / 10);
+    }
+    const gridMaterials = [0xb7c1cd, 0xd3d9e1].map((color) => {
+      const material = this.lineMaterial({ color, width: 1, opacity: 0.55 });
+      material.depthWrite = false;
+      return material;
+    });
+    const grid = new THREE.Group();
     grid.position.set(baseCentre.x, floorY + 0.0004, baseCentre.z);
-    grid.material.transparent = true;
-    grid.material.opacity = 0.55;
-    grid.material.depthWrite = false;
+    [cross, lines].forEach((positions, i) => {
+      grid.add(new LineSegments2(new LineSegmentsGeometry().setPositions(positions), gridMaterials[i]));
+    });
 
     clear3(this.groundGroup);
     this.groundGroup.add(ground, grid, blob);

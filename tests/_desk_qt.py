@@ -1,5 +1,7 @@
 """A synchronous wrapper around one QWebEngineView, for the frontend test and the screenshot tool.
 
+The page is enlarged with the window the way the shell does it (``page_zoom``).
+
 ``Page`` loads the desk page, waits for ``window.fr5desk.ready`` (contract §10), evaluates
 JavaScript, presses and releases elements with real mouse events (so the page's pointer
 capture works) and saves screenshots. All calls block while running a local Qt event loop;
@@ -8,13 +10,17 @@ create the QApplication first (``app()``), with QT_QPA_PLATFORM=offscreen when h
 
 import json
 import os
+import sys
 import time
 
+from _support import REPO_ROOT
 from PySide6.QtCore import QEventLoop, QPoint, Qt, QTimer, QUrl
 from PySide6.QtTest import QTest
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication
+
+sys.path.insert(0, str(REPO_ROOT / "src" / "desk"))
 
 _APP = None
 
@@ -40,11 +46,17 @@ class Page:
         self.profile = QWebEngineProfile()
         self.view = QWebEngineView()
         self.view.setPage(QWebEnginePage(self.profile, self.view))
-        self.view.resize(width, height)
+        self._size(width, height)
         self.view.show()
 
-    def resize(self, width: int, height: int) -> None:
+    def _size(self, width: int, height: int) -> None:
+        from fr5desk.shell import page_zoom
+
         self.view.resize(width, height)
+        self.view.setZoomFactor(page_zoom(width, height))
+
+    def resize(self, width: int, height: int) -> None:
+        self._size(width, height)
         pump(1.0)
 
     def load(self, url: str, timeout_s: float = 60.0) -> None:
@@ -88,7 +100,8 @@ class Page:
                         f" return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
         if box is None:
             raise LookupError(f"no element {selector}")
-        return QPoint(round(box[0]), round(box[1]))
+        zoom = self.view.zoomFactor()
+        return QPoint(round(box[0] * zoom), round(box[1] * zoom))
 
     def _target(self):
         return self.view.focusProxy() or self.view
@@ -102,6 +115,19 @@ class Page:
     def release(self, selector: str) -> None:
         QTest.mouseRelease(self._target(), Qt.LeftButton, Qt.NoModifier, self.centre(selector))
         pump(0.1)
+
+    def drag(self, selector: str, dx: int, dy: int) -> None:
+        """Take the element at its centre and let go dx, dy CSS px further."""
+        start, zoom = self.centre(selector), self.view.zoomFactor()
+        QTest.mouseMove(self._target(), start)
+        QTest.mousePress(self._target(), Qt.LeftButton, Qt.NoModifier, start)
+        pump(0.1)
+        for part in (0.5, 1.0):
+            point = start + QPoint(round(dx * part * zoom), round(dy * part * zoom))
+            QTest.mouseMove(self._target(), point)
+            pump(0.1)
+        QTest.mouseRelease(self._target(), Qt.LeftButton, Qt.NoModifier, point)
+        pump(0.3)
 
     def click(self, selector: str) -> None:
         QTest.mouseClick(self._target(), Qt.LeftButton, Qt.NoModifier, self.centre(selector))

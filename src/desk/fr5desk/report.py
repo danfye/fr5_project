@@ -208,14 +208,16 @@ def render(session: Session, station: Station) -> str:
             for label, key in (("起始", "start_deg"), ("终止", "end_deg"))], cls="kv"))
 
     parts.append("<h2>3 手算核对</h2>")
-    if hand:
+    if hand and not any(item["tries"] for item in hand["items"]):
+        parts.append("<p>没有提交手算结果。</p>")
+    elif hand:
         parts.append(f"<p>计算时刻 t<sub>k</sub> = {hand['time_s']:.3f} s 时 {_e(hand['point'])} 的运动。</p>")
         rows = []
         for item in hand["items"]:
             judgement = item.get("judgement") or {}
             rows.append([_m(item["label"]), _e(item["unit"]), _e(", ".join(_num(v) for v in (item.get("last") or []))),
                          _e(", ".join(_num(v) for v in (item.get("answer") or []))),
-                         f"<td class='num'>{_num(judgement.get('value'), 3)} %</td>", f"<td class='num'>{_e(item['tries'])}</td>",
+                         f"<td class='num'>{_num(judgement['value'], 3) + ' %' if judgement else ''}</td>", f"<td class='num'>{_e(item['tries'])}</td>",
                          _verdict(item["passed"] if item["tries"] else None)])
         parts.append(_table(["项目", "单位", "手算值", "理论值", "误差", "提交次数", "结果"], rows))
 

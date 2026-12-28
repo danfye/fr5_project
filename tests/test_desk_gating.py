@@ -38,7 +38,15 @@ class GatingTest(unittest.TestCase):
         self.assertEqual(result["condition"], ("locked", "请先完成：准备与概念"))
         result = states(gating.Inputs(has_session=True, quiz_done=True, condition_ok=True, handcalc_remaining=2))
         self.assertEqual(result["handcalc"][0], "available")
-        self.assertEqual(result["theory"], ("locked", "还有 2 项手算未完成"))
+        self.assertEqual(result["theory"], ("available", ""))
+
+    def test_the_hand_calculation_may_be_left_undone(self):
+        for remaining in (None, 6, 0):
+            result = states(gating.Inputs(**{**ALL_BEFORE_REAL, "handcalc_remaining": remaining}))
+            self.assertEqual([result[key][0] for key in ("theory", "simulation", "real")], ["done", "done", "available"])
+        result = states(gating.Inputs(has_session=True, quiz_done=True, handcalc_remaining=None))
+        self.assertEqual(result["handcalc"], ("locked", "请先完成：选工况"))
+        self.assertEqual(result["theory"], ("locked", "请先完成：选工况"))
 
     def test_real_needs_the_simulation_of_this_condition(self):
         inputs = gating.Inputs(**{**ALL_BEFORE_REAL, "simulation_done": False})
