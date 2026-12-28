@@ -7,6 +7,10 @@ python3 docs/figures/make_formal_figures.py    # 正式指导书用图（约 10 
 python3 docs/figures/make_internal_figures.py  # 内部分析用图，并打印文档引用的数值（约 5 s）
 python3 docs/figures/make_dynamics_figures.py  # 实验三理论与仿真的对照图，并打印文档引用的数值（约 10 s）
 python3 docs/figures/build_formal_docx.py       # 由总纲 md 重新生成正式 docx，并读回核对
+python3 docs/figures/make_manual_figures.py     # 实验手册的示意图（约 5 s）
+python3 docs/figures/build_manuals.py           # 由 md 生成三份实验手册 docx，并核对内容、编号和引用
+# 实验二手册的软件截图（约 1 min，虚拟控制器，需要桌面软件的环境）
+env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen ~/miniconda3/envs/fr5-local/bin/python docs/figures/make_manual_screenshots.py
 ```
 
 依赖都在 `src/sim/requirements.txt` 里（numpy、matplotlib、Pillow、pybullet），内部图另用 scipy，生成 docx 另用 python-docx。这两个只是文档工具，不在依赖文件里，需要时自行安装。
@@ -26,6 +30,17 @@ python3 docs/figures/build_formal_docx.py       # 由总纲 md 重新生成正�
 | `software_steps.png` | 实验软件的八步流程与“先仿真后实机”约束 | 示意 |
 
 传感器为 D82 × 28 mm 圆柱，按实物尺寸画在法兰上；厂家 STEP 模型里没有传感器。
+
+## 实验手册用图
+
+在 `manual/` 中，嵌在 `docs/experiments/实验手册/` 的三份手册里。示意图由 `make_manual_figures.py` 画：细黑线，蓝、橙两种强调色，宋体，字号与正文相同，几何和数值取自 `fr5lab`。
+
+| 图 | 内容 |
+|---|---|
+| `e1_setup.png`、`e1_hole_grid.png`、`e1_reduction.png` | 实验一：装置侧视、孔位网格（也作记录图）、平行力系的简化 |
+| `e2_base_point.png` | 实验二：J4 的位置矢量、速度贡献和切向、法向加速度 |
+| `e3_setup.png`、`e3_wedge.png`、`e3_push_curve.png` | 实验三：推沙过程、楔体与推板受力、算例的阻力曲线（曲线图用论文风格） |
+| `e2_*.png`（其余） | 软件截图，由 `make_manual_screenshots.py` 截取：在虚拟控制器上走完工况 A，三方对照中的实测数据换成 2026-12-19 的实机记录 `work/verified/real_arm_20261219/accel_j1_cycloid_r4`。改了界面后要重截 |
 
 ## 内部分析用图
 

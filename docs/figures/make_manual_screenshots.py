@@ -1,0 +1,205 @@
+"""Software screenshots for the student manual of experiment 2 (docs/experiments/实验手册).
+
+    env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen python docs/figures/make_manual_screenshots.py
+
+Runs the desk software on the virtual controller (tests/_desk_harness.py), walks experiment 2 with
+condition A and saves the parts of the window each step of the manual talks about, cropped so that
+the text stays legible on an A4 page. The virtual arm only provides the operation; the measured
+data shown are a run of the real arm under the same condition
+(work/verified/real_arm_20261219/accel_j1_cycloid_r4). Needs the desktop software's environment
+(PySide6, aiohttp) and Pillow; writes docs/figures/manual/*.png.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+
+from _desk_harness import DeskHarness  # noqa: E402
+from _desk_qt import Page, app, pump  # noqa: E402
+
+OUT = HERE / "manual"
+REAL_RUN = ROOT / "work" / "verified" / "real_arm_20261219" / "accel_j1_cycloid_r4"
+CSS_SIZE = (1366, 860)      # the compact layout: the largest text for the printed width
+SCALE = 2                   # device pixels per CSS pixel
+DPI = 250                   # printed size of a part of the window: its 14 px text at 8 pt
+FULL_WIDTH_PX = 1500        # a whole window fills the page width, more pixels only add bytes
+FRAME = (150, 150, 150)
+
+
+class Camera:
+    def __init__(self, page: Page, out: Path):
+        self.page, self.out, self.height = page, out, 0
+        self.window(CSS_SIZE[1])
+
+    def window(self, height: int) -> None:
+        if height != self.height:
+            self.height = height
+            self.page.view.resize(CSS_SIZE[0] * SCALE, height * SCALE)
+            self.page.view.setZoomFactor(SCALE)
+            pump(1.0)
+
+    def shot(self, name: str, *selectors: str, window: int = CSS_SIZE[1]) -> None:
+        """Save the smallest rectangle around the elements (the whole window without any).
+
+        ``window`` is the height of the window: a low one leaves no gap between a short panel and its buttons.
+        """
+        from PIL import Image, ImageDraw
+
+        self.window(window)
+        pump(0.4)
+        full = self.out / f".{name}.full.png"
+        self.page.view.grab().save(str(full))
+        with Image.open(full) as image:
+            image = image.convert("RGB")
+        full.unlink()
+        if selectors:
+            boxes = [self.page.json(f"(() => {{ const e = document.querySelector({json.dumps(selector)});"
+                                    " if (!e) return null; const r = e.getBoundingClientRect();"
+                                    " return [r.left, r.top, r.right, r.bottom]; })()") for selector in selectors]
+            missing = [selector for selector, box in zip(selectors, boxes) if box is None]
+            if missing:
+                raise LookupError(f"{name}: no element {missing}")
+            box = (*(max(min(b[side] for b in boxes), 0) for side in (0, 1)),
+                   min(max(b[2] for b in boxes), CSS_SIZE[0]), min(max(b[3] for b in boxes), self.height))
+            image = image.crop(tuple(round(value * SCALE) for value in box))
+        if image.width > FULL_WIDTH_PX:
+            image = image.resize((FULL_WIDTH_PX, round(image.height * FULL_WIDTH_PX / image.width)), Image.Resampling.LANCZOS)
+        # A thin frame, so a white panel stands out from the paper.
+        ImageDraw.Draw(image).rectangle((0, 0, image.width - 1, image.height - 1), outline=FRAME, width=2)
+        if selectors and "#center" not in selectors:        # no 3D view: 256 colours are plenty
+            image = image.quantize(256, dither=Image.Dither.NONE)
+        path = self.out / f"{name}.png"
+        image.save(path, dpi=(DPI, DPI), optimize=True)
+        print(path.relative_to(ROOT) if path.is_relative_to(ROOT) else path, image.size, f"{path.stat().st_size // 1024} kB")
+
+
+def real_arm_table():
+    """The stored real-arm run as the desk's measured table: joint angles, centres, local fits."""
+    from fr5lab.data import KinematicsTable, filtered_kinematics
+    from fr5lab.model import forward_kinematics
+
+    with (REAL_RUN / "actual_state_20004.csv").open(encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    time_s = np.array([float(row["time_s"]) for row in rows])
+    q_deg = np.array([[float(row[f"q{joint}_deg"]) for joint in range(1, 7)] for row in rows])
+    centers = np.array([forward_kinematics(q).centers for q in q_deg])
+    zeros = np.zeros_like(centers)
+    return filtered_kinematics(KinematicsTable(time_s, q_deg, np.zeros_like(q_deg), centers, zeros, zeros))
+
+
+def put_real_data(harness: DeskHarness) -> None:
+    from fr5desk import kinematics
+    from fr5lab.data import write_kinematics_csv
+
+    session = harness.desk.session
+    run = [run for run in session.real_runs() if run["outcome"] == "completed"][-1]
+    table = real_arm_table()
+    for name in (kinematics.MEASURED_CSV, kinematics.FILTERED_KINEMATICS_CSV):
+        path = session.directory / run["dir"] / name
+        if not path.exists():
+            raise FileNotFoundError(path)
+        write_kinematics_csv(path, table)
+
+
+def open_step(page: Page, harness: DeskHarness, step: str) -> None:
+    page.load(harness.page_url)
+    page.wait(f"window.fr5desk.snapshot.current_step === {json.dumps(step)}")
+    pump(1.5)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", type=Path, default=OUT)
+    out = parser.parse_args().out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    app()
+    with tempfile.TemporaryDirectory(prefix="fr5_manual_") as work:
+        harness = DeskHarness(Path(work))
+        page = Page(*CSS_SIZE)
+        camera = Camera(page, out)
+        try:
+            page.load(harness.page_url)
+            pump(1.5)
+            camera.shot("e2_start", ".modal")
+            page.unload()
+
+            harness.walk("prepare", preset="A", students=("2026101", "2026102"))
+            open_step(page, harness, "prepare")
+            camera.shot("e2_window")
+            page.unload()
+
+            harness.walk_on("condition")
+            harness.post("/api/e2/condition", {"preset": "A"})
+            open_step(page, harness, "condition")
+            camera.shot("e2_condition", "#panel", window=560)
+            page.unload()
+
+            harness.walk_on("handcalc")
+            open_step(page, harness, "handcalc")
+            camera.shot("e2_given", "#dock")
+            camera.shot("e2_handcalc", "#panel", window=660)
+            page.unload()
+
+            harness.walk_on("theory")
+            harness.post("/api/e2/theory")
+            open_step(page, harness, "theory")
+            page.click(".data-list tbody tr:nth-child(4)")
+            camera.shot("e2_theory", "#center")
+            page.unload()
+
+            harness.walk_on("simulation")
+            harness._simulation()
+            open_step(page, harness, "simulation")
+            camera.shot("e2_simulation", "#dock")
+            page.unload()
+
+            harness.walk_on("real")
+            open_step(page, harness, "real")
+            harness.post("/api/e2/real/prepare")
+            pump(1.0)
+            camera.shot("e2_real_ready", "#panel", window=700)
+            harness.post("/api/e2/real/arm", {"phase": "start"})
+            page.wait("!document.querySelector('button.hold').disabled")
+            page.press("button.hold")
+            harness.wait_state(lambda s: s["real"]["phase"] == "at_start", 20)
+            page.release("button.hold")
+            harness.post("/api/e2/real/arm", {"phase": "trajectory"})
+            page.wait("!document.querySelector('button.hold').disabled")
+            page.press("button.hold")
+            pump(1.2)
+            camera.shot("e2_real_running", "#panel", window=700)
+            harness.wait_state(lambda s: any(r.get("outcome") == "completed" for r in s["real"]["runs"]), 20)
+            page.release("button.hold")
+            pump(1.0)
+            page.unload()
+            put_real_data(harness)
+
+            harness.walk_on("compare")
+            open_step(page, harness, "compare")
+            page.wait("!!document.querySelector('.dtable-err')")
+            pump(1.5)
+            camera.shot("e2_compare")
+            page.unload()
+
+            harness.walk_on("report")
+            open_step(page, harness, "report")
+            camera.shot("e2_report")
+        finally:
+            page.close()
+            harness.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -54,6 +54,7 @@ SYMBOLS = {
     "geq": "≥", "ne": "≠", "neq": "≠", "infty": "∞", "partial": "∂", "nabla": "∇", "to": "→",
     "rightarrow": "→", "circ": "∘", "prime": "′", "cdots": "⋯", "ldots": "…", "%": "%",
     ",": "\u2009", ";": "\u2005", ":": "\u2005", "!": "", "quad": "\u2003", "qquad": "\u2003\u2003",
+    "|": "‖", "Vert": "‖", "vert": "|",
 }
 LARGE_OPERATORS = {"sum": "∑", "prod": "∏", "int": "∫"}
 FUNCTIONS = set("sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh exp ln log lg "
@@ -63,6 +64,10 @@ ACCENTS = {"dot": "\u0307", "ddot": "\u0308", "hat": "\u0302", "bar": "\u0305", 
            "vec": "\u20d7", "overrightarrow": "\u20d7"}
 # A superscript \circ or \prime is the degree or prime sign, not a raised symbol.
 SCRIPT_SIGNS = {"∘": "°", "′": "′"}
+MATRICES = {"bmatrix": ("[", "]"), "pmatrix": ("(", ")")}
+LIMITS_BELOW = ("max", "min", "lim")
+# What ends the operand of a sum or an integral.
+OPERAND_ENDS = set("=≈≤≥<>+\u2212±,，;；")
 
 
 def _math(tag: str, *children):
@@ -79,11 +84,13 @@ class _Latex:
     with neighbouring text of the same style, kind "node" a list of finished elements.
     Style is the OMML m:sty value; letters are italic and everything else upright unless a
     font command says otherwise, as in TeX. operator marks function names and large
-    operators, which get a thin space before an operand as TeX gives them.
+    operators, which get a thin space before an operand as TeX gives them. In a displayed
+    formula the limits of sums, integrals and minima stand above and below their sign; the
+    sign is then a "nary" atom until its operand is known.
     """
 
-    def __init__(self, source: str, size: Pt | None = None):
-        self.source, self.at, self.size = source, 0, size
+    def __init__(self, source: str, size: Pt | None = None, display: bool = False):
+        self.source, self.at, self.size, self.display = source, 0, size, display
 
     def omml(self):
         return _math("oMath", *self.elements(self.sequence(None, "")))
@@ -101,15 +108,22 @@ class _Latex:
         letter = char.isalpha() and (char.isascii() or char.islower())
         return "i" if letter else "p"
 
-    def sequence(self, font, closing: str) -> list:
+    def closing_here(self, closings) -> str | None:
+        return next((closing for closing in closings if self.source.startswith(closing, self.at)), None)
+
+    def sequence(self, font, *closings: str) -> list:
+        """The atoms up to one of ``closings`` (the end of the source for ""), which is skipped."""
         atoms = []
         while True:
             char = self.peek()
-            if char == closing:
-                self.at += len(closing)
+            self.closed = self.closing_here([closing for closing in closings if closing])
+            if self.closed:
+                self.at += len(self.closed)
                 return atoms
             if not char:
-                self.fail("缺少 }")
+                if closings == ("",):
+                    return atoms
+                self.fail("缺少 " + " 或 ".join(closings))
             if char.isspace():
                 self.at += 1
             elif char in "_^":
@@ -167,9 +181,51 @@ class _Latex:
             return ("text", GREEK[name], self.style(GREEK[name], font), False)
         if name in SYMBOLS:
             return ("text", SYMBOLS[name], font if font in ("b", "bi") else "p", False)
-        if name in ("left", "right"):
-            return self.atom(font)
+        if name == "sqrt":
+            hide = _math("degHide")
+            hide.set(qn("m:val"), "1")
+            return ("node", [_math("rad", _math("radPr", hide), _math("deg"),
+                                   _math("e", *self.elements(self.argument(font))))], None, False)
+        if name == "left":
+            opening = self.delimiter()
+            inside = self.elements(self.sequence(font, "\\right"))
+            return ("node", [self.fenced(opening, self.delimiter(), *inside)], None, False)
+        if name == "begin":
+            return self.matrix(font)
         self.fail(f"不支持的命令 \\{name}")
+
+    def delimiter(self) -> str:
+        """The bracket after \\left or \\right; "." is none."""
+        while self.peek().isspace():
+            self.at += 1
+        kind, char, _, _ = self.atom(None)
+        if kind != "text":
+            self.fail("\\left 或 \\right 后面要跟括号")
+        return "" if char == "." else char
+
+    @staticmethod
+    def fenced(opening: str, closing: str, *children):
+        properties = _math("dPr")
+        for tag, char in (("begChr", opening), ("endChr", closing)):
+            mark = _math(tag)
+            mark.set(qn("m:val"), char)
+            properties.append(mark)
+        return _math("d", properties, _math("e", *children))
+
+    def matrix(self, font):
+        end = self.source.find("}", self.at)
+        name = self.source[self.at + 1:end]
+        if self.peek() != "{" or name not in MATRICES:
+            self.fail("只支持 bmatrix 和 pmatrix")
+        self.at = end + 1
+        stop = "\\end{" + name + "}"
+        rows, row, self.closed = [], [], ""
+        while self.closed != stop:
+            row.append(_math("e", *self.elements(self.sequence(font, stop, "\\\\", "&"))))
+            if self.closed != "&":
+                rows.append(_math("mr", *row))
+                row = []
+        return ("node", [self.fenced(*MATRICES[name], _math("m", *rows))], None, False)
 
     def scripts(self, base, font) -> list:
         lower = upper = None
@@ -178,6 +234,8 @@ class _Latex:
             mark = self.peek()
             self.at += 1
             script = self.argument(font)
+            if len(script) == 1 and script[0][1] in ("+", "\u2212"):       # e^{+}: a sign on its own is text
+                script = [("text", script[0][1], "text", False)]
             if mark == "^" and len(script) == 1 and script[0][0] == "text" and script[0][1] in SCRIPT_SIGNS:
                 sign += SCRIPT_SIGNS[script[0][1]]
             elif mark == "_":
@@ -185,7 +243,11 @@ class _Latex:
             else:
                 upper = self.elements(script)
         result = [base]
-        if lower is not None or upper is not None:
+        if self.display and base[0] == "text" and base[1] in LARGE_OPERATORS.values():
+            result = [("nary", (base[1], lower, upper), None, False)]
+        elif self.display and lower is not None and upper is None and base[1] in LIMITS_BELOW:
+            result = [("node", [_math("limLow", _math("e", *self.elements([base])), _math("lim", *lower))], None, True)]
+        elif lower is not None or upper is not None:
             parts = [_math("e", *self.elements([base]))]
             if lower is not None:
                 parts.append(_math("sub", *lower))
@@ -197,7 +259,41 @@ class _Latex:
             result.append(("text", sign, "p", False))
         return result
 
+    def nary(self, sign, operand):
+        """A sum or an integral with its limits and operand."""
+        char, lower, upper = sign
+        mark, place = _math("chr"), _math("limLoc")
+        mark.set(qn("m:val"), char)
+        place.set(qn("m:val"), "subSup" if char == "∫" else "undOvr")
+        properties = _math("naryPr", mark, place)
+        for tag, limit in (("subHide", lower), ("supHide", upper)):
+            if limit is None:
+                hide = _math(tag)
+                hide.set(qn("m:val"), "1")
+                properties.append(hide)
+        return _math("nary", properties, _math("sub", *(lower or [])), _math("sup", *(upper or [])),
+                     _math("e", *self.elements(operand)))
+
+    @staticmethod
+    def operand_end(atoms, start: int) -> int:
+        """Where the operand of a sum or an integral ends; signs inside its brackets belong to it."""
+        depth = 0
+        for index in range(start, len(atoms)):
+            text = atoms[index][1] if atoms[index][0] == "text" else None
+            if text in ("(", "["):
+                depth += 1
+            elif text in (")", "]"):
+                depth -= 1
+            if depth < 0 or depth == 0 and text in OPERAND_ENDS:
+                return index
+        return len(atoms)
+
     def elements(self, atoms) -> list:
+        sign = next((index for index, atom in enumerate(atoms) if atom[0] == "nary"), None)
+        if sign is not None:
+            end = self.operand_end(atoms, sign + 1)
+            node = ("node", [self.nary(atoms[sign][1], atoms[sign + 1:end])], None, False)
+            return self.elements([*atoms[:sign], node, *atoms[end:]])
         spaced = []
         for index, atom in enumerate(atoms):
             spaced.append(atom)
@@ -217,9 +313,14 @@ class _Latex:
         return out
 
     def run(self, text: str, style: str):
-        sty = _math("sty")
-        sty.set(qn("m:val"), style)
-        run = _math("r", _math("rPr", sty))
+        """A run of one style. Words such as sim or calc and signs without operands are marked as
+        plain text: LibreOffice would read them as commands of its formula language."""
+        if style == "text" or (style == "p" and len(text) > 2 and text.isalpha() and text.isascii() and text not in FUNCTIONS):
+            run = _math("r", _math("rPr", _math("nor")))
+        else:
+            sty = _math("sty")
+            sty.set(qn("m:val"), style)
+            run = _math("r", _math("rPr", sty))
         if self.size:
             properties = OxmlElement("w:rPr")
             for tag in ("w:sz", "w:szCs"):
@@ -235,9 +336,9 @@ class _Latex:
         return run
 
 
-def math_text(latex: str) -> str:
+def math_text(latex: str, display: bool = False) -> str:
     """The text Word holds for a formula: the characters of its runs in order."""
-    return "".join(node.text for node in _Latex(latex).omml().iter(qn("m:t")))
+    return "".join(node.text for node in _Latex(latex, display=display).omml().iter(qn("m:t")))
 
 
 def text_of(element) -> str:
@@ -341,7 +442,8 @@ def add_table(document: Document, rows) -> None:
             add_runs(paragraph, text, bold=row_index == 0, size=Pt(10.5))
 
 
-def build() -> None:
+def blank_document() -> Document:
+    """The formal docx without its body: page setup, styles and no person's name."""
     document = Document(str(TARGET))
     # The repository is public: the template's author fields must not carry a person's name.
     properties = document.core_properties
@@ -357,6 +459,11 @@ def build() -> None:
     for rel_id, rel in list(document.part.rels.items()):
         if rel.reltype == RT.IMAGE:
             document.part.drop_rel(rel_id)
+    return document
+
+
+def build() -> None:
+    document = blank_document()
     for kind, payload in blocks(SOURCE.read_text(encoding="utf-8")):
         if kind == "title":
             paragraph = document.add_paragraph()
