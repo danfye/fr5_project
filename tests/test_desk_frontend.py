@@ -19,7 +19,7 @@ from pathlib import Path
 from _support import REPO_ROOT
 
 APP = REPO_ROOT / "src" / "desk" / "app.py"
-PROBE = ("JSON.stringify({rail: window.fr5desk.rail(), meshes: window.fr5desk.sceneMeshCount(),"
+PROBE = ("JSON.stringify({steps: window.fr5desk.steps(), meshes: window.fr5desk.sceneMeshCount(),"
          " webgl: window.fr5desk.webgl, token: window.fr5desk.token, charts: window.fr5desk.chartIds(),"
          " app: window.fr5desk.snapshot && window.fr5desk.snapshot.app})")
 
@@ -40,9 +40,9 @@ class DeskFrontendTest(unittest.TestCase):
             self.assertEqual(completed.returncode, 0, completed.stderr[-3000:])
             self.assertGreater(shot.stat().st_size, 20000)
             hooks = json.loads(shot.with_suffix(".json").read_text(encoding="utf-8"))
-            self.assertEqual([item["key"] for item in hooks["rail"]],
+            self.assertEqual([item["key"] for item in hooks["steps"]],
                              ["prepare", "condition", "handcalc", "theory", "simulation", "real", "compare", "report"])
-            self.assertEqual({item["state"] for item in hooks["rail"]}, {"locked"})   # no session yet
+            self.assertEqual({item["state"] for item in hooks["steps"]}, {"locked"})   # no session yet
             self.assertEqual(hooks["meshes"], 8)
             self.assertTrue(hooks["token"])
             self.assertEqual(hooks["app"]["name"], "机械臂理论力学实验平台")
@@ -135,7 +135,7 @@ class DeskHoldButtonTest(unittest.TestCase):
 
     def test_the_dividers_are_dragged_kept_and_put_back(self):
         harness, page = self.harness, self.page
-        sizes = ("['rail', 'panel', 'viewport'].map((id) => { const r = document.getElementById(id).getBoundingClientRect();"
+        sizes = ("['panel', 'viewport'].map((id) => { const r = document.getElementById(id).getBoundingClientRect();"
                  " return id === 'viewport' ? r.height : r.width; })")
         for window in ((1366, 768), (3840, 2160)):
             page.resize(*window)
@@ -143,21 +143,20 @@ class DeskHoldButtonTest(unittest.TestCase):
             harness.walk("handcalc")
             page.load(harness.page_url)
             page.wait("!!document.querySelector('.hc-item')")
-            rail, panel, view = page.json(sizes)
+            panel, view = page.json(sizes)
             page.drag(".divider-panel", -60, 0)
-            page.drag(".divider-rail", 24, 0)
             page.drag(".divider-split", 0, -50)
             dragged = page.json(sizes)
-            for value, wanted in zip(dragged, (rail + 24, panel + 60, view - 50)):
+            for value, wanted in zip(dragged, (panel + 60, view - 50)):
                 self.assertAlmostEqual(value, wanted, delta=2)
             page.load(harness.page_url + "&again")           # the software opened the next time
             for value, wanted in zip(page.json(sizes), dragged):
                 self.assertAlmostEqual(value, wanted, delta=1)
             page.drag(".divider-panel", -3000, 0)
             self.assertGreaterEqual(page.json("document.getElementById('viewport').clientWidth"), 640)
-            for name in ("rail", "panel", "split"):
+            for name in ("panel", "split"):
                 page.js(f"document.querySelector('.divider-{name}').dispatchEvent(new MouseEvent('dblclick'))")
-            for value, wanted in zip(page.json(sizes), (rail, panel, view)):
+            for value, wanted in zip(page.json(sizes), (panel, view)):
                 self.assertAlmostEqual(value, wanted, delta=1)
             page.wait("fetch('/api/layout').then((r) => r.text()).then((t) => { window.kept = t; }), window.kept === '{}'", 3)
             page.unload()
@@ -180,6 +179,44 @@ class DeskHoldButtonTest(unittest.TestCase):
         page.wait("!!document.querySelector('.hc-item')")
         self.assertEqual(page.js("document.querySelector('.hc-input').value"), "12.5")
         self.assertFalse(harness.get("/api/state")["handcalc"]["unlocked"])
+
+    def test_the_steps_in_the_head_show_the_way_and_fit(self):
+        harness, page = self.harness, self.page
+        harness.walk("theory")
+        for window in ((1366, 768), (3840, 2160)):
+            page.resize(*window)
+            page.load(harness.page_url)
+            page.wait("!!document.querySelector('.step.is-current')")
+            self.assertEqual(page.json("[...document.querySelectorAll('.step')].map((e) => e.dataset.state)"),
+                             ["done", "done", "done", "active", "locked", "locked", "locked", "locked"])
+            ends = page.json("[document.querySelector('.step:last-child').getBoundingClientRect().right,"
+                             " document.querySelector('.hdr-menus').getBoundingClientRect().left,"
+                             " document.querySelector('.hdr-menus').getBoundingClientRect().right, window.innerWidth]")
+            self.assertLess(ends[0], ends[1])
+            self.assertLessEqual(ends[2], ends[3])
+        page.click(".step[data-key='report'] button")           # locked: it says why and stays
+        state = harness.get("/api/state")
+        self.assertEqual(page.js("document.querySelector('.toast').textContent"), state["steps"][-1]["reason"])
+        self.assertEqual(state["current_step"], "theory")
+        page.click(".step[data-key='condition'] button")
+        page.wait("window.fr5desk.snapshot.current_step === 'condition'")
+
+    def test_the_data_list_gives_the_values_of_the_curve_and_sets_the_time(self):
+        harness, page = self.harness, self.page
+        harness.walk("theory")
+        harness.post("/api/e2/theory")
+        page.load(harness.page_url)
+        page.wait("document.querySelectorAll('.dtable-list tbody tr').length === 11")
+        rows = page.json("[...document.querySelectorAll('.dtable-list tbody tr')].map((r) => [...r.cells].map((c) => c.textContent))")
+        series = harness.get("/api/e2/series/theory")
+        curve = dict(zip((round(t, 3) for t in series["time_s"]), series["curves"]["velocity"]["theory"]))
+        for number, (n, t, value) in enumerate(rows, 1):
+            self.assertEqual(int(n), number)
+            self.assertAlmostEqual(float(t), 0.2 * (number - 1), places=3)
+            self.assertAlmostEqual(float(value), curve[float(t)], delta=0.0051)
+        page.click(".dtable-list tbody tr:nth-child(4)")
+        self.assertIn("0.600 s 时", page.js("document.querySelector('.dtable-values').textContent"))
+        self.assertEqual(page.json("[...document.querySelectorAll('.dtable-list tr.is-hl')].map((r) => r.cells[0].textContent)"), ["4"])
 
     # --- the arm does not stop (plan 1.1) ----------------------------------------------------------
 

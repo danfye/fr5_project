@@ -4,7 +4,7 @@
 // dotted); error panels on a log axis.
 
 import uPlot from "uplot";
-import { h, clear, num, sci } from "./ui.js";
+import { h, clear, num, sci, tex } from "./ui.js";
 
 /** Axis text follows the caption size of the stylesheet (larger on large screens). */
 function axisFont(weight = "") {
@@ -20,6 +20,8 @@ export const JOINT_IDLE = "#A3ADBA";
 export function jointColor(j, moving) {
   return !moving || !moving.length || moving.includes(j) ? JOINT_COLORS[j] : JOINT_IDLE;
 }
+
+const MARK_COLOR = "#7A1FA2";     // the numbered points of the data list
 
 export const STYLES = {
   theory: { stroke: "#000000", width: 1.8, dash: [7, 5], marker: null },
@@ -170,7 +172,7 @@ export function thresholdSwatch(kind) {
 }
 
 // ------------------------------------------------------------------ ranges and axes
-function linearRange(u, min, max) {
+function linearRange(min, max, headroom = 0.1) {
   if (min == null || max == null) return [0, 1];
   if (min === max) {
     const pad = Math.abs(min) * 0.1 || 1;
@@ -178,7 +180,7 @@ function linearRange(u, min, max) {
   }
   const span = max - min;
   let lo = min - span * 0.06;
-  let hi = max + span * 0.1;
+  const hi = max + span * headroom;
   if (min >= 0 && min < span * 0.15) lo = 0 - span * 0.03;
   return [lo, hi];
 }
@@ -229,7 +231,7 @@ function baseAxis(label, extra = {}) {
 /**
  * lineChart(id, container, {x, series:[{label, values, style, color, unit}], yLabel,
  *   xLabel, log, thresholds:[{value, kind:"meas"|"sim", label}], sync, markers,
- *   onPick(t), empty})
+ *   marks:[index…] (numbered points on the first curve), onPick(t), empty})
  */
 export function lineChart(id, container, opts) {
   registry.get(id)?.destroy();
@@ -327,7 +329,7 @@ export function lineChart(id, container, opts) {
           return [10 ** (lo - pad), 10 ** (hi + pad)];
         },
       }
-      : { range: (u, min, max) => linearRange(u, opts.yMin ?? min, opts.yMax ?? max) },
+      : { range: (u, min, max) => linearRange(opts.yMin ?? min, opts.yMax ?? max, opts.marks ? 0.18 : 0.1)     /* the marks have numbers above them */ },
   };
 
   const uopts = {
@@ -406,6 +408,7 @@ function drawOverlay(u, handle, thresholds) {
     ctx.lineTo(left + width, y);
     ctx.stroke();
   }
+  drawMarks(u, handle);
   // Time marker (3D scrubber / t_k).
   if (handle.marker != null) {
     const x = Math.round(u.valToPos(handle.marker, "x", true)) + 0.5;
@@ -435,6 +438,75 @@ function drawOverlay(u, handle, thresholds) {
   ctx.restore();
 }
 
+/** The points of the data list on the first curve, numbered as in the list. */
+function drawMarks(u, handle) {
+  const { ctx, bbox } = u;
+  const px = uPlot.pxRatio;
+  ctx.setLineDash([]);
+  ctx.strokeStyle = ctx.fillStyle = MARK_COLOR;
+  ctx.lineWidth = 1.3 * px;
+  ctx.font = `${11 * px}px ${getComputedStyle(document.body).fontFamily}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  (handle.opts.marks || []).forEach((i, n) => {
+    if (u.data[1][i] == null) return;
+    const x = u.valToPos(u.data[0][i], "x", true);
+    const y = u.valToPos(u.data[1][i], "y", true);
+    if (x < bbox.left - 1 || x > bbox.left + bbox.width + 1) return;
+    const r = 4 * px;
+    ctx.beginPath();
+    for (const [dx, dy] of [[r, 0], [r * 0.5, r * 0.87], [r * 0.5, -r * 0.87]]) {
+      ctx.moveTo(x - dx, y - dy);
+      ctx.lineTo(x + dx, y + dy);
+    }
+    ctx.stroke();
+    ctx.fillText(String(n + 1), Math.max(bbox.left + 6 * px, Math.min(bbox.left + bbox.width - 8 * px, x)), y - 8 * px);
+  });
+}
+
+// ------------------------------------------------------------------ data list
+const LIST_POINTS = 11;     // from the start to the end of the motion, evenly spaced
+
+/**
+ * The values of the series at numbered instants, to be copied into the tables of the handout:
+ * {node, marks, setMarker}. `marks` are the indices of the instants for lineChart; `onPick(t)` is called
+ * for a clicked row; setMarker(t) highlights the row of that instant.
+ */
+export function dataList(x, series, { unit, digits = 2, onPick }) {
+  const count = Math.min(LIST_POINTS, x.length);
+  const marks = Array.from({ length: count }, (_, n) => {
+    const t = x[0] + ((x[x.length - 1] - x[0]) * n) / (count - 1);
+    return x.reduce((best, v, i) => (Math.abs(v - t) < Math.abs(x[best] - t) ? i : best), 0);
+  });
+  const rows = marks.map((i, n) => h("tr", { on: { click: () => onPick?.(x[i]) } },
+    h("td", String(n + 1)), h("td.num", num(x[i], 3)), series.map((s) => h("td.num", num(s.values[i], digits)))));
+  const node = h("div.data-list",
+    h("div.data-list-head", h("span", "数据列表"), h("span.data-list-unit", `单位 ${unit}`)),
+    h("div.data-list-body", h("table.dtable.dtable-list",
+      h("thead", h("tr", h("th", "序号"), h("th.num", tex("t"), " (s)"), series.map((s) => h("th.num", s.label)))),
+      h("tbody", rows))));
+  return {
+    node, marks,
+    setMarker: (t) => marks.forEach((i, n) => rows[n].classList.toggle("is-hl", Math.abs(x[i] - t) < 1e-6)),
+  };
+}
+
+/** A chart with its data list beside it; takes what lineChart takes and returns the chart's handle. */
+export function listedChart(id, container, opts) {
+  const series = (opts.series || []).filter((s) => s?.values?.length);
+  if (!opts.x?.length || !series.length) return lineChart(id, container, opts);
+  const list = dataList(opts.x, series, opts);
+  const plot = h("div.listed-plot");
+  container.append(h(`div.listed.listed-${series.length}`, plot, list.node));
+  const handle = lineChart(id, plot, { ...opts, series, marks: list.marks });
+  const setMarker = handle.setMarker;
+  handle.setMarker = (t) => {
+    setMarker(t);
+    list.setMarker(t);
+  };
+  return handle;
+}
+
 function buildLegend(node, series, opts, handle, thresholds = []) {
   clear(node);
   const items = h("div.lg-items");
@@ -458,10 +530,12 @@ function buildLegend(node, series, opts, handle, thresholds = []) {
     items.append(h("span.lg-item.lg-static", thresholdSwatch(t.kind), h("span.lg-label", t.label || "判据")));
   }
   node.append(items);
+  if (handle) node.append(handle.cursorTime = h("span.lg-time"));
 }
 
 function updateLegendValues(u, handle) {
   const idx = u.cursor.idx;
+  if (handle.cursorTime) handle.cursorTime.textContent = idx == null ? "" : `光标 t = ${num(u.data[0][idx], 3)} s`;
   (handle.legendValues || []).forEach((slot, i) => {
     const v = idx == null ? null : (handle.raw?.[i] ?? u.data[i + 1])?.[idx];
     const text = v == null ? "" : `${slot.log ? sci(v, 2) : num(v, slot.digits)} ${slot.unit}`.trim();

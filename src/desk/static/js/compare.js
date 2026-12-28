@@ -3,7 +3,7 @@
 // black limit lines) below; the largest errors and the student's analysis are at the side.
 
 import { h, clear, Region, button, busy, banner, segmented, tabs, table, measure, limit, num, section, toast } from "./ui.js";
-import { lineChart, destroyCharts } from "./charts.js";
+import { lineChart, dataList, destroyCharts } from "./charts.js";
 import { StepView } from "./exp_kinematics.js";
 
 const QUANTITIES = [
@@ -109,7 +109,7 @@ export class CompareView extends StepView {
     const curve = s?.curves?.[this.quantity];
     const top = h("div.cmp-top");
     const bottom = h("div.cmp-bottom");
-    clear(this.plots).append(top, bottom);
+    clear(this.plots).append(h("div.cmp-charts", top, bottom));
     if (!s || !curve) {
       if (this.snap.compare?.run == null) top.append(h("div.chart-empty", "没有可以对照的实测数据"));
       return;
@@ -120,9 +120,13 @@ export class CompareView extends StepView {
       curve.simulation ? { label: "仿真", values: curve.simulation, style: "simulation", unit } : null,
       curve.measured ? { label: "实测", values: curve.measured, style: "measured", unit } : null,
     ].filter(Boolean);
+    const list = dataList(s.time_s, main.slice(), {
+      unit, digits: q.digits, onPick: (t) => [this.mainChart, this.errChart, list].forEach((part) => part.setMarker(t)),
+    });
+    this.plots.append(list.node);
     (curve.others || []).forEach((values, i) => main.push({ label: `第 ${s.other_runs[i]} 次实测`, values, style: "other", unit }));
     this.mainChart = lineChart(`${this.prefix}main`, top, {
-      x: s.time_s, series: main, yLabel: `J4 ${q.name} (${unit})`, unit, digits: q.digits, sync: "cmp", xLabel: "", yWidth: Y_WIDTH,
+      x: s.time_s, series: main, yLabel: `J4 ${q.name} (${unit})`, unit, digits: q.digits, sync: "cmp", xLabel: "", yWidth: Y_WIDTH, marks: list.marks,
     });
 
     // Legend order follows the main panel: 仿真 before 实测. An RMS limit is compared with the RMS

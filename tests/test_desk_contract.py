@@ -237,7 +237,7 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
                 return await response.json()
 
         self.assertEqual(await stored(), {})
-        kept = await self.post("/api/layout", {"panel": 520, "split": 48.5, "rail": None, "other": 1})
+        kept = await self.post("/api/layout", {"panel": 520, "split": 48.5, "rail": 200, "other": 1})
         self.assertEqual(kept, {"panel": 520.0, "split": 48.5})
         self.assertEqual(await stored(), kept)
         await self.post("/api/layout", {"panel": "wide"}, expect=400)

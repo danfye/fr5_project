@@ -1,11 +1,11 @@
-// Application shell: header and help menu, arm status bar, step rail, 3D view, step routing,
+// Application shell: header with the steps and the help menu, arm status bar, 3D view, step routing,
 // session, safety and maintenance dialogs, session log, WS wiring, test hooks.
 
 import * as link from "./link.js";
 import { Link, sent, hasToken } from "./link.js";
 import { h, icon, mark, clear, toast, modal, busy, button, isUserStop } from "./ui.js";
 import { StatusBar } from "./statusbar.js";
-import { Rail } from "./rail.js";
+import { Steps } from "./steps.js";
 import { Layout } from "./layout.js";
 import { Scene3D } from "./scene.js";
 import { chartIds, chartSeries } from "./charts.js";
@@ -20,7 +20,7 @@ const VIEWS = { ...KINEMATICS_VIEWS, compare: CompareView, report: ReportView };
 const hooks = {
   ready: false,
   snapshot: null,
-  rail: () => app?.rail?.states() || [],
+  steps: () => app?.steps?.states() || [],
   sceneMeshCount: () => app?.scene?.meshCount || 0,
   webgl: false,
   chartSeries,
@@ -35,7 +35,7 @@ class App {
     const $ = (id) => document.getElementById(id);
     this.dom = {
       app: $("app"), hdr: $("hdr"), maint: $("maint-bar"), status: $("statusbar"), workspace: $("workspace"),
-      rail: $("rail"), center: $("center"), viewport: $("viewport"), dock: $("dock"), page: $("page"),
+      center: $("center"), viewport: $("viewport"), dock: $("dock"), page: $("page"),
       panel: $("panel"), boot: $("boot"),
     };
     this.dom.mnav = h("nav.mnav", { "aria-label": "维护页面" });
@@ -53,13 +53,18 @@ class App {
     this.menuOpen = false;
 
     this.statusbar = new StatusBar(this.dom.status);
-    this.rail = new Rail(this.dom.rail, {
+    this.dom.steps = h("nav.steps", { "aria-label": "实验步骤" });
+    this.steps = new Steps(this.dom.steps, {
       onSelect: (key) => this.goto(key).catch((e) => toast("warn", e.message)),
       onLocked: (reason) => toast("info", reason),
     });
     this.scene = new Scene3D(this.dom.viewport);
     this.dividers = new Layout(this.dom.workspace, this.dom.center);
     hooks.webgl = this.scene.webgl;
+    this.dom.menus = h("div.hdr-menus");
+    this.dom.hdr.append(
+      h("div.hdr-brand", mark(34), h("div.hdr-names", h("div.hdr-name", "机械臂理论力学实验平台"), h("div.hdr-exp", "实验二　运动学"))),
+      this.dom.steps, h("div.hdr-spacer"), this.statusbar.flag, this.dom.menus);
     this.renderHeader();
     document.addEventListener("click", (e) => {
       if (this.menuOpen && !e.target.closest(".menu-wrap")) this.closeMenu();
@@ -165,7 +170,7 @@ class App {
     if (moving !== this.moving) {
       this.moving = moving;
       this.dom.app.toggleAttribute("data-moving", moving);
-      this.renderRail();
+      this.renderSteps();
       this.renderHeader();
       this.view?.update(this.snapshot);
     }
@@ -207,7 +212,7 @@ class App {
     this.renderStatus();
     this.renderHeader();
     this.renderMaintenanceBar();
-    this.renderRail();
+    this.renderSteps();
     const c = snap.condition;
     this.scene.setEnvelope(c && Array.isArray(c.start_deg) && Array.isArray(c.end_deg) ? [c.start_deg, c.end_deg] : []);
     this.route();
@@ -280,9 +285,11 @@ class App {
     return [note, confirm];
   }
 
-  renderRail() {
+  renderSteps() {
     if (!this.snapshot) return;
-    this.rail.render(this.snapshot, { frozen: this.moving || this.readOnly, moving: this.moving });
+    this.steps.render(this.snapshot, {
+      frozen: this.moving ? "运动中不能切换步骤" : this.readOnly ? "这个窗口只能查看，不能操作" : "",
+    });
   }
 
   route() {
@@ -368,14 +375,13 @@ class App {
   renderHeader() {
     const snap = this.snapshot;
     const locked = this.moving || this.readOnly || !!snap?.maintenance;
-    clear(this.dom.hdr).append(
-      h("div.hdr-brand", mark(28), h("div.hdr-name", snap?.app?.name || "机械臂理论力学实验平台")),
-      h("div.hdr-spacer"),
-      this.statusbar.flag,
-      snap ? h("button.menu-btn", {
+    clear(this.dom.menus);
+    if (snap) {
+      this.dom.menus.append(h("button.menu-btn", {
         type: "button", disabled: locked, on: { click: () => this.sessionDialog(!!snap.session) },
-      }, snap.session ? "开始新实验" : "开始实验") : null,
-      this.helpMenu(locked));
+      }, snap.session ? "开始新实验" : "开始实验"));
+    }
+    this.dom.menus.append(this.helpMenu(locked));
   }
 
   helpMenu(locked) {

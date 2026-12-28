@@ -618,8 +618,8 @@ async def save_layout(request: web.Request) -> web.Response:
 
 
 def _layout(sizes: Dict[str, object]) -> Dict[str, float]:
-    """Widths of the step rail and the panel in px and the height of the 3D view in %, those that were changed."""
-    return {key: float(sizes[key]) for key in ("rail", "panel", "split")
+    """Width of the step panel in px and height of the 3D view in %, those that were changed."""
+    return {key: float(sizes[key]) for key in ("panel", "split")
             if sizes.get(key) is not None and np.isfinite(float(sizes[key]))}
 
 

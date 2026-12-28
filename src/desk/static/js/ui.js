@@ -85,6 +85,7 @@ const ICONS = {
   chevronDown: '<path d="M6 9.5l6 6 6-6"/>',
   chevronRight: '<path d="M9.5 6l6 6-6 6"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  redo: '<path d="M19 12a7 7 0 1 1-2.2-5.1"/><path d="M19.5 3.5V8H15"/>',
   cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/>',
   dot: '<circle cx="12" cy="12" r="4" fill="currentColor"/>',
 };

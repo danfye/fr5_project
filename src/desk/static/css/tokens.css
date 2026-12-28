@@ -15,12 +15,14 @@
   --text-2: #4C5563;
   --text-3: #6B7482;
 
-  /* Primary (deep navy) */
-  --primary: #1F3A5F;
-  --primary-hover: #2A4C7A;
-  --primary-pressed: #172C49;
-  --primary-weak: #E9EEF5;
+  /* Primary blue, and the light orange that marks the step the student is at */
+  --primary: #2B579A;
+  --primary-hover: #3767AF;
+  --primary-pressed: #224881;
+  --primary-weak: #E8EEF7;
   --focus: #3D6FA8;
+  --here: #FFD795;
+  --here-text: #1B3B6E;
 
   /* Semantic */
   --success: #2B7553;
@@ -33,8 +35,8 @@
   /* Disabled controls: dark grey on light grey, 4.9:1. */
   --disabled-bg: #ECEEF2;
   --disabled-text: #5E6775;
-  --motion: #1F5FA8;
-  --motion-2: #1A5596;
+  --motion: #0A74B5;
+  --motion-2: #08639B;
 
   /* Type */
   --font: "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -58,13 +60,11 @@
   --shadow-pop: 0 6px 24px rgba(20, 28, 40, .16);
 
   /* Frame, laid out for 1760 × 990; the window enlarges the page beyond that (shell.py, page_zoom).
-     The three sizes the dividers change (layout.js): the two side panes and the height of the 3D view. */
-  --w-rail: 212px;
+     The dividers change two of the sizes (layout.js): the width of the step panel and the height of the 3D view. */
   --w-panel: 440px;
   --split: 56%;
-  --h-header: 54px;
+  --h-header: 58px;
   --h-status: 40px;
-  --h-step: 52px;
   --h-control: 36px;
   --h-row: 37px;
   --h-tabs: 46px;
@@ -85,11 +85,9 @@
     --fs-h1: 18px;
     --pad: 16px;
     --pad-pane: 14px;
-    --h-header: 44px;
+    --h-header: 48px;
     --h-status: 32px;
-    --w-rail: 164px;
     --w-panel: 360px;
-    --h-step: 40px;
     --h-control: 32px;
     --h-row: 30px;
     --h-tabs: 38px;

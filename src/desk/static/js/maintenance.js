@@ -1,4 +1,4 @@
-// Maintenance mode (spec §9), for the teacher: 参数设置 (station.toml) and 诊断. The step rail is
+// Maintenance mode (spec §9), for the teacher: 参数设置 (station.toml) and 诊断. The steps are
 // hidden and an amber bar marks the mode; leaving it reloads the station file on the backend.
 
 import { h, clear, button, busy, banner, chip, parseNumber, table, toast, section } from "./ui.js";

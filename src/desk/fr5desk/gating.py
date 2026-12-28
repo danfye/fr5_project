@@ -1,4 +1,4 @@
-"""Which step of the rail may be entered, and why the others are locked (UI spec §6.1).
+"""Which step of the experiment may be entered, and why the others are locked (UI spec §6.1).
 
 This module is the only place that decides step availability; the frontend shows the result and
 the API refuses navigation and actions on a locked step. :func:`evaluate` is a pure function of

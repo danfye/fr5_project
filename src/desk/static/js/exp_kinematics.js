@@ -6,7 +6,7 @@ import {
   h, icon, clear, Region, button, busy, banner, chip, parseNumber, segmented, tabs, table,
   num, vec, panelFrame, section, progressBar, mathText, tex, measure, limit, JOINTS, toast, isUserStop,
 } from "./ui.js";
-import { lineChart, destroyCharts, JOINT_COLORS, jointColor } from "./charts.js";
+import { lineChart, listedChart, destroyCharts, jointColor } from "./charts.js";
 import { HoldButton } from "./hold.js";
 
 // Decimals per quantity, the same in cards, readouts, legends and tables.
@@ -151,20 +151,22 @@ export class Timeline {
     this.set(0, true);
   }
 
-  set(index, silent) {
+  /** `t`: the exact time asked for, when it lies between two poses. */
+  set(index, silent, t) {
     this.index = Math.max(0, Math.min(this.times.length - 1, index));
     this.range.value = String(this.index);
     const pct = this.times.length > 1 ? (this.index / (this.times.length - 1)) * 100 : 0;
     this.range.style.setProperty("--pct", `${pct}%`);
-    this.readout.textContent = (this.times[this.index] || 0).toFixed(2);
-    if (!silent) this.onChange(this.index, this.times[this.index]);
+    const time = t ?? this.times[this.index] ?? 0;
+    this.readout.textContent = time.toFixed(2);
+    if (!silent) this.onChange(this.index, time);
   }
 
   setTime(t) {
     let best = 0;
     for (let i = 0; i < this.times.length; i++) if (Math.abs(this.times[i] - t) < Math.abs(this.times[best] - t)) best = i;
     this.pause();
-    this.set(best);
+    this.set(best, false, t);
   }
 
   toggle() {
@@ -897,7 +899,7 @@ export class TheoryView extends StepView {
     } else {
       const q = QUANTITIES.find((x) => x.key === key);
       const curve = s.curves?.[key];
-      chart = lineChart(`${this.prefix}${key}`, body, {
+      chart = listedChart(`${this.prefix}${key}`, body, {
         x: s.time_s,
         series: [{ label: "理论", values: curve?.theory, style: "theory", unit: curve?.unit }],
         yLabel: curveLabel(curve, q.tab), unit: curve?.unit, digits: q.digits, sync: "e2",
@@ -1017,7 +1019,7 @@ export class SimulationView extends StepView {
     const curve = (sim || theory).curves?.[key];
     const series = [{ label: "理论", values: (curve || theory.curves?.[key])?.theory, style: "theory", unit: curve?.unit }];
     if (sim && curve?.simulation) series.push({ label: "仿真", values: curve.simulation, style: "simulation", unit: curve.unit });
-    const chart = lineChart(`${this.prefix}${key}`, body, {
+    const chart = listedChart(`${this.prefix}${key}`, body, {
       x: (sim || theory).time_s, series, yLabel: curveLabel(curve, q.tab), unit: curve?.unit, digits: q.digits, sync: "e2",
       onPick: (t) => this.timeline?.setTime(t),
     });

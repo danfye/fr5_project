@@ -1,4 +1,4 @@
-// The dividers of the frame: step rail | centre | step panel, and the 3D view above the curves.
+// The dividers of the frame: centre | step panel, and the 3D view above the curves.
 // Dragging one changes the CSS variable its panes are laid out with; the backend keeps the sizes for
 // the next start. A double click takes the standard size back (the value in tokens.css).
 
@@ -7,7 +7,6 @@ import { h } from "./ui.js";
 
 const CENTER_MIN = 640;     // the 3D view keeps at least this width
 const DIVIDERS = {
-  rail: { css: "--w-rail", unit: "px", min: 160, max: 320, hint: "拖动调整宽度，双击恢复" },
   panel: { css: "--w-panel", unit: "px", min: 340, max: 800, hint: "拖动调整宽度，双击恢复" },
   split: { css: "--split", unit: "%", min: 25, max: 75, hint: "拖动调整高度，双击恢复" },
 };
@@ -37,11 +36,7 @@ export class Layout {
         style.removeProperty(css);
         continue;
       }
-      let room = max;
-      if (key !== "split") {
-        const other = (key === "rail" ? this.center.nextElementSibling : this.workspace.firstElementChild)?.offsetWidth || 0;
-        room = Math.min(max, window.innerWidth - other - CENTER_MIN);
-      }
+      const room = key === "split" ? max : Math.min(max, window.innerWidth - CENTER_MIN);
       style.setProperty(css, `${Math.round(Math.max(min, Math.min(room, size)) * 10) / 10}${unit}`);
     }
   }
@@ -50,14 +45,11 @@ export class Layout {
     const node = h(`div.divider.divider-${key}`, { role: "separator", title: DIVIDERS[key].hint });
     let grip = null;        // where the pointer took the divider, relative to the edge
     const at = (e) => {
-      const box = this.workspace.getBoundingClientRect();
-      if (key === "rail") return e.clientX - box.left;
-      if (key === "panel") return box.right - e.clientX;
+      if (key === "panel") return this.workspace.getBoundingClientRect().right - e.clientX;
       const pane = this.center.getBoundingClientRect();
       return ((e.clientY - pane.top) / pane.height) * 100;
     };
     const edge = () => {
-      if (key === "rail") return this.workspace.firstElementChild.offsetWidth;
       if (key === "panel") return this.center.nextElementSibling.offsetWidth;
       return (this.center.firstElementChild.offsetHeight / this.center.offsetHeight) * 100;
     };

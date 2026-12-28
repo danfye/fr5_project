@@ -1,4 +1,4 @@
-"""Experiment 2 (kinematics): what each step of the rail does, in terms of fr5lab calls.
+"""Experiment 2 (kinematics): what each step of the experiment does, in terms of fr5lab calls.
 
 The API calls these functions from worker threads; results are stored in the session's
 per-condition progress (``records.Session.progress``) and in the condition folder, so a
