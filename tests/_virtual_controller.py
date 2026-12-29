@@ -56,7 +56,10 @@ def make_frame(count, stamp, q=Q_START, qd=(0.0,) * 6, servoj=0, data_len=None, 
     pkg.program_state = 1
     pkg.rbtEnableState = 1
     for name, value in fields.items():
-        setattr(pkg, name, value)
+        if isinstance(value, (list, tuple)):
+            getattr(pkg, name)[:] = value
+        else:
+            setattr(pkg, name, value)
     raw = bytearray(bytes(pkg))
     raw[-2:] = frame_checksum(raw[:-2]).to_bytes(2, "little")
     return bytes(raw)
@@ -82,8 +85,8 @@ class VirtualController:
     connection left open (a 20004 stall) until ``resume_stream()``. ``move_to`` moves the joints
     toward a target at a joint rate, with robot_state 2 until they arrive or ``halt()`` is called;
     with ``state_word`` set the frames carry that robot_state whatever the joints do. A client that
-    went away is followed by the next one, like the real controller. ``address`` is where it listens,
-    by default a free port on 127.0.0.1.
+    went away is followed by the next one, like the real controller. ``sensor`` is the force sensor
+    (tests/_virtual_sensor.py) or None. ``address`` is where it listens, by default a free port on 127.0.0.1.
     """
 
     def __init__(self, silent_after_id=None, start_id=-1, q=None, address=("127.0.0.1", 0)):
@@ -93,6 +96,7 @@ class VirtualController:
         self.robot_state, self.robot_mode, self.enable_state = 1, 0, 1
         self.main_code = self.sub_code = self.estop = 0
         self.state_word = None
+        self.sensor = None
         self.lock = threading.Lock()
         self._target, self._rate_deg_s = None, 0.0
         self.streaming = threading.Event()
@@ -134,7 +138,8 @@ class VirtualController:
 
     def _frame(self, count, stamp):
         with self.lock:
-            return make_frame(count, stamp, self.q, qd=self.qd, servoj=self.last_id,
+            felt = {} if self.sensor is None else self.sensor.fields(self.q)
+            return make_frame(count, stamp, self.q, qd=self.qd, **felt, servoj=self.last_id,
                               robot_state=self.robot_state if self.state_word is None else self.state_word,
                               robot_mode=self.robot_mode, rbtEnableState=self.enable_state,
                               main_code=self.main_code, sub_code=self.sub_code, EmergencyStop=self.estop)
@@ -270,6 +275,10 @@ class VirtualArm:
         self.calls.append(("GetForwardKin",))
         return 0, [100.0, 0.0, 400.0, 180.0, 0.0, 0.0]
 
+    def FT_GetConfig(self):
+        self.calls.append(("FT_GetConfig",))
+        return 0, list(self.controller.sensor.config)
+
     def StopMotion(self):
         self.calls.append(("StopMotion",))
         what = self.stops.popleft() if self.stops else self.stop_default
@@ -380,6 +389,8 @@ class CommandServer:
             return [0, self.host]
         if method == "GetForwardKin":
             return [0, *arm.GetForwardKin(args[0])[1]]
+        if method == "FT_GetConfig":
+            return [0, *arm.FT_GetConfig()[1]]
         if method == "MoveJ":
             joints, pose, tool, user, vel, acc, ovl, exaxis, blend, flag, offset = args
             return arm.MoveJ(joints, tool, user, pose, vel, acc, ovl, exaxis, blend, flag, offset)

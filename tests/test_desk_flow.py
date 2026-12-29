@@ -653,7 +653,7 @@ class FlowPageTest(HarnessCase):
         page.load(harness.page_url)
         page.wait("!!document.querySelector('.start-resume')")
         text = page.js("document.querySelector('.start-resume').textContent")
-        self.assertTrue(re.match(r"上次的实验没有做完（\d+ 月 \d+ 日 \d\d:\d\d 开始）继续上次实验$", text), text)
+        self.assertTrue(re.match(r"上次的实验二没有做完（\d+ 月 \d+ 日 \d\d:\d\d 开始）继续上次实验$", text), text)
         if os.environ.get("FR5DESK_FLOW_SHOTS"):
             page.view.grab().save(str(Path(os.environ["FR5DESK_FLOW_SHOTS"]) / "resume.png"))
         page.js("document.querySelector('.start-resume button').click()")

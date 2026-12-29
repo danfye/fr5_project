@@ -625,7 +625,7 @@ class ProvenStopTest(StopCase):
         self.assertFalse(turning[-1])
         self.assertGreater(times[-1] - times[turning][-1], 0.9)
         sent, proven = saved["moves"][0]["sent_pc_time_s"], saved["stops"][0]["confirmed_pc_time_s"]
-        self.assertLess(sent, times[turning][0])
+        self.assertLessEqual(sent, times[turning][0])       # saved to 1 ms; the virtual arm turns at once
         self.assertTrue(times[turning][-1] < proven < times[-1], (times[turning][-1], proven, times[-1]))
 
 

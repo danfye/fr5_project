@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import tomllib
 from dataclasses import dataclass, field
@@ -17,6 +18,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from fr5desk import config
+from fr5lab import ft
+from fr5lab.experiments.statics.presets import WEIGHTS_G
 from fr5lab.robot import config as robot_config
 
 
@@ -49,6 +52,12 @@ FIELDS: Tuple[Field, ...] = (
     Field("motion.stop_ramp_min_s", "停止时的最短减速时间", "number", 0.1, "s", minimum=0.05, maximum=0.5),
     Field("motion.allow_slow", "允许慢速运动", "bool", False,
           help="老师试走或检查设备时打开，时长可以到 6 s；动作太慢时加速度不作判定"),
+    Field("ft_sensor.thickness_mm", "传感器厚度", "number", ft.THICKNESS_MM, "mm", minimum=10, maximum=60,
+          help="用卡尺量；传感器坐标系的原点在它的下端面"),
+    Field("ft_sensor.calibration_valid_days", "传感器标定的有效期", "number", 180, "天", minimum=1, maximum=400),
+    Field("statics.weights_g", "砝码", "text", ", ".join(map(str, WEIGHTS_G)), "g", help="每个砝码的标称质量，用逗号隔开"),
+    Field("statics.hook_mass_g", "一个挂钩的质量", "number", 0, "g", minimum=0, maximum=200),
+    Field("statics.g_m_s2", "重力加速度", "number", ft.GRAVITY_M_S2, "m/s²", minimum=9.7, maximum=9.9),
     Field("server.control_port", "软件端口", "number", config.DEFAULT_CONTROL_PORT, minimum=1024, maximum=65535),
 )
 FIELD_BY_KEY = {item.key: item for item in FIELDS}
@@ -79,6 +88,10 @@ class Station:
         return os.environ.get("FR5_ROBOT_IP") or str(self.get("robot.ip") or "") or robot_config.robot_ip()
 
     @property
+    def weights_g(self) -> Tuple[int, ...]:
+        return _weights(str(self.get("statics.weights_g")))
+
+    @property
     def control_port(self) -> int:
         return int(self.get("server.control_port"))
 
@@ -86,6 +99,14 @@ class Station:
         return {"id": self.id, "robot_enabled": self.robot_enabled,
                 "problems": list(self.problems), "config_path": str(self.path), "exists": self.exists,
                 "institution": str(self.get("station.institution") or "")}
+
+
+def _weights(text: str) -> Tuple[int, ...]:
+    """The set of weights as entered, lightest first; ValueError when it is not a list of whole grams."""
+    grams = sorted(int(part) for part in re.split(r"[,，、\s]+", text.strip()) if part)
+    if not grams or grams[0] <= 0:
+        raise ValueError("砝码（statics.weights_g）应为用逗号隔开的克数，如 100, 200, 500")
+    return tuple(grams)
 
 
 def _flatten(data: Dict[str, object]) -> Dict[str, object]:
@@ -123,6 +144,12 @@ def validate(values: Dict[str, object]) -> Tuple[Dict[str, object], List[str]]:
         problems.append("缺少实验台编号（station.id）")
     elif not all(ch.isalnum() or ch == "-" for ch in station_id):
         problems.append("实验台编号（station.id）只能用字母、数字和连字符")
+    if "statics.weights_g" in cleaned:
+        try:
+            _weights(str(cleaned["statics.weights_g"]))
+        except ValueError:
+            problems.append("砝码（statics.weights_g）应为用逗号隔开的克数，如 100, 200, 500")
+            del cleaned["statics.weights_g"]
     ip = str(cleaned.get("robot.ip", ""))
     if cleaned.get("robot.enabled") and (not ip or ip.startswith("<")):
         problems.append("启用机械臂时必须填写控制器地址（robot.ip）")

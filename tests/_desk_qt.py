@@ -40,12 +40,24 @@ def pump(seconds: float) -> None:
     loop.exec()
 
 
+class _WebPage(QWebEnginePage):
+    """Keeps the errors the page writes to its console."""
+
+    def __init__(self, profile, parent):
+        super().__init__(profile, parent)
+        self.errors = []
+
+    def javaScriptConsoleMessage(self, level, message, line, source) -> None:
+        if level == QWebEnginePage.JavaScriptConsoleMessageLevel.ErrorMessageLevel:
+            self.errors.append(f"{source.rsplit('/', 1)[-1]}:{line} {message}")
+
+
 class Page:
     def __init__(self, width: int = 1920, height: int = 1080):
         app()
         self.profile = QWebEngineProfile()
         self.view = QWebEngineView()
-        self.view.setPage(QWebEnginePage(self.profile, self.view))
+        self.view.setPage(_WebPage(self.profile, self.view))
         self._size(width, height)
         self.view.show()
 
@@ -62,6 +74,10 @@ class Page:
     def load(self, url: str, timeout_s: float = 60.0) -> None:
         self.view.setUrl(QUrl(url))
         self.wait("!!(window.fr5desk && window.fr5desk.ready)", timeout_s)
+
+    @property
+    def errors(self) -> list:
+        return self.view.page().errors
 
     def unload(self) -> None:
         """Leave the page, closing its control WebSocket."""

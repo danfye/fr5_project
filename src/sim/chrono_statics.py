@@ -39,7 +39,7 @@ SWING_DEG = 4.0
 DRAG_PER_S = 5.0                        # drag force = DRAG_PER_S · m · v
 HOOK_MM = 70.0                          # from the hole to the centre of mass of the weight
 WEIGHT_RADIUS_MM = 24.0
-PLATE_SIZE_MM = (150.0, 150.0, 5.0)
+PLATE_SIZE_MM = (160.0, 160.0, 5.0)
 SETTLED_N, SETTLED_NM = 1e-3, 1e-4      # the reaction may still change by this much in the last half second
 
 

@@ -171,27 +171,29 @@ class BackendProcessTest(unittest.TestCase):
 class AlertOrderTest(unittest.TestCase):
     def test_a_call_that_no_page_shows_always_reaches_the_shell(self):
         """Every order of calls in steps of 0.1 s, with a page that shows them a step later and hangs at some point."""
-        from fr5desk import api
+        from fr5desk import desk as desk_module
 
         clock, calls = types.SimpleNamespace(now=0.0), (None, "alert", "estop_first")
-        with mock.patch.object(api, "time", types.SimpleNamespace(monotonic=lambda: clock.now)):
+        with mock.patch.object(desk_module, "time", types.SimpleNamespace(monotonic=lambda: clock.now)):
             for order in itertools.product(calls, repeat=6):
                 for hangs_at in range(7):
                     for last in calls[1:]:
-                        self.assertTrue(self.told(api, clock, [*order, *[last] * 6], hangs_at), (order, hangs_at, last))
+                        self.assertTrue(self.told(clock, [*order, *[last] * 6], hangs_at), (order, hangs_at, last))
 
     @staticmethod
-    def told(api, clock, order, hangs_at) -> bool:
+    def told(clock, order, hangs_at) -> bool:
+        from fr5desk.desk import DeskApp
+
         sent = []
         desk = types.SimpleNamespace(shell_send=sent.append, window_active=True)
-        api.DeskApp.control_page_gone(desk)
+        DeskApp.control_page_gone(desk)
         desk._alert_due_at = clock.now = 100.0
         on_screen = None
         for step, call in enumerate(order):
             clock.now += 0.1
             if on_screen == call:
                 sent.clear()        # whatever was told before, the page shows what matters now
-            api.DeskApp._check_alert(desk, {name: name == call for name in ("alert", "estop_first")})
+            DeskApp._check_alert(desk, {name: name == call for name in ("alert", "estop_first")})
             if step < hangs_at:
                 on_screen = desk.page_shows = call
         return on_screen == order[-1] or bool(sent)
@@ -286,7 +288,7 @@ class AlertTest(unittest.TestCase):
         import asyncio
         import socket
 
-        from fr5desk import api
+        from fr5desk.desk import SEND_WITHIN_S
 
         desk, loop = self.harness.desk, self.harness.loop
         looks = []
@@ -313,10 +315,10 @@ class AlertTest(unittest.TestCase):
                 filling.cancel()
                 return len(desk.viewers), max(b - a for a, b in zip(got, got[1:]))
 
-        with self.assertLogs("fr5desk.api", "WARNING"):
+        with self.assertLogs("fr5desk.desk", "WARNING"):
             viewers, longest = asyncio.run_coroutine_threadsafe(scene(), loop).result(20)
         self.assertEqual(viewers, 1)
-        self.assertLess(longest, api.SEND_WITHIN_S + 0.7)
+        self.assertLess(longest, SEND_WITHIN_S + 0.7)
         self.assertLess(max(b - a for a, b in zip(looks, looks[1:])), 0.6)
 
     @staticmethod
@@ -328,7 +330,7 @@ class AlertTest(unittest.TestCase):
         """desk.stop closes the pages before it brings the arm to rest."""
         import asyncio
 
-        from fr5desk import api
+        from fr5desk.desk import SEND_WITHIN_S
 
         class Hanging:
             closed = False
@@ -340,7 +342,7 @@ class AlertTest(unittest.TestCase):
         started = time.monotonic()
         desk.viewers.add(Hanging())
         asyncio.run_coroutine_threadsafe(desk.stop(None), self.harness.loop).result(10)
-        self.assertLess(time.monotonic() - started, api.SEND_WITHIN_S + 2.0)
+        self.assertLess(time.monotonic() - started, SEND_WITHIN_S + 2.0)
         desk.viewers.clear()
 
     def release_an_arm_that_does_not_stop(self):

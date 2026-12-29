@@ -14,9 +14,9 @@ from _support import REPO_ROOT
 
 DESK = REPO_ROOT / "src" / "desk"
 PACKAGE = DESK / "fr5desk"
-ORDER = ["config", "words", "station", "records", "gating", "motion", "kinematics", "compare", "report", "api", "backend",
-         "shell"]
-NEEDS = {"api": ["aiohttp"], "backend": ["aiohttp"], "shell": ["PySide6"]}
+ORDER = ["config", "words", "station", "records", "gating", "exercises", "motion", "sensing", "kinematics", "compare", "report",
+         "calibration", "statics", "statics_report", "experiments", "desk", "api_statics", "api", "backend", "shell"]
+NEEDS = {"desk": ["aiohttp"], "api_statics": ["aiohttp"], "api": ["aiohttp"], "backend": ["aiohttp"], "shell": ["PySide6"]}
 
 sys.path.insert(0, str(DESK))
 

@@ -99,6 +99,7 @@ LEAVE_WITHIN_S = 2.0
 ENABLE_TIMEOUT_S = 3.0
 POLL_S = 0.01
 RATE_WINDOW_S = 1.0
+MAX_FRAME_RATE_HZ = 200       # more than the controller sends (125)
 # The reader stays open while the student is on the real-arm step; keep about 10 min of 20004
 # at 100 Hz (90 MB) rather than every frame (0.54 GB per hour). A run records seconds.
 KEEP_FRAMES = 60_000
@@ -232,6 +233,9 @@ class _Job:
     on_finished: Callable[[RunRecord], None]
     ramps: List[StopRamp]
     presses_seen: int
+    travel_range_deg: Tuple[Tuple[float, float], ...]       # the joint angles this job may use
+    arrive_within_deg: float                                # of the target, in every joint: the arm is there
+    may_move: Optional[Callable[[Sequence[float]], Optional[str]]] = None
     start_pose: Optional[List[float]] = None     # MoveJ target in Cartesian space, asked for while arming
     moved: bool = False
     thread: Optional[threading.Thread] = None
@@ -359,6 +363,10 @@ def _motion_faults(pkg) -> List[str]:
     if pkg.robot_mode != 0:
         faults.append(robot_arm.NOT_AUTO)
     return faults
+
+
+def _outside(joints: Sequence[float], travel_range_deg: Sequence[Tuple[float, float]]) -> bool:
+    return not all(low <= value <= high for value, (low, high) in zip(joints, travel_range_deg))
 
 
 def _still(frame) -> bool:
@@ -710,6 +718,26 @@ class Motion:
             "layout_mismatch": mismatch,
         }
 
+    def recent_frames(self, seconds: float) -> list:
+        """20004 frames received in the last ``seconds``, oldest first; empty without live data."""
+        with self._lock:
+            reader = self._reader
+        if reader is None or reader.error is not None:
+            return []
+        oldest = _now() - seconds
+        return [frame for frame in reader.recent(int(MAX_FRAME_RATE_HZ * seconds) + 1) if frame.pc_time_s >= oldest]
+
+    def sensor_config(self) -> List[int]:
+        """Vendor, device, software version and bus of the force sensor, as the controller has them set."""
+        self._require_no_job("读取传感器的设置")
+        arm, _ = self._require_connection()
+        with self._rpc, _call_limits(STREAM_TIMEOUT_S):
+            try:
+                values = robot_arm.check(arm.FT_GetConfig(), "FT_GetConfig")
+            except Exception as exc:
+                raise MotionError(f"读取传感器的设置失败：{exc}") from exc
+        return [int(value) for value in values or []]
+
     def take_live(self) -> dict:
         """20004 samples of the current or last motion not taken yet: t (s, controller clock), q, q̇."""
         empty = {"t": [], "q_deg": [], "qd_deg_s": []}
@@ -742,13 +770,21 @@ class Motion:
     # Arming and the run button ------------------------------------------------------
 
     def arm(self, phase: str, trajectory: JointTrajectory, run_dir: Optional[Path],
-            on_finished: Callable[[RunRecord], None], epoch: Optional[int] = None) -> None:
+            on_finished: Callable[[RunRecord], None], epoch: Optional[int] = None,
+            travel_range_deg: Optional[Tuple[Tuple[float, float], ...]] = None,
+            arrive_within_deg: float = robot_config.START_POSE_TOLERANCE_DEG,
+            may_move: Optional[Callable[[Sequence[float]], Optional[str]]] = None) -> None:
         """Check everything, plan the stop ramps and wait (on the motion thread) for a new press.
 
         ``on_finished(RunRecord)`` is called on the motion thread once the job has moved the arm
         (or found it at the start already); a job disarmed before that ends without it.
         ``epoch`` is :attr:`arm_epoch` read when the request arrived: a disarm, disconnect or
-        reconnect after that cancels this arming.
+        reconnect after that cancels this arming. ``travel_range_deg`` takes the place of the one in
+        the settings, for poses outside every condition of experiment 2.
+
+        For the start phase: the arm is at the target once every joint is ``arrive_within_deg`` close.
+        ``may_move(joint angles)`` runs on the motion thread after each press, before the arm moves; the
+        reason it returns ends the job.
         """
         if phase not in ("start", "trajectory"):
             raise MotionError(f"未知的运动阶段 {phase}")
@@ -764,12 +800,13 @@ class Motion:
             shell_age = _now() - self._shell_beat
         if self.settings.shell_attached and shell_age > self.settings.shell_timeout_s:
             raise MotionError(f"软件窗口没有响应（{_age_text(shell_age)}），不能运行")
-        if self._outside_travel(trajectory.q_deg.min(axis=0)) or self._outside_travel(trajectory.q_deg.max(axis=0)):
+        travel = travel_range_deg or self.settings.travel_range_deg
+        if _outside(trajectory.q_deg.min(axis=0), travel) or _outside(trajectory.q_deg.max(axis=0), travel):
             raise MotionError(OUTSIDE_RANGE)
         ramps: List[StopRamp] = []
         try:
             validate_pose("轨迹起点", trajectory.q_deg[0])
-            if phase == "start" and self._outside_travel(frame.value("jt_cur_pos")):
+            if phase == "start" and _outside(frame.value("jt_cur_pos"), travel):
                 raise MotionError(FAR_FROM_START)
             if phase == "trajectory":
                 if run_dir is None:
@@ -798,7 +835,8 @@ class Motion:
             if self._commanded:
                 raise MotionError(NOT_AT_REST)
             job = _Job(phase, trajectory, Path(run_dir) if run_dir is not None else None, on_finished, ramps,
-                       presses_seen=self._presses, start_pose=start_pose)
+                       presses_seen=self._presses, travel_range_deg=travel, arrive_within_deg=arrive_within_deg,
+                       may_move=may_move, start_pose=start_pose)
             job.thread = threading.Thread(target=self._run_job, args=(job,), name=f"fr5desk-motion-{phase}",
                                           daemon=True)
             self._job, self._abort_reason, self._last_thread = job, None, job.thread
@@ -957,9 +995,6 @@ class Motion:
             except Exception as exc:
                 raise MotionError(str(exc)) from exc
         return [float(value) for value in pose]
-
-    def _outside_travel(self, joints: Sequence[float]) -> bool:
-        return not all(low <= value <= high for value, (low, high) in zip(joints, self.settings.travel_range_deg))
 
     # Coming to rest -----------------------------------------------------------------
 
@@ -1244,11 +1279,15 @@ class Motion:
             if reason is not None:
                 log.warning("按下运行按钮但不能运动：%s", reason)
                 continue
-            if self._arrived(target, None):
+            if self._arrived(target, None, job.arrive_within_deg):
                 self._set_motion("at_start", False)
                 return finish("completed", "机械臂已在轨迹起点")
-            if self._outside_travel(self._reader.latest().value("jt_cur_pos")):    # moved by hand since the arming
+            here = self._reader.latest().value("jt_cur_pos")
+            if _outside(here, job.travel_range_deg):    # moved by hand since the arming
                 return finish("failed", FAR_FROM_START)
+            problem = job.may_move(here) if job.may_move is not None else None
+            if problem:
+                return finish("failed", problem)
             if job.run_dir is not None:     # now, so that the next move to the start gets another folder
                 self._attempt("建立数据文件夹", lambda: job.run_dir.mkdir(parents=True, exist_ok=True))
             sent = self._send_movej(job, target)
@@ -1256,7 +1295,7 @@ class Motion:
                 continue
             released_at = None
             if sent["result"] == 0:
-                reason, released_at = self._watch_move(target, sent["at"])
+                reason, released_at = self._watch_move(target, sent["at"], job.arrive_within_deg)
                 if reason is None:
                     self._at_rest()
                     self._set_motion("at_start", False)
@@ -1305,23 +1344,23 @@ class Motion:
         frames = [] if reader is None else reader.recent(60 + int(200 * (_now() - at)))     # at most 125 frames/s
         return any(frame.pc_time_s > at and not _still(frame) for frame in frames)
 
-    def _watch_move(self, target: List[float], sent_at: float) -> Tuple[Optional[str], Optional[float]]:
+    def _watch_move(self, target: List[float], sent_at: float, within_deg: float) -> Tuple[Optional[str], Optional[float]]:
         """Until the arm stands at the target (None) or must stop (the reason, and the release time)."""
         while True:
             reason, released_at = self._stop_reason()
             if reason is not None:
                 return reason, released_at
-            if self._arrived(target, sent_at):
+            if self._arrived(target, sent_at, within_deg):
                 return None, None
             time.sleep(POLL_S)
 
-    def _arrived(self, target: List[float], sent_at: Optional[float]) -> bool:
+    def _arrived(self, target: List[float], sent_at: Optional[float], within_deg: float) -> bool:
         """At the target, at rest and ready, by fresh frames newer than ``sent_at``."""
         frames = self._reader.recent(60)
         if _standstill(frames, _now(), sent_at) is None or robot_arm.blocking_reasons(frames[-1]):
             return False
         try:
-            robot_arm.check_start_pose(frames[-1], target)
+            robot_arm.check_start_pose(frames[-1], target, within_deg)
         except RuntimeError:
             return False
         return True

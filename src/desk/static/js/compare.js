@@ -4,7 +4,7 @@
 
 import { h, clear, Region, button, busy, banner, segmented, tabs, table, measure, limit, num, section, toast } from "./ui.js";
 import { lineChart, dataList, destroyCharts } from "./charts.js";
-import { StepView } from "./exp_kinematics.js";
+import { StepView } from "./step_view.js";
 
 const QUANTITIES = [
   { key: "position", tab: "位置", name: "位移 |Δr|", digits: 2 },
@@ -14,12 +14,11 @@ const QUANTITIES = [
 
 const Y_WIDTH = 60;     // both panels, so that their time axes line up
 
-export class CompareView extends StepView {
-  constructor(app, key) {
-    super(app, key);
-    this.quantity = "velocity";
-  }
-
+/**
+ * The page of the comparison: what is compared at the left; the errors and the student's analysis at the
+ * side. An experiment draws the page (load, renderHead) and the errors (renderSide, once per sideKey).
+ */
+export class CompareBase extends StepView {
   mount() {
     this.app.layout("page");
     this.page = clear(this.app.dom.page);
@@ -38,24 +37,10 @@ export class CompareView extends StepView {
     this.load();
   }
 
-  unmount() {
-    destroyCharts(this.prefix);
-    super.unmount();
-  }
-
-  async load() {
-    const run = this.snap.compare?.run;
-    this.loadedRun = run;
-    this.series = run != null ? await this.app.series("compare") : null;
-    if (!this.app.isMounted(this)) return;
-    this.renderCharts();
-  }
-
   update(snap) {
     const cmp = snap.compare;
-    if (cmp?.run !== this.loadedRun) this.load();
     this.renderHead();
-    this.side.render([cmp?.rows, cmp?.lag, cmp?.run, this.overtaken(cmp)], (node) => this.renderSide(node, cmp));
+    this.side.render([this.sideKey(cmp), this.overtaken(cmp)], (node) => this.renderSide(node, cmp));
     const saved = cmp?.analysis || "";
     if (saved !== this.analysisText) {
       // Another save arrived: take it over unless the student has typed something newer.
@@ -65,7 +50,7 @@ export class CompareView extends StepView {
     this.renderFoot();
   }
 
-  /** The saved analysis was written for another run than the one shown now. */
+  /** The saved analysis was written for other data than those shown now. */
   overtaken(cmp) {
     return !!cmp?.analysis && !cmp.analysis_done;
   }
@@ -80,9 +65,33 @@ export class CompareView extends StepView {
     }
     const save = button("保存误差分析", { kind: "primary", cls: "btn-block", disabled: !text || !this.snap.compare });
     save.addEventListener("click", () => busy(save, async () => {
-      await this.app.post("/api/e2/compare/analysis", { text });
+      await this.post("/compare/analysis", { text });
     }));
     this.f.foot.append(save);
+  }
+}
+
+export class CompareView extends CompareBase {
+  constructor(app, key) {
+    super(app, key);
+    this.quantity = "velocity";
+  }
+
+  async load() {
+    const run = this.snap.compare?.run;
+    this.loadedRun = run;
+    this.series = run != null ? await this.app.series("compare") : null;
+    if (!this.app.isMounted(this)) return;
+    this.renderCharts();
+  }
+
+  update(snap) {
+    if (snap.compare?.run !== this.loadedRun) this.load();
+    super.update(snap);
+  }
+
+  sideKey(cmp) {
+    return [cmp?.rows, cmp?.lag, cmp?.run];
   }
 
   renderHead() {
@@ -97,7 +106,7 @@ export class CompareView extends StepView {
       if (runs.length > 1) {
         node.append(h("div.cmp-runs", h("span", "实测数据"),
           segmented(runs.map((r) => ({ value: r.index, label: `第 ${r.index} 次` })), snap.compare?.run,
-            (value) => this.app.post("/api/e2/compare/select", { run: value }).catch((e) => toast("warn", e.message)))));
+            (value) => this.post("/compare/select", { run: value }).catch((e) => toast("warn", e.message)))));
       }
     });
   }

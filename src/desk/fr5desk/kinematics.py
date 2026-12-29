@@ -20,7 +20,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from fr5desk import config, words
+from fr5desk import config, exercises, words
 from fr5desk.records import Session
 from fr5lab import frames, tolerance
 from fr5lab.data import KinematicsTable, read_kinematics_csv
@@ -119,7 +119,7 @@ def _centers() -> np.ndarray:
 
 
 @lru_cache(maxsize=1)
-def _collision_checker():
+def collision_checker():
     checker = sim_collision.CollisionChecker(_geometry(), COLLISION_CLEARANCE_M)
     names = [item["name"] for item in checker.items]
     wrist = [pair for pair in checker.pairs if (names[pair[0]], names[pair[1]]) in WRIST_PAIRS_IGNORED]
@@ -191,22 +191,11 @@ def presets_payload(allow_slow: bool = False) -> Dict[str, object]:
 # --- step 1: prepare ---------------------------------------------------------------------------
 
 def prepare_payload(session: Optional[Session]) -> Dict[str, object]:
-    stored = session.data.get("quiz") if session else None
-    public = [{key: value for key, value in item.items() if key != "answer"} for item in QUIZ]
-    return {"intro": INTRO, "questions": public, "answers": stored["answers"] if stored else None,
-            "solutions": {item["key"]: item["answer"] for item in QUIZ} if stored else None,
-            "correct": stored["correct"] if stored else None}
+    return exercises.quiz_payload(INTRO, QUIZ, session)
 
 
 def submit_quiz(session: Session, answers: Dict[str, str]) -> None:
-    missing = [item["key"] for item in QUIZ if item["key"] not in answers]
-    if missing:
-        raise ValueError(f"还有 {len(missing)} 道预习题没有作答")
-    correct = sum(answers[item["key"]] == item["answer"] for item in QUIZ)
-    session.data["quiz"] = {"answers": {item["key"]: answers[item["key"]] for item in QUIZ}, "correct": correct,
-                            "total": len(QUIZ)}
-    session.event("quiz", answers=session.data["quiz"]["answers"], correct=correct)
-    session.complete_step("prepare")
+    exercises.submit_quiz(QUIZ, session, answers)
 
 
 # --- step 2: condition -------------------------------------------------------------------------
@@ -215,7 +204,7 @@ _PLANNED: Dict[str, presets.Planned] = {}
 
 
 def collision_screen(trajectory: JointTrajectory) -> Dict[str, object]:
-    checker = _collision_checker()
+    checker = collision_checker()
     for index in range(0, len(trajectory.q_deg), COLLISION_STRIDE):
         hit = checker.check(list(trajectory.q_deg[index]))
         if hit:
@@ -311,9 +300,8 @@ def handcalc_remaining(session: Session, fingerprint: Optional[str] = None) -> O
     question = _question(session, fingerprint)
     if question is None:
         return None
-    state = session.progress(fingerprint).get("handcalc", {})
-    return sum(1 for entry in question.items
-               if not (state.get(entry.key, {}).get("passed") or state.get(entry.key, {}).get("tries", 0) >= handcalc.MAX_TRIES))
+    return exercises.remaining([entry.key for entry in question.items], session.progress(fingerprint).get("handcalc", {}),
+                               handcalc.MAX_TRIES)
 
 
 def handcalc_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
@@ -330,13 +318,8 @@ def handcalc_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
     given["centers_mm"] = _list(np.array(given["centers_mm"]), 2)
     given["axes"] = _list(np.array(given["axes"]), 4)
     answers = handcalc.answers(planned(session).trajectory, question.index, POINT) if reveal else {}
-    items = []
-    for entry in question.items:
-        record = state.get(entry.key, {})
-        items.append({**entry.__dict__, "tries": record.get("tries", 0), "max_tries": handcalc.MAX_TRIES,
-                      "passed": bool(record.get("passed")), "last": record.get("last"),
-                      "judgement": record.get("judgement"),
-                      "answer": _list(answers[entry.key], 4) if reveal else None})
+    items = [{**entry.__dict__, **exercises.shown(state.get(entry.key, {}), handcalc.MAX_TRIES),
+              "answer": _list(answers[entry.key], 4) if reveal else None} for entry in question.items]
     return {**given, "items": items, "remaining": remaining, "unlocked": reveal}
 
 
@@ -345,28 +328,11 @@ def submit_handcalc(session: Session, values: Dict[str, Sequence[float]]) -> Non
     question = _question(session, fingerprint)
     if question is None:
         raise ValueError("请先确定工况")
-    sizes = {entry.key: entry.size for entry in question.items}
     state = session.progress(fingerprint).setdefault("handcalc", {})
-    accepted = {}
-    for key, numbers in values.items():
-        if key not in sizes:
-            raise ValueError(f"没有手算项 {key}")
-        record = state.get(key, {})
-        if record.get("passed") or record.get("tries", 0) >= handcalc.MAX_TRIES:
-            continue
-        numbers = [float(value) for value in (numbers if isinstance(numbers, (list, tuple)) else [numbers])]
-        if len(numbers) != sizes[key] or not all(np.isfinite(numbers)):
-            raise ValueError(f"{key} 需要 {sizes[key]} 个数")
-        accepted[key] = numbers
-    if not accepted:
-        raise ValueError("没有可以提交的手算项（已合格或次数已用完）")
+    accepted = exercises.accepted({entry.key: entry.size for entry in question.items}, state, values, handcalc.MAX_TRIES)
     judgements = handcalc.judge(planned(session, fingerprint).trajectory, question.index, accepted, POINT)
     for judgement in judgements:
-        record = state.setdefault(judgement.key, {"tries": 0})
-        record["tries"] = record.get("tries", 0) + 1
-        record["passed"] = judgement.passed
-        record["last"] = accepted[judgement.key]
-        record["judgement"] = judgement.as_dict()
+        exercises.record(state, judgement.key, accepted[judgement.key], judgement.passed, judgement.as_dict())
     session.update_progress(fingerprint=fingerprint, handcalc=state)
     session.event("handcalc", items={j.key: {"values": accepted[j.key], "passed": j.passed, "value": j.value}
                                      for j in judgements})

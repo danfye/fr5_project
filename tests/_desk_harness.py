@@ -65,6 +65,7 @@ class DeskHarness:
         self.app = api.create_app(self.desk)
         self.loop = asyncio.new_event_loop()
         self.port = None
+        self._closed = False
         self._ready = threading.Event()
         self._runner = None
         threading.Thread(target=self._serve, name="desk-harness", daemon=True).start()
@@ -86,6 +87,10 @@ class DeskHarness:
         self.loop.run_forever()
 
     def close(self) -> None:
+        """Again does nothing, for a test that closes it before its cleanup does."""
+        if self._closed:
+            return
+        self._closed = True
         asyncio.run_coroutine_threadsafe(self._runner.cleanup(), self.loop).result(30)
         # A worker thread may still add its last records; the caller deletes the directory next.
         asyncio.run_coroutine_threadsafe(self.loop.shutdown_default_executor(), self.loop).result(30)

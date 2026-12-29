@@ -1,13 +1,16 @@
-// Maintenance mode (spec §9), for the teacher: 参数设置 (station.toml) and 诊断. The steps are
+// Maintenance mode (spec §9), for the teacher: 参数设置 (station.toml), 传感器标定 (maintenance_sensor.js) and 诊断. The steps are
 // hidden and an amber bar marks the mode; leaving it reloads the station file on the backend.
 
 import { h, clear, button, busy, banner, chip, parseNumber, table, toast, section } from "./ui.js";
 import * as link from "./link.js";
+import { SensorPage } from "./maintenance_sensor.js";
 
-const PAGES = [["station", "参数设置"], ["diagnostics", "诊断"]];
+const PAGES = [["station", "参数设置"], ["sensor", "传感器标定"], ["diagnostics", "诊断"]];
 const GROUPS = [
   { prefix: "robot.", title: "机械臂" },
   { prefix: "motion.", title: "运动与停止" },
+  { prefix: "ft_sensor.", title: "六维力传感器" },
+  { prefix: "statics.", title: "砝码与重力加速度" },
   { prefix: "station.", title: "实验室" },
   { prefix: "server.", title: "软件" },
 ];
@@ -22,34 +25,60 @@ export class MaintenanceView {
   mount() {
     this.app.layout("maintenance");
     this.nav = clear(this.app.dom.mnav);
+    this.navKey = null;
     this.root = clear(this.app.dom.page);
     this.open(this.page);
   }
 
   unmount() {
+    this.closeSensor();
     clear(this.app.dom.mnav);
     clear(this.app.dom.page);
   }
 
-  update() {}
-  onStatus() {}
+  closeSensor() {
+    this.sensor?.destroy();
+    this.sensor = null;
+  }
+
+  update(snap) {
+    this.renderNav();
+    this.sensor?.update(snap);
+  }
+
+  onStatus(status) {
+    this.sensor?.onStatus(status);
+  }
+
   onLive() {}
   onProgress() {}
 
+  /** The arm must not move, or be about to, while the page with the run button is left. */
+  get fixed() {
+    const { busy: working, real } = this.app.snapshot;
+    return this.app.moving || !!working || !!real?.armed;
+  }
+
   renderNav() {
+    const { fixed } = this;
+    const key = `${this.page} ${fixed}`;
+    if (key === this.navKey) return;
+    this.navKey = key;
     clear(this.nav).append(...PAGES.map(([key, label]) => h("button.mnav-item", {
-      type: "button", class: this.page === key ? "is-on" : "", "aria-current": this.page === key ? "page" : undefined,
+      type: "button", class: this.page === key ? "is-on" : "", "aria-current": this.page === key ? "page" : undefined, disabled: fixed && this.page !== key,
       on: { click: () => this.open(key) },
     }, label)));
   }
 
   async open(key) {
     this.page = key;
+    this.closeSensor();
     this.renderNav();
     const shell = h("div.mpage", h("p.note", "正在读取…"));
     clear(this.root).append(shell);
     try {
       if (key === "station") await this.renderStation(shell);
+      else if (key === "sensor") this.sensor = new SensorPage(this.app, shell);
       else await this.renderDiagnostics(shell);
     } catch (error) {
       clear(shell).append(banner("warn", "读取失败", error.message));

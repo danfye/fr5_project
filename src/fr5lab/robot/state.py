@@ -53,6 +53,7 @@ SCALAR_COLUMNS = (
     ("main_code", "main_code"),
     ("sub_code", "sub_code"),
     ("motion_queue", "mc_queue_len"),
+    ("ft_sensor_active", "ft_sensor_active"),
 )
 ARRAY_COLUMNS = (
     ("jt_cur_pos", tuple(f"q{i}_deg" for i in _JOINTS)),
@@ -63,6 +64,7 @@ ARRAY_COLUMNS = (
     ("tl_cur_pos", tuple(f"tcp_{name}" for name in _POSE)),
     ("flange_cur_pos", tuple(f"flange_{name}" for name in _POSE)),
     ("ft_sensor_data", tuple(f"ft_{name}" for name in _WRENCH)),
+    ("ft_sensor_raw_data", tuple(f"ft_raw_{name}" for name in _WRENCH)),
 )
 STATE_HEADER = (
     ["time_s", "controller_time", "pc_time_s"]

@@ -136,6 +136,12 @@ export function num(value, digits = 2) {
   return value.toFixed(digits).replace("-", "−");
 }
 
+/** Fixed decimals, however small the value is; a rounded zero has no sign. For columns of readings. */
+export function fixed(value, digits) {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  return (Math.abs(value) < 0.5 / 10 ** digits ? 0 : value).toFixed(digits).replace("-", "−");
+}
+
 /** 4.4×10⁻⁶ style. */
 export function sci(value, digits = 2) {
   if (value === 0) return "0";
@@ -158,6 +164,8 @@ export function measureNum(value, unit) {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
   if (unit === "ms") return num(value, 0);
   if (unit === "%" && value >= 0 && value < 0.01) return "< 0.01";
+  if (unit === "N") return fixed(value, 3);
+  if (unit === "N·m") return fixed(value, 4);
   return smart(value);
 }
 
@@ -170,6 +178,13 @@ export function measure(value, unit) {
 export function limit(value, unit) {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
   return `${Number(Number(value).toPrecision(3))} ${unit || ""}`.trim();
+}
+
+/** Columns 结果 and 允许 of one check {value, unit, nominal, threshold}; a nominal value other than 0 is stated with it. */
+export function judged({ value, unit, nominal, threshold }) {
+  if (typeof value === "string") return [value, ""];
+  if (!nominal) return [unit === "°" ? `${fixed(value, 3)}°` : measure(value, unit), unit === "°" ? `${limit(threshold)}°` : limit(threshold, unit)];
+  return [unit ? measure(value, unit) : fixed(value, 4), `${limit(nominal)} ± ${limit(threshold, unit)}`];
 }
 
 // ---------------------------------------------------------------- stop reasons

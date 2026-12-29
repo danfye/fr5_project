@@ -1,8 +1,9 @@
-"""Step 8: the report (UI spec §8): a single-file HTML, a data zip and, with the shell, a PDF.
+"""The last step: the report (UI spec §8), a single-file HTML, a data zip and, with the shell, a PDF.
 
 The HTML embeds the paper-style three-way PNGs as data URIs so it opens anywhere. It is written for
 the student: results only, no station, fingerprint, engine or file bookkeeping (those stay in the
-session records and the zip). File names: ``实验二_<condition>_<student ids>_<YYYYMMDD_HHMMSS>``
+session records and the zip). This module writes that of experiment 2 and has what both reports share.
+File names: ``实验二_<condition>_<student ids>_<YYYYMMDD_HHMMSS>``
 with suffixes ``.html``, ``.pdf`` and ``.zip``. The PDF is printed by the
 Qt shell (``QWebEnginePage.printToPdf``); a headless backend leaves it out and says so.
 """
@@ -44,6 +45,7 @@ h2, h3 { break-after: avoid; page-break-after: avoid; }
 h2 + p, h3 + p { break-after: avoid; page-break-after: avoid; }
 .block { break-inside: avoid; page-break-inside: avoid; }
 .subtitle { text-align: center; color: #4C5563; margin: 4px 0 0; }
+.demo { text-align: center; color: #96560A; font-weight: 600; margin: 8px 0 0; }
 .meta { display: flex; justify-content: center; gap: 36px; margin: 18px 0 0; padding: 8px 0;
         border: solid #B9C0CA; border-width: 1px 0; }
 .meta span { color: #4C5563; margin-right: 8px; }
@@ -137,10 +139,10 @@ def _image(path: Path) -> str:
     return f"data:image/png;base64,{data}"
 
 
-def base_name(session: Session, preset: str, when: Optional[datetime] = None) -> str:
+def base_name(session: Session, preset: str = "", when: Optional[datetime] = None) -> str:
     when = when or datetime.now()
     students = re.sub(r"[^\w-]+", "_", "-".join(session.data["students"]))
-    return f"{config.EXPERIMENT_NAMES['e2']}_{preset}_{students}_{when:%Y%m%d_%H%M%S}"
+    return "_".join(filter(None, [config.EXPERIMENT_NAMES[session.experiment], preset, students, f"{when:%Y%m%d_%H%M%S}"]))
 
 
 def _sha256(path: Path) -> str:
@@ -177,6 +179,19 @@ def outline(session: Optional[Session], condition: Optional[Dict[str, object]], 
     ]
 
 
+def opening(session: Session, station: Station) -> str:
+    """Everything before the first section."""
+    title = f"{config.EXPERIMENT_NAMES[session.experiment]}（{config.EXPERIMENT_SUBJECTS[session.experiment]}）实验报告"
+    institution = str(station.get("station.institution") or "")
+    meta = [("学号", "、".join(session.data["students"])), ("日期", session.data["started_at"][:10])]
+    return ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+            f"<title>{title}</title><style>{CSS}</style></head><body><h1>{title}</h1>"
+            f"<p class='subtitle'>{_e(config.EXPERIMENT_TITLES[session.experiment])}</p>"
+            + (f"<p class='subtitle'>{_e(institution)}</p>" if institution else "")
+            + ("<p class='demo'>演示数据，不是实测结果</p>" if session.data.get("demo") else "")
+            + "<div class='meta'>" + "".join(f"<div><span>{_e(k)}</span>{_e(v)}</div>" for k, v in meta) + "</div>")
+
+
 def render(session: Session, station: Station) -> str:
     data = session.data
     condition = kinematics.condition_payload(session) or {}
@@ -186,14 +201,7 @@ def render(session: Session, station: Station) -> str:
     result = compare.payload(session) or {}
     runs = session.real_runs()
     quiz = data.get("quiz")
-    institution = str(station.get("station.institution") or "")
-    parts: List[str] = [f"<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
-                        f"<title>实验二（运动学）实验报告</title><style>{CSS}</style></head><body>"]
-    parts.append("<h1>实验二（运动学）实验报告</h1>"
-                 f"<p class='subtitle'>{_e(config.EXPERIMENT_TITLES['e2'])}</p>"
-                 + (f"<p class='subtitle'>{_e(institution)}</p>" if institution else ""))
-    meta = [("学号", "、".join(data["students"])), ("日期", data["started_at"][:10])]
-    parts.append("<div class='meta'>" + "".join(f"<div><span>{_e(k)}</span>{_e(v)}</div>" for k, v in meta) + "</div>")
+    parts: List[str] = [opening(session, station)]
 
     parts.append("<h2>1 预习</h2>")
     parts.append(f"<p>预习题答对 {quiz['correct']} / {quiz['total']}。</p>" if quiz else "<p class='muted'>未作答。</p>")
@@ -290,20 +298,24 @@ def render(session: Session, station: Station) -> str:
 
 
 def export(session: Session, station: Station) -> Dict[str, object]:
+    preset = (kinematics.condition_payload(session) or {}).get("preset", "x")
+    return write(session, base_name(session, preset), render(session, station))
+
+
+def write(session: Session, name: str, page: str) -> Dict[str, object]:
     """Write the HTML and the zip; the PDF path is returned for the shell to print into."""
     fingerprint = session.fingerprint
-    preset = (kinematics.condition_payload(session) or {}).get("preset", "x")
-    name = base_name(session, preset)
     directory = session.directory / "report"
     directory.mkdir(parents=True, exist_ok=True)
     html_path = directory / f"{name}.html"
-    html_path.write_text(render(session, station), encoding="utf-8")
+    html_path.write_text(page, encoding="utf-8")
     zip_path = directory / f"{name}.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.write(session.directory / "session.json", "session.json")
-        for path in sorted(session.directory.joinpath("conditions").rglob("*")):
-            if path.is_file() and path.suffix in ZIP_SUFFIXES:
-                archive.write(path, session.relative(path))
+        for folder in ("conditions", "calibration"):
+            for path in sorted(session.directory.joinpath(folder).rglob("*")):
+                if path.is_file() and path.suffix in ZIP_SUFFIXES:
+                    archive.write(path, session.relative(path))
         archive.write(html_path, html_path.name)
     stored = {"ready": True, "base_name": name,
               "files": {"html": "/files/" + session.relative(html_path), "zip": "/files/" + session.relative(zip_path),

@@ -98,7 +98,14 @@ def change(readings: Wrenches, key: str) -> Optional[np.ndarray]:
 
 
 def complete(readings: Wrenches, group: str) -> bool:
-    return "zero" in readings and all(step.key in readings for step in steps() if step.group == group)
+    """Every reading of the group is there, and the loaded ones have a vertical force."""
+    def usable(step: Step) -> bool:
+        if not step.grams:
+            return step.key in readings
+        found = change(readings, step.key)
+        return found is not None and action_point(found) is not None
+
+    return "zero" in readings and all(usable(step) for step in steps() if step.group == group)
 
 
 def judge_zero(difference: Sequence[float]) -> List[Dict[str, object]]:
@@ -137,7 +144,9 @@ def evaluate_check(readings: Wrenches, hook_g: float, gravity: float) -> Optiona
     rows = _component_rows(mean - wanted, CHECK_FORCE_N, CHECK_MOMENT_NM)
     for row, theory, measured in zip(rows, wanted, mean):
         row.update(theory=float(theory), measured=float(measured))
-    point = action_point(mean) or (math.nan, math.nan)
+    point = action_point(mean)
+    if point is None:           # readings that cancel each other
+        return None
     error = math.hypot(point[0] - CHECK_HOLE[0], point[1] - CHECK_HOLE[1])
     deviations = changes.std(axis=0, ddof=1)
     return CheckResult(tuple(rows), point, error, float(deviations[2]), float(deviations[3:5].max()),
@@ -198,15 +207,13 @@ class MomentResult:
 
 
 def evaluate_moment(readings: Wrenches, hook_g: float, gravity: float) -> Optional[MomentResult]:
-    if not complete(readings, "moment") or FORCE_LAST not in readings:
+    if not complete(readings, "moment"):
         return None
     chosen = [step for step in steps() if step.group == "moment"]
     along_x = [step for step in chosen if step.hole[0]]
     along_y = [step for step in chosen if step.hole[1]]
     changes = [change(readings, step.key) for step in chosen]
     points = [action_point(value) for value in changes]
-    if any(point is None for point in points):
-        raise ValueError("力矩标定中有读数没有竖直力，请重测")
     away = np.array(points) - np.array([step.hole for step in chosen], dtype=float)
     return MomentResult(_series(readings, along_y, 3, hook_g, gravity), _series(readings, along_x, 4, hook_g, gravity),
                         ft.fit_holes([step.hole for step in chosen], points),

@@ -101,8 +101,11 @@ function seriesOpts(spec, markers) {
     points: { show: false },
     alpha: spec.alpha ?? 1,
   };
+  if (spec.pointsOnly) opt.paths = () => null;
   if (style.marker && markers !== false) {
-    const filter = markerFilter(spec.markerCount || 13, style.phase ?? 0.5);
+    const filter = spec.pointsOnly
+      ? (u, i) => u.data[i].map((v, n) => (v == null ? null : n)).filter((n) => n !== null)
+      : markerFilter(spec.markerCount || 13, style.phase ?? 0.5);
     if (style.marker === "circle") {
       opt.points = { show: false, filter, size: 6.5, width: 1.4, stroke: style.stroke, fill: style.stroke, dash: [] };
     } else {
@@ -113,7 +116,7 @@ function seriesOpts(spec, markers) {
 }
 
 // ------------------------------------------------------------------ legend swatch
-export function swatch(styleKey, color, dash) {
+export function swatch(styleKey, color, dash, line = true) {
   const style = { ...(STYLES[styleKey] || STYLES.theory) };
   if (dash !== undefined) style.dash = dash;
   const stroke = color || style.stroke;
@@ -123,15 +126,17 @@ export function swatch(styleKey, color, dash) {
   svg.setAttribute("height", "12");
   svg.setAttribute("viewBox", "0 0 30 12");
   svg.setAttribute("class", "lg-sw");
-  const line = document.createElementNS(ns, "line");
-  line.setAttribute("x1", "1");
-  line.setAttribute("x2", "29");
-  line.setAttribute("y1", "6");
-  line.setAttribute("y2", "6");
-  line.setAttribute("stroke", stroke);
-  line.setAttribute("stroke-width", String(Math.max(1.6, style.width)));
-  if (style.dash) line.setAttribute("stroke-dasharray", style.dash.map((d) => d * 0.7).join(" "));
-  svg.append(line);
+  if (line) {
+    const l = document.createElementNS(ns, "line");
+    l.setAttribute("x1", "1");
+    l.setAttribute("x2", "29");
+    l.setAttribute("y1", "6");
+    l.setAttribute("y2", "6");
+    l.setAttribute("stroke", stroke);
+    l.setAttribute("stroke-width", String(Math.max(1.6, style.width)));
+    if (style.dash) l.setAttribute("stroke-dasharray", style.dash.map((d) => d * 0.7).join(" "));
+    svg.append(l);
+  }
   if (style.marker === "circle") {
     const c = document.createElementNS(ns, "circle");
     c.setAttribute("cx", "15");
@@ -231,7 +236,9 @@ function baseAxis(label, extra = {}) {
 /**
  * lineChart(id, container, {x, series:[{label, values, style, color, unit}], yLabel,
  *   xLabel, log, thresholds:[{value, kind:"meas"|"sim", label}], sync, markers,
- *   marks:[index…] (numbered points on the first curve), onPick(t), empty})
+ *   marks:[index…] (numbered points on the first curve), onPick(t), empty,
+ *   xUnit (not time: the cursor shows this unit, and the points at both ends get room)})
+ * A series with `pointsOnly` is drawn as its markers alone.
  */
 export function lineChart(id, container, opts) {
   registry.get(id)?.destroy();
@@ -311,7 +318,9 @@ export function lineChart(id, container, opts) {
   }
 
   const scales = {
-    x: { time: false },
+    x: opts.xUnit
+      ? { time: false, range: (u, min, max) => { const pad = (max - min || 1) * 0.04; return [min - pad, max + pad]; } }
+      : { time: false },
     y: log
       ? {
         distr: 3,
@@ -522,7 +531,7 @@ function buildLegend(node, series, opts, handle, thresholds = []) {
           item.classList.toggle("is-off", shown);
         },
       },
-    }, swatch(s.style || "theory", s.color, s.dash), h("span.lg-label", s.label), s.note ? h("span.lg-note", s.note) : null, value);
+    }, swatch(s.style || "theory", s.color, s.dash, !s.pointsOnly), h("span.lg-label", s.label), s.note ? h("span.lg-note", s.note) : null, value);
     if (handle) (handle.legendValues ||= []).push({ value, unit: s.unit ?? opts.unit ?? "", digits: s.digits ?? opts.digits ?? 2, log: !!opts.log });
     items.append(item);
   });
@@ -535,7 +544,7 @@ function buildLegend(node, series, opts, handle, thresholds = []) {
 
 function updateLegendValues(u, handle) {
   const idx = u.cursor.idx;
-  if (handle.cursorTime) handle.cursorTime.textContent = idx == null ? "" : `光标 t = ${num(u.data[0][idx], 3)} s`;
+  if (handle.cursorTime) handle.cursorTime.textContent = idx == null ? "" : handle.opts.xUnit ? `光标 ${num(u.data[0][idx], 3)} ${handle.opts.xUnit}` : `光标 t = ${num(u.data[0][idx], 3)} s`;
   (handle.legendValues || []).forEach((slot, i) => {
     const v = idx == null ? null : (handle.raw?.[i] ?? u.data[i + 1])?.[idx];
     const text = v == null ? "" : `${slot.log ? sci(v, 2) : num(v, slot.digits)} ${slot.unit}`.trim();

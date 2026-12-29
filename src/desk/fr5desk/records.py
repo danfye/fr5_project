@@ -2,9 +2,10 @@
 
 Layout (UI spec §8)::
 
-    work/desk/sessions/<YYYYMMDD>/<HHMMSS>_<station>_<group>_e2/
+    work/desk/sessions/<YYYYMMDD>/<HHMMSS>_<station>_<group>_<experiment>/
         session.json
         conditions/<fingerprint>/{condition.json, theory/, simulation/, real/<n>/, compare/}
+        calibration/        (experiment 1: the readings of the students' sensor calibration)
         report/
 
 Every student action is appended to ``events`` with a timestamp; nothing is deleted when the
@@ -22,9 +23,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
+from fr5desk import config
+
 SCHEMA = "fr5desk.session/1"
-EXPERIMENT = "e2"
-STEP_KEYS = ("prepare", "condition", "handcalc", "theory", "simulation", "real", "compare", "report")
 
 log = logging.getLogger(__name__)
 
@@ -73,12 +74,14 @@ class Session:
             "experiment": experiment,
             "started_at": now.isoformat(timespec="seconds"),
             "software_commit": commit,
-            "steps": {key: {"state": "pending", "completed_at": None} for key in STEP_KEYS},
+            "steps": {key: {"state": "pending", "completed_at": None} for key in config.STEP_KEYS[experiment]},
             "conditions": [],
             "current_condition": None,
             "progress": {},
             "events": [],
         }
+        if config.demo():
+            data["demo"] = True
         session = cls(directory, data)
         session.event("session_started", group=str(group), students=len(students))
         return session
@@ -92,7 +95,7 @@ class Session:
             raise ValueError(f"{directory.name}/session.json 读不出来：{error}")
         kinds = {"group": str, "students": list, "started_at": str, "steps": dict, "conditions": list,
                  "progress": dict, "events": list}
-        if not isinstance(data, dict) or data.get("schema") != SCHEMA or data.get("experiment") != EXPERIMENT \
+        if not isinstance(data, dict) or data.get("schema") != SCHEMA or data.get("experiment") not in config.STEPS \
                 or not all(isinstance(data.get(key), kind) for key, kind in kinds.items()) \
                 or data.get("current_condition") not in (None, *data["conditions"]):
             raise ValueError(f"{directory.name}/session.json 的内容不完整")
@@ -101,6 +104,15 @@ class Session:
     @property
     def id(self) -> str:
         return f"{self.directory.parent.name}/{self.directory.name}"
+
+    @property
+    def experiment(self) -> str:
+        return str(self.data["experiment"])
+
+    @property
+    def demo(self) -> bool:
+        """Recorded with a simulated arm and sensor."""
+        return bool(self.data.get("demo"))
 
     @property
     def group(self) -> str:
@@ -123,8 +135,9 @@ class Session:
 
     def last_step(self) -> str:
         """The step the student was on (the first until another one was entered)."""
+        keys = config.STEP_KEYS[self.experiment]
         steps = [event.get("step") for event in self.data["events"] if event.get("type") == "step"]
-        return steps[-1] if steps and steps[-1] in STEP_KEYS else STEP_KEYS[0]
+        return steps[-1] if steps and steps[-1] in keys else keys[0]
 
     # Step completion log; gating reads the per-condition results through progress().
     def complete_step(self, key: str, fingerprint: Optional[str] = None) -> None:
@@ -217,6 +230,8 @@ def unfinished(sessions_root: Path) -> Optional[Session]:
     for directory in sorted((path.parent for path in Path(sessions_root).glob("*/*/session.json")), reverse=True):
         try:
             session = Session.load(directory)
+            if session.demo != config.demo():
+                continue
             if session.data.get("quiz"):
                 return None if session.progress().get("report") else session
         except Exception as error:      # whatever is wrong with the file, the software has to start

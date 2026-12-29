@@ -3,214 +3,22 @@
 
 import uPlot from "uplot";
 import {
-  h, icon, clear, Region, button, busy, banner, chip, parseNumber, segmented, tabs, table,
-  num, vec, panelFrame, section, progressBar, mathText, tex, measure, limit, JOINTS, toast, isUserStop,
+  h, icon, clear, Region, button, busy, banner, chip, parseNumber, segmented, table,
+  num, vec, section, progressBar, mathText, tex, measure, limit, JOINTS, toast, isUserStop,
 } from "./ui.js";
-import { lineChart, listedChart, destroyCharts, jointColor } from "./charts.js";
+import { lineChart, listedChart, jointColor } from "./charts.js";
+import { StepView, PrepareBase, Dock, Timeline, verdict } from "./step_view.js";
+import { AnswerSheet } from "./answers.js";
+import { realReady, readinessBlock, readinessKey } from "./arm.js";
 import { HoldButton } from "./hold.js";
 
 // Decimals per quantity, the same in cards, readouts, legends and tables.
-export const DIGITS = { position: 2, velocity: 2, acceleration: 1, angle: 3 };
-const DOCK_TWO_COLUMNS = 340;      // height in px from which the pane under the 3D view shows two columns
+const DIGITS = { position: 2, velocity: 2, acceleration: 1, angle: 3 };
 const QUANTITIES = [
   { key: "position", tab: "位置", digits: DIGITS.position },
   { key: "velocity", tab: "速度", digits: DIGITS.velocity },
   { key: "acceleration", tab: "加速度", digits: DIGITS.acceleration },
 ];
-
-// ------------------------------------------------------------------ shared pieces
-export class StepView {
-  constructor(app, key) {
-    this.app = app;
-    this.key = key;
-    this.prefix = `${key}-`;
-  }
-
-  get snap() {
-    return this.app.snapshot;
-  }
-
-  stepInfo() {
-    return (this.snap.steps || []).find((s) => s.key === this.key) || { index: 0, title: "" };
-  }
-
-  frame(desc) {
-    const f = panelFrame({ title: this.stepInfo().title, desc });
-    clear(this.app.dom.panel).append(f.node);
-    return f;
-  }
-
-  /** The way to the next step; while it is closed the line above the button says what is missing. */
-  nextButton(label, stepKey, { kind = "primary" } = {}) {
-    const target = (this.snap.steps || []).find((s) => s.key === stepKey);
-    const locked = !target || target.state === "locked";
-    const btn = button(label, { kind, cls: "btn-block", disabled: locked || this.app.moving });
-    btn.addEventListener("click", () => busy(btn, () => this.app.goto(stepKey)));
-    return h("div.next", locked && target?.reason ? h("p.next-why", target.reason) : null, btn);
-  }
-
-  /** Primary action of a step: disabled while the backend is busy with something else. */
-  actionButton(label, busyLabel, { kind = "primary", busyKey, working, onClick } = {}) {
-    const busyNow = this.snap.busy || null;
-    const mine = working || (busyKey && busyNow === busyKey);
-    const btn = button(mine ? busyLabel : label, { kind, cls: "btn-block", disabled: mine || !!busyNow || this.app.moving });
-    if (onClick) btn.addEventListener("click", () => busy(btn, onClick));
-    return btn;
-  }
-
-  /**
-   * Whether the pane under the 3D view has room for two columns; without it their contents get tabs of
-   * their own. It changes with the window and with the dividers.
-   */
-  watchDock(minWidth, onChange) {
-    const pane = this.app.dom.dock;
-    const roomy = () => pane.clientWidth >= minWidth && pane.clientHeight >= DOCK_TWO_COLUMNS;
-    this.roomy = roomy();
-    this.dockWatch = new ResizeObserver(() => requestAnimationFrame(() => {
-      if (!this.app.isMounted(this) || roomy() === this.roomy) return;
-      this.roomy = !this.roomy;
-      onChange();
-    }));
-    this.dockWatch.observe(pane);
-  }
-
-  mount() {}
-  update() {}
-  onStatus() {}
-  onLive() {}
-  onProgress() {}
-
-  unmount() {
-    destroyCharts(this.prefix);
-    this.dockWatch?.disconnect();
-    this.timeline?.destroy();
-    this.timeline = null;
-    this.app.scene.setFoot(null);
-  }
-}
-
-/** Charts and tables under the 3D view: tabs, or a plain heading when there is one item. */
-export class Dock {
-  constructor(app, prefix, items, active, render) {
-    this.app = app;
-    this.prefix = prefix;
-    this.items = items;
-    this.active = active;
-    this.renderBody = render;
-    this.node = clear(app.dom.dock);
-    this.head = h("div.dock-head");
-    this.body = h("div.dock-body");
-    this.node.append(this.head, this.body);
-    this.draw();
-  }
-
-  setItems(items) {
-    this.items = items;
-    if (!items.find((i) => i.key === this.active && !i.disabled)) this.active = items.find((i) => !i.disabled)?.key;
-    this.draw();
-  }
-
-  setActive(key) {
-    this.active = key;
-    this.draw();
-  }
-
-  draw() {
-    clear(this.head);
-    this.head.append(this.items.length > 1
-      ? tabs(this.items, this.active, (key) => this.setActive(key))
-      : h("h3.dock-title", mathText(this.items[0].label)));
-    destroyCharts(this.prefix);
-    clear(this.body);
-    this.renderBody(this.active, this.body);
-  }
-
-  refresh() {
-    this.draw();
-  }
-}
-
-/** Play / scrub bar for the 3D pose; lives in the viewport foot. */
-export class Timeline {
-  constructor({ times, onChange }) {
-    this.times = times;
-    this.onChange = onChange;
-    this.index = 0;
-    this.playing = false;
-    const end = times[times.length - 1] || 0;
-    this.playBtn = h("button.tl-play", { type: "button", "aria-label": "播放或暂停", on: { click: () => this.toggle() } }, icon("play", 16));
-    this.range = h("input.tl-range", {
-      type: "range", min: 0, max: Math.max(0, times.length - 1), step: 1, value: 0, "aria-label": "时间轴",
-    });
-    this.range.addEventListener("input", () => {
-      this.pause();
-      this.set(Number(this.range.value));
-    });
-    this.readout = h("span.tl-time", "");
-    this.node = h("div.timeline", this.playBtn, this.range, h("span.tl-times", this.readout, ` / ${end.toFixed(2)} s`));
-    this.set(0, true);
-  }
-
-  /** `t`: the exact time asked for, when it lies between two poses. */
-  set(index, silent, t) {
-    this.index = Math.max(0, Math.min(this.times.length - 1, index));
-    this.range.value = String(this.index);
-    const pct = this.times.length > 1 ? (this.index / (this.times.length - 1)) * 100 : 0;
-    this.range.style.setProperty("--pct", `${pct}%`);
-    const time = t ?? this.times[this.index] ?? 0;
-    this.readout.textContent = time.toFixed(2);
-    if (!silent) this.onChange(this.index, time);
-  }
-
-  setTime(t) {
-    let best = 0;
-    for (let i = 0; i < this.times.length; i++) if (Math.abs(this.times[i] - t) < Math.abs(this.times[best] - t)) best = i;
-    this.pause();
-    this.set(best, false, t);
-  }
-
-  toggle() {
-    if (this.playing) this.pause();
-    else this.play();
-  }
-
-  play() {
-    if (this.times.length < 2) return;
-    if (this.index >= this.times.length - 1) this.set(0);
-    this.playing = true;
-    clear(this.playBtn).append(icon("pause", 16));
-    const t0 = performance.now() - (this.times[this.index] - this.times[0]) * 1000;
-    const tick = (now) => {
-      if (!this.playing) return;
-      const t = this.times[0] + (now - t0) / 1000;
-      let i = this.index;
-      while (i < this.times.length - 1 && this.times[i + 1] <= t) i++;
-      if (i !== this.index) this.set(i);
-      if (i >= this.times.length - 1) {
-        this.pause();
-        return;
-      }
-      this.raf = requestAnimationFrame(tick);
-    };
-    this.raf = requestAnimationFrame(tick);
-  }
-
-  pause() {
-    this.playing = false;
-    cancelAnimationFrame(this.raf);
-    clear(this.playBtn).append(icon("play", 16));
-  }
-
-  destroy() {
-    this.pause();
-  }
-}
-
-/** Whether an error stays within its limit. */
-export function verdict(passed) {
-  if (passed === null || passed === undefined) return "";
-  return passed ? chip("ok", "合格") : chip("warn", "超差");
-}
 
 function presetFor(snap, key) {
   return (snap.presets || []).find((p) => p.key === key) || (snap.presets || [])[0];
@@ -281,30 +89,22 @@ function attachTimeline(view, series, { onTime } = {}) {
 }
 
 // ================================================================== 1 准备与概念
-export class PrepareView extends StepView {
-  mount() {
-    this.app.layout("split");
-    const scene = this.app.scene;
-    scene.clearTraces();
+class PrepareView extends PrepareBase {
+  setScene() {
     const preset = (this.snap.presets || [])[0];
-    if (preset) scene.setPoseQ(preset.start_deg);
-    scene.setActiveJoints([0, 1, 2, 3, 4, 5]);
-    this.choice = { ...(this.snap.prepare?.answers || {}) };
-
-    this.f = this.frame();
-    this.intro = new Region(h("div.prose"));
-    this.quiz = new Region(h("div.quiz"));
-    this.f.body.append(section(null, {}, this.intro.node), section("预习题", {}, this.quiz.node));
-
-    this.watchDock(880, () => this.dock.setItems(this.dockItems()));
-    this.dock = new Dock(this.app, this.prefix, this.dockItems(), "joints",
-      (key, body) => (key === "frames" ? body.append(this.framesNote()) : this.renderJoints(body)));
+    if (preset) this.app.scene.setPoseQ(preset.start_deg);
+    this.app.scene.setActiveJoints([0, 1, 2, 3, 4, 5]);
   }
 
   dockItems() {
     return this.roomy
       ? [{ key: "joints", label: "关节与坐标系" }]
       : [{ key: "joints", label: "关节" }, { key: "frames", label: "坐标系与单位" }];
+  }
+
+  renderDock(key, body) {
+    if (key === "frames") body.append(this.framesNote());
+    else this.renderJoints(body);
   }
 
   framesNote() {
@@ -331,61 +131,10 @@ export class PrepareView extends StepView {
     }
     body.append(h("div.dock-split", h("div.dock-main", tableNode), h("div.dock-side", this.framesNote())));
   }
-
-  update(snap) {
-    const prep = snap.prepare || {};
-    this.intro.render(prep.intro, (node) => {
-      // A block written as $$…$$ is a formula on its own line.
-      for (const p of prep.intro || []) {
-        node.append(p.startsWith("$$") ? tex(p.slice(2, -2), { display: true }) : h("p", mathText(p)));
-      }
-    });
-    this.quiz.render([prep.questions, prep.answers, prep.solutions, this.app.moving], (node) => this.renderQuiz(node, prep));
-    this.renderFoot(prep);
-  }
-
-  renderFoot(prep) {
-    clear(this.f.foot);
-    if (prep.answers) {
-      this.f.foot.append(this.nextButton("下一步：选工况", "condition"));
-      return;
-    }
-    const questions = prep.questions || [];
-    const ready = questions.length > 0 && questions.every((q) => this.choice[q.key]);
-    const btn = button("提交答案", { kind: "primary", cls: "btn-block", disabled: !ready || this.app.moving });
-    btn.addEventListener("click", () => busy(btn, () => this.app.post("/api/e2/quiz", { answers: this.choice })));
-    this.f.foot.append(btn);
-  }
-
-  renderQuiz(node, prep) {
-    const submitted = !!prep.answers;
-    (prep.questions || []).forEach((q, qi) => {
-      const list = h("div.options", { role: "radiogroup" });
-      const right = prep.solutions?.[q.key];
-      for (const option of q.options) {
-        const chosen = (submitted ? prep.answers[q.key] : this.choice[q.key]) === option.key;
-        // After submitting: the right answer is marked, and a wrong choice next to it.
-        const mark = !submitted ? "" : option.key === right ? "is-right" : chosen ? "is-wrong" : "";
-        list.append(h("button.option", {
-          type: "button", role: "radio", "aria-checked": String(chosen), disabled: submitted,
-          class: [chosen ? "is-on" : "", mark].join(" "),
-          on: {
-            click: () => {
-              this.choice[q.key] = option.key;
-              this.quiz.reset();
-              this.update(this.snap);
-            },
-          },
-        }, h("span.option-radio"), h("span.option-text", mathText(option.text)),
-        mark === "is-right" ? chip("ok", "正确答案") : mark === "is-wrong" ? chip("warn", "你的答案") : null));
-      }
-      node.append(h("div.question", h("div.question-text", h("span.question-num", `${qi + 1}.`), h("span", mathText(q.text))), list));
-    });
-  }
 }
 
 // ================================================================== 2 选工况
-export class ConditionView extends StepView {
+class ConditionView extends StepView {
   mount() {
     this.app.layout("split");
     this.app.scene.clearTraces();
@@ -505,7 +254,7 @@ export class ConditionView extends StepView {
     const ranges = snap.ranges || {};
     const [aLo, aHi] = ranges.amplitude_deg || [5, 30];
     const [dLo, dHi] = ranges.duration_s || [1.5, 4];
-    // POST /api/e2/condition is refused while a job runs (正在…，完成后再改工况).
+    // The condition is refused while a job runs (正在…，完成后再改工况).
     const disabled = this.app.moving || !!snap.busy;
 
     const seg = segmented(presets.map((p) => ({ value: p.key, label: `工况 ${p.key}`, disabled })), this.form.preset, (key) => {
@@ -572,7 +321,7 @@ export class ConditionView extends StepView {
       toast("warn", "每个参数都要填数字。");
       return;
     }
-    await busy(btn, () => this.app.post("/api/e2/condition", v));
+    await busy(btn, () => this.post("/condition", v));
     this.result.node.scrollIntoView({ block: "nearest" });      // the start angles may have pushed it out of view
   }
 
@@ -601,11 +350,12 @@ function vectorLabel(label) {
 
 const coordinates = (values, digits) => values.map((v) => num(Math.abs(v) < 0.5 / 10 ** digits ? 0 : v, digits)).join(", ");
 
-export class HandcalcView extends StepView {
+class HandcalcView extends StepView {
   mount() {
     this.app.layout("split");
     // Numbers typed but not submitted stay when the student goes to another step and back.
-    this.inputs = this.app.handcalcInputs[`${this.snap.session?.id} ${this.snap.condition?.fingerprint}`] ||= {};
+    const typed = this.app.handcalcInputs[`${this.snap.session?.id} ${this.snap.condition?.fingerprint}`] ||= {};
+    this.sheet = new AnswerSheet(typed, () => this.renderFoot(this.snap.handcalc));
     this.app.scene.clearTraces(["ghost"]);
     this.f = this.frame("用基点法计算给定时刻 J4 的位置、速度和加速度。可以分次提交，每项有 3 次机会，也可以直接进入下一步。");
     this.head = new Region(h("div"));
@@ -678,64 +428,11 @@ export class HandcalcView extends StepView {
     }
   }
 
-  itemState(item) {
-    if (item.passed) return "passed";
-    if (item.tries >= item.max_tries) return "exhausted";
-    if (item.tries > 0) return "failed";
-    return "pending";
-  }
-
   renderItem(item) {
-    const state = this.itemState(item);
-    const locked = state === "passed" || state === "exhausted" || this.app.moving;
-    if (!this.inputs[item.key]) {
-      this.inputs[item.key] = Array.from({ length: item.size }, (_, i) => (item.last ? String(item.last[i]) : ""));
-    }
-    const names = item.size === 3 ? ["x", "y", "z"] : [""];
-    const inputs = h(`div.hc-inputs.hc-n${item.size}`);
-    names.forEach((n, i) => {
-      const input = h("input.input.hc-input", {
-        type: "text", inputmode: "decimal", value: this.inputs[item.key][i], disabled: locked,
-        "aria-label": `${item.label} ${n}`.trim(), autocomplete: "off", spellcheck: "false",
-      });
-      const cell = h("label.hc-cell", n ? h("span.hc-axis", n) : null, input);
-      const mark = () => cell.classList.toggle("is-invalid", input.value.trim() !== "" && !Number.isFinite(parseNumber(input.value)));
-      mark();
-      input.addEventListener("input", () => {
-        this.inputs[item.key][i] = input.value;
-        mark();
-        this.renderFoot(this.snap.handcalc);
-      });
-      inputs.append(cell);
+    return this.sheet.row(item, {
+      label: vectorLabel(item.label), names: item.size === 3 ? ["x", "y", "z"] : [""], disabled: this.app.moving,
+      answer: item.answer ? (item.size === 3 ? vec(item.answer, 3) : num(item.answer[0], 3)) : null,
     });
-    const j = item.judgement;
-    const left = item.max_tries - item.tries;
-    const result = {
-      passed: chip("ok", "正确"),
-      failed: chip("warn", `还可提交 ${left} 次`),
-      exhausted: chip("warn", "3 次已用完"),
-      pending: null,
-    }[state];
-    return h("div.hc-item", { dataset: { state } },
-      h("div.hc-head", h("span.hc-label", mathText(vectorLabel(item.label))), h("span.hc-unit", item.unit), result),
-      inputs,
-      j && !item.passed ? h("div.hc-note", `误差 ${measure(j.value, j.unit)}，应不超过 ${limit(j.threshold, j.unit)}`) : null,
-      item.answer ? h("div.hc-note", `理论值 ${item.size === 3 ? vec(item.answer, 3) : num(item.answer[0], 3)}`) : null);
-  }
-
-  pending(hc) {
-    const values = {};
-    for (const item of hc?.items || []) {
-      const state = this.itemState(item);
-      if (state === "passed" || state === "exhausted") continue;
-      const raw = this.inputs[item.key] || [];
-      const nums = raw.map(parseNumber);
-      if (nums.length !== item.size || !nums.every(Number.isFinite)) continue;
-      // The same numbers as the last (failed) try would only use up a try.
-      if (item.last && item.last.length === nums.length && item.last.every((v, i) => Math.abs(v - nums[i]) < 1e-12)) continue;
-      values[item.key] = nums;
-    }
-    return values;
   }
 
   renderFoot(hc) {
@@ -746,11 +443,11 @@ export class HandcalcView extends StepView {
       return;
     }
     // The hand calculation may be left as it is: the way on is always open.
-    const values = this.pending(hc);
+    const values = this.sheet.pending(hc.items);
     const count = Object.keys(values).length;
     const btn = button(count ? `提交 ${count} 项` : "提交", { kind: "primary", cls: "btn-block", disabled: !count || this.app.moving });
     btn.addEventListener("click", () => busy(btn, async () => {
-      await this.app.post("/api/e2/handcalc", { values });
+      await this.post("/handcalc", { values });
     }));
     this.f.foot.append(btn, this.nextButton("下一步：理论计算", "theory", { kind: "secondary" }));
   }
@@ -804,7 +501,7 @@ export class HandcalcView extends StepView {
 }
 
 // ================================================================== 4 理论计算
-export class TheoryView extends StepView {
+class TheoryView extends StepView {
   mount() {
     this.app.layout("split");
     this.app.scene.clearTraces();
@@ -852,7 +549,7 @@ export class TheoryView extends StepView {
     if (snap.theory?.done) this.f.foot.append(this.nextButton("下一步：仿真", "simulation"));
     else {
       this.f.foot.append(this.actionButton("开始计算", "正在计算…", {
-        busyKey: "理论计算", onClick: () => this.app.post("/api/e2/theory", {}),
+        busyKey: "理论计算", onClick: () => this.post("/theory"),
       }));
     }
   }
@@ -937,7 +634,7 @@ export class TheoryView extends StepView {
 }
 
 // ================================================================== 5 仿真
-export class SimulationView extends StepView {
+class SimulationView extends StepView {
   mount() {
     this.app.layout("split");
     this.app.scene.clearTraces();
@@ -973,7 +670,7 @@ export class SimulationView extends StepView {
     this.body.render([snap.simulation, this.app.moving], (node) => this.renderBody(node));
     clear(this.f.foot);
     const sim = snap.simulation || { state: "idle" };
-    const start = () => this.app.post("/api/e2/simulation", {});
+    const start = () => this.post("/simulation");
     if (sim.state === "done") {
       this.f.foot.append(this.nextButton("下一步：实机", "real"));
     } else {
@@ -1031,11 +728,6 @@ export class SimulationView extends StepView {
 // ================================================================== 6 实机
 const MOTION_PHASES = ["moving_to_start", "running", "stopping"];
 
-/** May the arm be armed: step open, connected, enabled, automatic mode and no arming blocker. */
-function realReady(real) {
-  return !!(real.available && real.connected && !real.needs_enable && !real.needs_auto
-    && !(real.reasons || []).length && !(real.preflight || []).length);
-}
 const PHASE_LABEL = { start: "移到起点", trajectory: "执行轨迹" };
 
 /** Run result: amber 中断 when the student let go (or the window lost focus), red for a fault-caused stop. */
@@ -1045,7 +737,7 @@ function outcomeChip(r) {
   return chip("error", r.outcome === "interrupted" ? "停止" : "失败");
 }
 
-export class RealView extends StepView {
+class RealView extends StepView {
   mount() {
     this.app.layout("split");
     const scene = this.app.scene;
@@ -1113,45 +805,11 @@ export class RealView extends StepView {
 
   update(snap) {
     const real = this.realNow();
-    this.prep.render([real.available, real.reasons, real.preflight, real.connected, real.needs_enable, real.needs_auto, this.app.moving, snap.station?.robot_enabled],
-      (node) => this.renderPrep(node, real));
+    this.prep.render(readinessKey(this.app, real), (node) => node.append(readinessBlock(this.app, real)));
     this.renderRun(real);
     this.runs.render([real.runs], (node) => this.renderRuns(node, real.runs || []));
     this.lastPhase = real.phase;
     clear(this.nextRow).append(this.nextButton("下一步：三方对照", "compare", { kind: "secondary" }));
-  }
-
-  renderPrep(node, real) {
-    if (this.snap.station && this.snap.station.robot_enabled === false) {
-      node.append(section(null, {}, banner("info", "这台电脑没有连接机械臂", "实测数据由老师提供。")));
-      return;
-    }
-    const prepare = (label, kind) => {
-      const btn = button(label, { kind, disabled: this.app.moving });
-      btn.addEventListener("click", () => busy(btn, () => this.app.post("/api/e2/real/prepare", {})));
-      return btn;
-    };
-    if (!real.connected) {
-      // A failed 「连接机械臂」 says why; before the first try the live status does.
-      const reasons = real.preflight?.length ? real.preflight : real.available ? real.reasons || [] : [];
-      node.append(section(null, {}, h("div.arm-link", h("span", "机械臂未连接"), prepare("连接机械臂", "primary")),
-        reasons.length ? h("ul.plain.is-warn", reasons.map((r) => h("li", r))) : null));
-      return;
-    }
-    const problems = [...(real.preflight || []), ...(real.available ? real.reasons || [] : [])];
-    if (problems.length) {
-      node.append(section(null, {}, banner("warn", "机械臂还不能运行", h("ul.plain", problems.map((p) => h("li", p)))), prepare("重新检查", "secondary")));
-      return;
-    }
-    if (real.needs_enable || real.needs_auto) {
-      const enable = button("使能机械臂", { kind: "primary", disabled: this.app.moving });
-      enable.addEventListener("click", () => busy(enable, () => this.app.post("/api/e2/real/enable", {})));
-      const what = [real.needs_enable ? "未使能" : null, real.needs_auto ? "处于手动模式" : null].filter(Boolean).join("，");
-      node.append(section(null, {}, h("div.arm-link", h("span", `机械臂已连接，${what}`), enable)));
-      return;
-    }
-    node.append(section(null, {}, h("div.arm-link", h("span", "机械臂已就绪"),
-      h("button.link-btn", { type: "button", disabled: this.app.moving, on: { click: (e) => busy(e.currentTarget, () => this.app.post("/api/e2/real/prepare", {})) } }, "重新检查"))));
   }
 
   renderRun(real) {
@@ -1166,7 +824,7 @@ export class RealView extends StepView {
       const on = armed === phaseKey;
       const btn = button(`${n}  ${PHASE_LABEL[phaseKey]}`, { kind: on ? "armed" : "secondary", cls: "btn-grow", disabled: !enabled || moving || held });
       btn.setAttribute("aria-pressed", String(on));
-      btn.addEventListener("click", () => busy(btn, () => this.app.post("/api/e2/real/arm", { phase: phaseKey })));
+      btn.addEventListener("click", () => busy(btn, () => this.post("/real/arm", { phase: phaseKey })));
       return btn;
     };
     clear(this.armRow).append(
@@ -1174,7 +832,7 @@ export class RealView extends StepView {
       armBtn("trajectory", "2", ready && (phase === "at_start" || armed === "trajectory")));
     if (armed && !moving) {
       const cancel = button("取消", { kind: "ghost", disabled: held });
-      cancel.addEventListener("click", () => busy(cancel, () => this.app.post("/api/e2/real/disarm", {})));
+      cancel.addEventListener("click", () => busy(cancel, () => this.post("/real/disarm")));
       this.armRow.append(cancel);
     }
 

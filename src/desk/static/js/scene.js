@@ -12,6 +12,7 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { h, icon, clear, segmented } from "./ui.js";
+import { PlateModel } from "./plate3d.js";
 
 const J6_TO_FLANGE_M = 0.100; // fr5lab.model.J6_TO_FLANGE_MM
 const TRACE_STYLE = {
@@ -65,6 +66,9 @@ export class Scene3D {
     this.zeroLinks = null;
     this.fitTimer = null;
     this.fitDeadline = 0;
+    this.experiment = null;
+    this.plate = null;              // PlateModel, shown in experiment 1
+    this.closeUp = false;           // the pictures are framed on the plate instead of on the arm
 
     this.buildDom();
     this.buildScene();
@@ -91,13 +95,50 @@ export class Scene3D {
 
   renderToolbar() {
     clear(this.toolbar);
+    const toggle = (label, on, change) => h("button.vp-toggle", {
+      type: "button", "aria-pressed": String(on), class: on ? "is-on" : "", on: { click: () => change(!on) },
+    }, label);
     this.toolbar.append(
       segmented(VIEWS, this.follow ? null : this.view, (value) => this.setView(value), { size: "sm" }),
-      h("button.vp-toggle", {
-        type: "button", "aria-pressed": String(this.follow), class: this.follow ? "is-on" : "",
-        on: { click: () => this.setFollow(!this.follow) },
-      }, "跟随 J4"),
+      this.experiment === "e1"
+        ? toggle("放大开孔板", this.closeUp, (on) => this.setCloseUp(on))
+        : toggle("跟随 J4", this.follow, (on) => this.setFollow(on)),
     );
+  }
+
+  /** Experiment 1 has the plate below the sensor and looks at it; the others watch J4. */
+  setExperiment(key) {
+    if (key === this.experiment) return;
+    this.experiment = key;
+    this.follow = false;
+    this.closeUp = key === "e1";
+    this.setLayerVisible("axes", key !== "e1");
+    this.showPlate();
+    this.renderToolbar();
+    this.requestFit();
+  }
+
+  placePlate(spec) {
+    if (!this.plate) return;
+    this.plate.place(spec);
+    this.requestFit();
+  }
+
+  showPlate() {
+    const on = this.experiment === "e1";
+    if (this.plate) this.plate.group.visible = on;
+    if (this.j4Label) {
+      this.j4Label.el.textContent = on ? "J4" : "给定点 J4";
+      this.j4Label.w = 0;
+    }
+    this.dirty = true;
+  }
+
+  setCloseUp(on) {
+    if (on === this.closeUp) return;
+    this.closeUp = on;
+    this.renderToolbar();
+    this.requestFit();
   }
 
   renderLayers() {
@@ -400,6 +441,7 @@ export class Scene3D {
       const line = this.fatLine([a, b], { color: JOINT_AXIS, width: 1.6, dashed: true, dash: 0.012, gap: 0.008, opacity: 0.9, onTop: true });
       line.userData.joint = i;
       line.userData.ends = [a, b];
+      line.visible = this.layerVisible.axes;
       link.add(line);
       this.axisLines.push(line);
       // J1 is labelled at the base (its upper end would sit on the upper arm), the others at the axis tip.
@@ -424,7 +466,7 @@ export class Scene3D {
       marker.position.copy(local);
       this.links[3].add(marker);
       this.j4Marker = marker;
-      this.addLabel("给定点 J4", () => this.j4World(), "lbl-j4", null, { priority: 0, offset: [50, -22], leader: true });
+      this.j4Label = this.addLabel("给定点 J4", () => this.j4World(), "lbl-j4", null, { priority: 0, offset: [50, -22], leader: true });
     }
 
     // Force sensor D82 × 28 mm on the flange (child7), as in docs/figures/make_formal_figures.py.
@@ -449,10 +491,20 @@ export class Scene3D {
       body.add(ring);
       this.links[6].add(body);
     }
+    if (sceneJson.plate && this.links[6]) {
+      this.plate = new PlateModel(this, sceneJson.plate);
+      this.links[6].add(this.plate.group);
+    }
+    this.showPlate();
     this.applyJointHighlight();
   }
 
-  arrow(origin, direction, length, color) {
+  axisColor(name) {
+    return AXIS_COLORS[name];
+  }
+
+  /** `heads`: two of them mark a moment. */
+  arrow(origin, direction, length, color, heads = 1) {
     const group = new THREE.Group();
     const material = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.0032, length - 0.03, 12), material);
@@ -462,6 +514,11 @@ export class Scene3D {
     shaft.renderOrder = 15;
     head.renderOrder = 15;
     group.add(shaft, head);
+    if (heads > 1) {
+      const second = head.clone();
+      second.position.y -= 0.02;
+      group.add(second);
+    }
     group.position.copy(origin);
     group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
     return group;
@@ -556,6 +613,11 @@ export class Scene3D {
     // pose on show, the paths on show and the top of the pedestal; the rest of the 0.7 m
     // pedestal runs off the bottom edge of the picture.
     this.armRoot.updateMatrixWorld(true);
+    if (this.closeUp && this.plate) {
+      const corners = this.plate.corners();
+      this.home = { centre: new THREE.Box3().setFromPoints(corners).getCenter(new THREE.Vector3()), points: corners };
+      return;
+    }
     const points = [];
     const addBox = (box, matrix) => {
       if (box.isEmpty()) return;
@@ -780,6 +842,7 @@ export class Scene3D {
   setLayerVisible(key, on) {
     this.layerVisible[key] = on;
     if (key === "frame" && this.frameGroup) this.frameGroup.visible = on;
+    if (key === "frame") this.plate?.setAxes(on);
     if (key === "axes") for (const line of this.axisLines || []) line.visible = on;
     this.renderLayers();
     this.dirty = true;
@@ -796,7 +859,8 @@ export class Scene3D {
       top: baseDir(0, 0, 1),
     };
     const dir = dirs[name] || dirs.iso;
-    const up = name === "top" ? baseDir(-1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    // In experiment 1 the top view has x_s to the right and y_s down, like the front view and the drawing of the holes.
+    const up = name === "top" ? baseDir(this.experiment === "e1" ? 1 : -1, 0, 0) : new THREE.Vector3(0, 1, 0);
     const { target, dist } = this.fitFor(dir, up);
     this.moveCamera(target, target.clone().addScaledVector(dir, dist), up, animate);
     this.renderToolbar();
@@ -836,16 +900,18 @@ export class Scene3D {
 
   // ------------------------------------------------------------------ labels and loop
   /**
-   * HTML label pinned to a world point. priority: 0 first (J4 point), then the frame axes,
+   * HTML label (text or nodes) pinned to a world point. priority: 0 first (J4 point), then the frame axes,
    * the moving joints, the origin and the other joints; offset in px from the point.
    */
   addLabel(text, getWorld, cls, visible, { joint, priority, offset, leader } = {}) {
-    const el = h(`span.lbl.${cls.split(" ").join(".")}`, text);
+    const el = h(`span.lbl.${cls.split(" ").join(".")}`, {}, text);
     // A leader label sits off its point, clear of the paths, joined to it by a short line.
     const line = leader ? h(`span.lbl-leader.${cls.split(" ").join(".")}-leader`) : null;
     if (line) this.labelLayer.append(line);
     this.labelLayer.append(el);
-    this.labels.push({ el, line, getWorld, visible: visible || (() => true), joint, priority: priority ?? 4, offset: offset || [0, 0] });
+    const label = { el, line, getWorld, visible: visible || (() => true), joint, priority: priority ?? 4, offset: offset || [0, 0] };
+    this.labels.push(label);
+    return label;
   }
 
   labelPriority(label) {

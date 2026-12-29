@@ -28,6 +28,7 @@ AT_POSE_DEG = 0.1                       # each joint this close to it; MoveJ com
 
 PITCH_MM = 20
 REACH = 3                               # holes on either side of the middle one
+PLATE_EDGE_MM = 160                     # design value; the plate is square
 WEIGHTS_G = (100, 200, 500, 1000, 1000)
 MAX_TOTAL_G = 2000
 SINGLE_HOLES = (3, 5)                   # fewest and most holes of S1

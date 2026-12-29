@@ -3,18 +3,26 @@
 
 import * as link from "./link.js";
 import { Link, sent, hasToken } from "./link.js";
-import { h, icon, mark, clear, toast, modal, busy, button, isUserStop } from "./ui.js";
+import { h, icon, mark, clear, toast, modal, busy, button, segmented, isUserStop } from "./ui.js";
 import { StatusBar } from "./statusbar.js";
 import { Steps } from "./steps.js";
 import { Layout } from "./layout.js";
 import { Scene3D } from "./scene.js";
 import { chartIds, chartSeries } from "./charts.js";
+import { route } from "./step_view.js";
 import { KINEMATICS_VIEWS } from "./exp_kinematics.js";
+import { STATICS_VIEWS } from "./exp_statics.js";
 import { CompareView } from "./compare.js";
 import { ReportView } from "./report.js";
 import { MaintenanceView } from "./maintenance.js";
 
-const VIEWS = { ...KINEMATICS_VIEWS, compare: CompareView, report: ReportView };
+const VIEWS = {
+  e1: { ...STATICS_VIEWS, report: ReportView },
+  e2: { ...KINEMATICS_VIEWS, compare: CompareView, report: ReportView },
+};
+const ARM_STEPS = ["calibration", "real"];
+/** How the plate of experiment 1 sits on the arm, as a snapshot and the scene give it. */
+const placement = (plate) => JSON.stringify([plate?.psi0_deg, plate?.thickness_mm]);
 
 // Test hooks (contract §10).
 const hooks = {
@@ -63,8 +71,8 @@ class App {
     hooks.webgl = this.scene.webgl;
     this.dom.menus = h("div.hdr-menus");
     this.dom.hdr.append(
-      h("div.hdr-brand", mark(34), h("div.hdr-names", h("div.hdr-name", "机械臂理论力学实验平台"), h("div.hdr-exp", "实验二　运动学"))),
-      this.dom.steps, h("div.hdr-spacer"), this.statusbar.flag, this.dom.menus);
+      h("div.hdr-brand", mark(34), h("div.hdr-names", h("div.hdr-name", "机械臂理论力学实验平台"), this.dom.exp = h("div.hdr-exp"))),
+      this.dom.steps, h("div.hdr-spacer"), this.dom.demo = h("span.link-flag", { hidden: true }, "演示数据"), this.statusbar.flag, this.dom.menus);
     this.renderHeader();
     document.addEventListener("click", (e) => {
       if (this.menuOpen && !e.target.closest(".menu-wrap")) this.closeMenu();
@@ -87,6 +95,7 @@ class App {
     setTimeout(() => this.dom.boot.remove(), 300);
 
     if (scene.status === "fulfilled") {
+      this.placed = placement(scene.value.plate);
       try {
         await this.scene.load(scene.value);
       } catch (error) {
@@ -213,17 +222,33 @@ class App {
     this.renderHeader();
     this.renderMaintenanceBar();
     this.renderSteps();
+    this.dom.exp.textContent = this.experimentName(snap.experiment);
+    this.dom.demo.hidden = !snap.app.demo;
     const c = snap.condition;
+    this.scene.setExperiment(snap.experiment);
     this.scene.setEnvelope(c && Array.isArray(c.start_deg) && Array.isArray(c.end_deg) ? [c.start_deg, c.end_deg] : []);
+    this.placePlate(snap.plate);
     this.route();
     if (snap.session || this.readOnly) this.closeStart?.();
     this.maybePromptSession();
   }
 
+  /** The teacher calibrated the sensor or changed its thickness: the plate sits differently on the arm. */
+  async placePlate(plate) {
+    if (!this.placed || placement(plate) === this.placed) return;
+    this.placed = placement(plate);
+    try {
+      this.scene.placePlate((await link.get("/api/scene")).plate);
+    } catch (error) {
+      console.error(error);
+    }
+  }
+
   renderStatus() {
     const snap = this.snapshot;
     this.renderStop(snap.status?.stop);
-    this.statusbar.render(snap.status, { real: snap.current_step === "real" && !snap.maintenance });
+    const atArm = snap.maintenance ? !!snap.procedure || !!snap.real?.connected : ARM_STEPS.includes(snap.current_step);
+    this.statusbar.render(snap.status, { real: atArm });
   }
 
   /**
@@ -275,7 +300,7 @@ class App {
     confirm.addEventListener("click", async () => {
       confirm.disabled = true;
       try {
-        await this.post("/api/e2/real/confirm-stopped", {});
+        await this.post(route(this, "/real/confirm-stopped"), {});
       } catch (error) {
         note.textContent = error.message;
       }
@@ -294,15 +319,15 @@ class App {
 
   route() {
     const snap = this.snapshot;
-    const key = snap.maintenance ? "__maintenance" : snap.current_step;
+    const key = snap.maintenance ? "__maintenance" : `${snap.experiment} ${snap.current_step}`;
     if (key !== this.viewKey) {
       this.view?.unmount();
       this.viewKey = key;
       if (key === "__maintenance") {
         this.view = new MaintenanceView(this);
       } else {
-        const View = VIEWS[key] || VIEWS.prepare;
-        this.view = new View(this, key);
+        const views = VIEWS[snap.experiment];
+        this.view = new (views[snap.current_step] || views.prepare)(this, snap.current_step);
       }
       this.scene.requestFit();
       this.view.mount();
@@ -349,7 +374,7 @@ class App {
     this.dom.app.toggleAttribute("data-holding", down);
   }
 
-  /** GET /api/e2/series/<kind>, cached per condition fingerprint and result state. */
+  /** GET /api/<experiment>/series/<kind>, cached per condition fingerprint and result state. */
   series(kind) {
     const s = this.snapshot || {};
     const fp = s.condition?.fingerprint || "";
@@ -361,7 +386,7 @@ class App {
     };
     const key = `${kind}|${JSON.stringify(versions[kind] || [])}`;
     if (!this.seriesCache.has(key)) {
-      const promise = link.get(`/api/e2/series/${kind}`).catch(() => null);
+      const promise = link.get(route(this, `/series/${kind}`)).catch(() => null);
       this.seriesCache.set(key, promise);
       promise.then((value) => {
         if (value === null) this.seriesCache.delete(key);
@@ -440,6 +465,12 @@ class App {
     bar.append(h("div.maint-inner", h("strong", "教师维护"), h("span.hdr-spacer"), exit));
   }
 
+  /** 实验一　静力学 */
+  experimentName(key) {
+    const found = this.snapshot.app.experiments.find((item) => item.key === key);
+    return `${found.name}　${found.subject}`;
+  }
+
   // ------------------------------------------------------------------ dialogs
   maybePromptSession() {
     const snap = this.snapshot;
@@ -453,10 +484,18 @@ class App {
   sessionDialog(replacing) {
     const snap = this.snapshot || {};
     const students = h("textarea.textarea", { rows: 3, spellcheck: "false" });
+    let experiment = snap.experiment;
+    const choice = h("div.start-exp");
+    const choose = (key) => {
+      experiment = key;
+      clear(choice).append(segmented(snap.app.experiments.map((item) => ({ value: item.key, label: this.experimentName(item.key) })),
+        experiment, choose, { size: "lg" }));
+    };
+    choose(experiment);
     // The first dialog is also the software's title page, so it carries the name.
     const body = h("div.start",
       replacing ? null : h("div.start-brand", mark(44), h("div", h("div.start-name", snap.app?.name), h("div.start-sub", snap.app?.subtitle))),
-      replacing ? null : h("div.start-exp", "实验二　运动学"),
+      choice,
       h("label.field", h("span.field-label", "学号"), students, h("span.field-hint", "多人一组时每行填一个")),
       replacing ? h("p.note", "当前实验会结束，已完成的数据会保留。") : null,
       !replacing && snap.resume ? this.resumeRow(snap.resume) : null);
@@ -479,7 +518,7 @@ class App {
           submit: async () => {
             const list = students.value.split(/[\s,，、;；]+/).map((s) => s.trim()).filter(Boolean);
             if (!list.length) throw new Error("请填写学号");
-            await this.post("/api/session", { students: list });
+            await this.post("/api/session", { students: list, experiment });
             return true;
           },
         },
@@ -490,9 +529,10 @@ class App {
   /** In the first dialog: the experiment the software was closed in the middle of. */
   resumeRow(resume) {
     const [, month, day, time] = /^\d+-(\d+)-(\d+)T(\d+:\d+)/.exec(resume.started_at) || [];
+    const name = this.experimentName(resume.experiment).split("　")[0];
     const again = button("继续上次实验", { kind: "secondary" });
     again.addEventListener("click", () => busy(again, () => this.post("/api/session/resume", {})));
-    return h("div.start-resume", h("span", `上次的实验没有做完（${Number(month)} 月 ${Number(day)} 日 ${time} 开始）`), again);
+    return h("div.start-resume", h("span", `上次的${name}没有做完（${Number(month)} 月 ${Number(day)} 日 ${time} 开始）`), again);
   }
 
   enterMaintenance() {

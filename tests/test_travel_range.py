@@ -12,7 +12,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/desk"))
 
-from fr5desk.kinematics import _collision_checker  # noqa: E402
+from fr5desk.kinematics import collision_checker  # noqa: E402
 from fr5lab.experiments.kinematics import presets  # noqa: E402
 from fr5lab.trajectory import JOINT_LIMITS_DEG  # noqa: E402
 
@@ -70,7 +70,7 @@ class CollisionFreeTest(unittest.TestCase):
     """Moving to the start pose has no collision check of its own, so the whole range must be free."""
 
     def test_corners_and_random_poses_are_free(self):
-        checker = _collision_checker()  # the one the condition page uses
+        checker = collision_checker()  # the one the condition page uses
         low, high = np.array(presets.travel_range_deg()).T
         random = np.random.default_rng(20261225)
         poses = [np.where(corner, high, low) for corner in itertools.product((False, True), repeat=6)]

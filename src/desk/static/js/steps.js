@@ -43,7 +43,7 @@ export class Steps {
         },
         h("span.step-badge", badge),
         h("span.step-name", step.title),
-        step.key === "condition" && snapshot.condition ? h("span.step-note", snapshot.condition.preset) : null)));
+        step.key === "condition" && snapshot.condition?.preset ? h("span.step-note", snapshot.condition.preset) : null)));
     }
   }
 

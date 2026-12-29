@@ -23,5 +23,14 @@ stop_accel_deg_s2 = 500         # 受控停止的减速度 a_stop
 stop_ramp_min_s = 0.1           # 受控停止的最短斜坡
 allow_slow = false              # 老师试走或检查设备时改为 true：时长可以到 6 s，动作太慢时加速度不作判定
 
+[ft_sensor]
+thickness_mm = 28               # 传感器厚度，用卡尺量
+calibration_valid_days = 180    # 老师标定传感器的结果用多久；标定结果本身在 work/desk/calibration/
+
+[statics]
+weights_g = "100, 200, 500, 1000, 1000"     # 每个砝码的标称质量（g）
+hook_mass_g = 0                 # 一个挂钩的质量（g），计入载荷
+g_m_s2 = 9.80                   # 重力加速度
+
 [server]
 control_port = 8095             # 控制站点端口，只绑 127.0.0.1

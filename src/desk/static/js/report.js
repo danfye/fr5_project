@@ -2,7 +2,7 @@
 // (PDF via the shell, HTML without it, data ZIP).
 
 import { h, icon, clear, Region, banner, section } from "./ui.js";
-import { StepView } from "./exp_kinematics.js";
+import { StepView, route } from "./step_view.js";
 
 export class ReportView extends StepView {
   mount() {
@@ -17,12 +17,12 @@ export class ReportView extends StepView {
   update(snap) {
     // The preview is the report itself; it changes only with what the report is made of.
     const list = Array.isArray(snap.report_outline) ? snap.report_outline : [];
-    this.preview.render([list, snap.condition?.fingerprint, snap.compare?.run, snap.compare?.analysis],
-      (node) => node.append(h("iframe.report-frame", { src: `/api/e2/report/preview?r=${snap.revision ?? 0}`, title: "实验报告" })));
+    this.preview.render([list, snap.condition?.fingerprint, snap.compare],
+      (node) => node.append(h("iframe.report-frame", { src: `${route(this.app, "/report/preview")}?r=${snap.revision ?? 0}`, title: "实验报告" })));
     this.files.render([snap.report?.files, list], (node) => this.renderFiles(node, snap.report?.files, list));
     const exported = !!snap.report?.files?.html;
     clear(this.f.foot).append(this.actionButton(exported ? "重新导出" : "导出报告", "正在导出…", {
-      kind: exported ? "secondary" : "primary", busyKey: "导出报告", onClick: () => this.app.post("/api/e2/report/export", {}),
+      kind: exported ? "secondary" : "primary", busyKey: "导出报告", onClick: () => this.post("/report/export"),
     }));
   }
 

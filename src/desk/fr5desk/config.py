@@ -15,12 +15,20 @@ APP_NAME = "机械臂理论力学实验平台"
 APP_SUBTITLE = "FR5 · 静力学 · 运动学 · 动力学"
 ESTOP_PRESSED = "急停已按下"      # the motion layer reports it, the status bar gives it its own item
 EXPERIMENT_NAMES = {"e1": "实验一", "e2": "实验二", "e3": "实验三"}
-EXPERIMENT_TITLES = {"e2": "多关节机械臂上给定点的位置、速度与加速度测量实验"}
+EXPERIMENT_SUBJECTS = {"e1": "静力学", "e2": "运动学", "e3": "动力学"}
+EXPERIMENT_TITLES = {"e1": "机械臂末端力系的简化与平衡验证实验", "e2": "多关节机械臂上给定点的位置、速度与加速度测量实验"}
+_FIRST_STEPS = (
+    ("prepare", "准备与概念"), ("condition", "选工况"), ("handcalc", "手算录入"), ("theory", "理论计算"), ("simulation", "仿真"))
+_LAST_STEPS = (("real", "实机"), ("compare", "三方对照"), ("report", "报告"))
+# The steps of each experiment this software has, in order.
+STEPS = {"e1": (*_FIRST_STEPS, ("calibration", "传感器标定"), *_LAST_STEPS), "e2": (*_FIRST_STEPS, *_LAST_STEPS)}
+STEP_KEYS = {experiment: tuple(key for key, _ in steps) for experiment, steps in STEPS.items()}
 
 DEFAULT_CONTROL_PORT = 8095
 TOKEN_ENV = "FR5DESK_TOKEN"
 WORK_ENV = "FR5DESK_WORK"
 STATION_ENV = "FR5_STATION_CONFIG"
+DEMO_ENV = "FR5DESK_DEMO"           # set by tests/desk_demo.py: arm and sensor are simulated
 DEFAULT_STATION_PATH = Path.home() / ".config" / "fr5" / "station.toml"
 
 
@@ -33,6 +41,11 @@ def work_dir() -> Path:
 def station_path() -> Path:
     override = os.environ.get(STATION_ENV)
     return Path(override).expanduser() if override else DEFAULT_STATION_PATH
+
+
+def demo() -> bool:
+    """The arm and the sensor are not real: page and report say so."""
+    return os.environ.get(DEMO_ENV) == "1"
 
 
 def software_commit() -> str:
