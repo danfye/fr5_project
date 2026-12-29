@@ -11,7 +11,7 @@
 
 | 实验 | 内容 | 仓库现状 |
 | --- | --- | --- |
-| 实验一（静力学） | 开孔板挂砝码，末端平行力系的简化与平衡验证（六维力传感器） | 实验手册已写；软件尚未开发，工况与两层标定已定（[规划](docs/planning/实验设计与软件规划.md)、[标定规程](docs/hardware/六维力传感器标定规程.md)） |
+| 实验一（静力学） | 开孔板挂砝码，末端平行力系的简化与平衡验证（六维力传感器） | 桌面软件已有 9 步：选工况、手算、理论、Chrono 静力仿真、传感器标定（学生做）、挂砝码读数、三方对照、报告；教师的标定在软件的教师维护里做（[标定规程](docs/hardware/六维力传感器标定规程.md)）。目前只用模拟的机械臂和传感器验证过，开孔板、转接件和挂钩到位后再做实测；实验手册已写 |
 | 实验二（运动学） | 机械臂上给定点 J4 的位置、速度、加速度 | 桌面软件「机械臂理论力学实验平台」（`src/desk/`）已有实验二的 8 步：选工况、手算、理论、Chrono 仿真、按住运行实机、三方对照、报告；2026-12-20 在 sjtu01 上经桌面软件跑了工况 A、B 各 3 次，全部合格。8094 页面仍可用（理论、仿真、答题），下一轮退役 |
 | 实验三（动力学） | 推板推沙：不同深度、倾角、速度下的推沙阻力与力矩 | 理论和 SPH 仿真已完成（2026-12-24，砂参数为假设值），平均水平阻力相差 0 到 +15%，见 [推板推沙理论与仿真对照](docs/experiments/推板推沙理论与仿真对照.md)；实验手册已写；实测和软件界面尚未开发 |
 
@@ -28,7 +28,10 @@
 ├── src/                      代码
 │   ├── fr5lab/               核心包：关节中心模型与正运动学、基点法（指导书 §4.2）、轨迹与解析角速度、差分与 CSV
 │   │   ├── robot/            实机接口：20004 状态读取（控制器时间）、XMLRPC 指令与预检、控制器地址和工具参数
-│   │   └── experiments/kinematics/  实验二：理论、实测、数据记录表 4.2-1～4.2-7、理论与平台对比，运行入口 run / web_input
+│   │   ├── ft.py             六维力传感器：坐标系、清零与板重补偿、读数的统计
+│   │   ├── experiments/statics/     实验一：理论、工况、手算、三方对照、传感器标定的计算
+│   │   ├── experiments/kinematics/  实验二：理论、实测、数据记录表 4.2-1～4.2-7、理论与平台对比，运行入口 run / web_input
+│   │   └── experiments/dynamics/    实验三：推板推沙的理论、手算、SPH 输入与结果对照
 │   ├── robot/                实机工具：只读探针、小幅运动检查、MoveJ 到指定角度
 │   │   └── vendor/akai_fr_xmlrpc/  厂商 SDK（MIT，案例包 V20260424，与控制器 v3.9.4 匹配，含本地补丁）
 │   ├── sim/                  虚拟仿真：simulate.py、Chrono 模型与运动学求解（chrono_solve.py）、渲染、碰撞、单元测试
@@ -37,7 +40,7 @@
 │   ├── desk/                 桌面软件：app.py（PySide6 外壳）、fr5desk/（aiohttp 后端、运动线程、门控）、static/（前端）
 │   ├── web/                  8094 实验页面：app.py 为服务入口，fr5web/ 为服务端包，templates/、static/、assets/ 为页面
 │   └── launcher/             启动器 fr5_launcher.py（check / start / stop / status / logs / desk）
-├── scripts/                  启停与安装脚本：start_desk.sh、start_web.sh / stop_web.sh、systemd 用户服务模板、install_robot_sdk.sh、build_chrono8_runtime.sh
+├── scripts/                  启停与安装脚本：start_desk.sh、start_desk_demo.sh（演示）、start_web.sh / stop_web.sh、systemd 用户服务模板、install_robot_sdk.sh、build_chrono8_runtime.sh
 ├── tests/                    仓库级测试：fr5lab 单元测试、模型/轨迹黄金值、theory-only 输出、8094 与桌面软件的接口契约
 ├── docs/                     分类文档：experiments、hardware、sim_render、frontend、planning、tools，配图与生成脚本在 figures/
 └── work/                     结果：verified/、remote_materials/、samples/ 入库；其余运行产物不入库
@@ -78,10 +81,11 @@ python3 -m pip install -r src/sim/requirements-lock.txt
 
 ```bash
 scripts/start_desk.sh                  # 打开「机械臂理论力学实验平台」窗口；也可用 python3 src/launcher/fr5_launcher.py desk
+scripts/start_desk_demo.sh             # 演示：同一个软件，机械臂、传感器和砝码都是模拟的，不会连接真实机械臂
 ```
 
 没有工位配置（`~/.config/fr5/station.toml`，模板 `src/desk/station.example.toml`）时软件只做理论和仿真；实机一步需要 `robot.enabled = true`。
-会话记录在 `work/desk/sessions/`，日志追加到 `work/logs/desk.log`。界面与安全设计见[界面规格](docs/frontend/桌面实验软件界面规格.md)。
+会话记录在 `work/desk/sessions/`（演示的在 `work/desk_demo/`），日志追加到 `work/logs/desk.log`。界面与安全设计见[界面规格](docs/frontend/桌面实验软件界面规格.md)。
 
 8094 页面：
 

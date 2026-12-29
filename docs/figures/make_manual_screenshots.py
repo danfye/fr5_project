@@ -1,13 +1,17 @@
-"""Software screenshots for the student manual of experiment 2 (docs/experiments/实验手册).
+"""Software screenshots for the student manuals of experiments 1 and 2 (docs/experiments/实验手册).
 
-    env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen python docs/figures/make_manual_screenshots.py
+    env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen python docs/figures/make_manual_screenshots.py [e1|e2]
 
-Runs the desk software on the virtual controller (tests/_desk_harness.py), walks experiment 2 with
-condition A and saves the parts of the window each step of the manual talks about, cropped so that
-the text stays legible on an A4 page. The virtual arm only provides the operation; the measured
-data shown are a run of the real arm under the same condition
-(work/verified/real_arm_20261219/accel_j1_cycloid_r4). Needs the desktop software's environment
-(PySide6, aiohttp) and Pillow; writes docs/figures/manual/*.png.
+Runs the desk software on the virtual controller, walks the experiment and saves the parts of the
+window each step of the manual talks about, cropped so that the text stays legible on an A4 page.
+
+- Experiment 2, condition A (tests/_desk_harness.py): the virtual arm only provides the operation;
+  the measured data shown are a run of the real arm under the same condition
+  (work/verified/real_arm_20261219/accel_j1_cycloid_r4).
+- Experiment 1 (tests/_statics_harness.py): the readings are those of a simulated sensor, and the
+  manual says so; no real sensor has carried weights yet.
+
+Needs the desktop software's environment (PySide6, aiohttp) and Pillow; writes docs/figures/manual/*.png.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from _desk_harness import DeskHarness  # noqa: E402
 from _desk_qt import Page, app, pump  # noqa: E402
+from _statics_harness import StaticsHarness  # noqa: E402
 
 OUT = HERE / "manual"
 REAL_RUN = ROOT / "work" / "verified" / "real_arm_20261219" / "accel_j1_cycloid_r4"
@@ -118,86 +123,124 @@ def open_step(page: Page, harness: DeskHarness, step: str) -> None:
     pump(1.5)
 
 
+def statics(camera: Camera, work: Path) -> None:
+    page, harness = camera.page, StaticsHarness(work)
+    try:
+        harness.walk("condition")
+        open_step(page, harness, "condition")
+        camera.shot("e1_condition", "#panel", window=700)
+        page.unload()
+
+        harness.walk_on("handcalc")
+        open_step(page, harness, "handcalc")
+        camera.shot("e1_handcalc", "#panel", window=700)
+        page.unload()
+
+        harness.walk_on("calibration")
+        harness.to_pose()
+        harness.take("calibration", until="force_7")
+        state = harness.get("/api/state")["calibration"]
+        harness.hang(next(step["loads"] for step in state["steps"] if step["key"] == state["next"]))
+        open_step(page, harness, "calibration")
+        page.wait("!!document.querySelector('.btn-read')")
+        camera.shot("e1_calibration")
+        page.unload()
+    finally:
+        harness.close()
+
+
+def kinematics(camera: Camera, work: Path) -> None:
+    page, harness = camera.page, DeskHarness(work)
+    try:
+        page.load(harness.page_url)
+        pump(1.5)
+        camera.shot("e2_start", ".modal")
+        page.unload()
+
+        harness.walk("prepare", preset="A", students=("2026101", "2026102"))
+        open_step(page, harness, "prepare")
+        camera.shot("e2_window")
+        page.unload()
+
+        harness.walk_on("condition")
+        harness.post("/api/e2/condition", {"preset": "A"})
+        open_step(page, harness, "condition")
+        camera.shot("e2_condition", "#panel", window=560)
+        page.unload()
+
+        harness.walk_on("handcalc")
+        open_step(page, harness, "handcalc")
+        camera.shot("e2_given", "#dock")
+        camera.shot("e2_handcalc", "#panel", window=660)
+        page.unload()
+
+        harness.walk_on("theory")
+        harness.post("/api/e2/theory")
+        open_step(page, harness, "theory")
+        page.click(".data-list tbody tr:nth-child(4)")
+        camera.shot("e2_theory", "#center")
+        page.unload()
+
+        harness.walk_on("simulation")
+        harness._simulation()
+        open_step(page, harness, "simulation")
+        camera.shot("e2_simulation", "#dock")
+        page.unload()
+
+        harness.walk_on("real")
+        open_step(page, harness, "real")
+        harness.post("/api/e2/real/prepare")
+        pump(1.0)
+        camera.shot("e2_real_ready", "#panel", window=700)
+        harness.post("/api/e2/real/arm", {"phase": "start"})
+        page.wait("!document.querySelector('button.hold').disabled")
+        page.press("button.hold")
+        harness.wait_state(lambda s: s["real"]["phase"] == "at_start", 20)
+        page.release("button.hold")
+        harness.post("/api/e2/real/arm", {"phase": "trajectory"})
+        page.wait("!document.querySelector('button.hold').disabled")
+        page.press("button.hold")
+        pump(1.2)
+        camera.shot("e2_real_running", "#panel", window=700)
+        harness.wait_state(lambda s: any(r.get("outcome") == "completed" for r in s["real"]["runs"]), 20)
+        page.release("button.hold")
+        pump(1.0)
+        page.unload()
+        put_real_data(harness)
+
+        harness.walk_on("compare")
+        open_step(page, harness, "compare")
+        page.wait("!!document.querySelector('.dtable-err')")
+        pump(1.5)
+        camera.shot("e2_compare")
+        page.unload()
+
+        harness.walk_on("report")
+        open_step(page, harness, "report")
+        camera.shot("e2_report")
+        page.unload()
+    finally:
+        harness.close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("only", nargs="?", choices=("e1", "e2"), help="one experiment only")
     parser.add_argument("--out", type=Path, default=OUT)
-    out = parser.parse_args().out.resolve()
+    args = parser.parse_args()
+    out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     app()
     with tempfile.TemporaryDirectory(prefix="fr5_manual_") as work:
-        harness = DeskHarness(Path(work))
         page = Page(*CSS_SIZE)
-        camera = Camera(page, out)
         try:
-            page.load(harness.page_url)
-            pump(1.5)
-            camera.shot("e2_start", ".modal")
-            page.unload()
-
-            harness.walk("prepare", preset="A", students=("2026101", "2026102"))
-            open_step(page, harness, "prepare")
-            camera.shot("e2_window")
-            page.unload()
-
-            harness.walk_on("condition")
-            harness.post("/api/e2/condition", {"preset": "A"})
-            open_step(page, harness, "condition")
-            camera.shot("e2_condition", "#panel", window=560)
-            page.unload()
-
-            harness.walk_on("handcalc")
-            open_step(page, harness, "handcalc")
-            camera.shot("e2_given", "#dock")
-            camera.shot("e2_handcalc", "#panel", window=660)
-            page.unload()
-
-            harness.walk_on("theory")
-            harness.post("/api/e2/theory")
-            open_step(page, harness, "theory")
-            page.click(".data-list tbody tr:nth-child(4)")
-            camera.shot("e2_theory", "#center")
-            page.unload()
-
-            harness.walk_on("simulation")
-            harness._simulation()
-            open_step(page, harness, "simulation")
-            camera.shot("e2_simulation", "#dock")
-            page.unload()
-
-            harness.walk_on("real")
-            open_step(page, harness, "real")
-            harness.post("/api/e2/real/prepare")
-            pump(1.0)
-            camera.shot("e2_real_ready", "#panel", window=700)
-            harness.post("/api/e2/real/arm", {"phase": "start"})
-            page.wait("!document.querySelector('button.hold').disabled")
-            page.press("button.hold")
-            harness.wait_state(lambda s: s["real"]["phase"] == "at_start", 20)
-            page.release("button.hold")
-            harness.post("/api/e2/real/arm", {"phase": "trajectory"})
-            page.wait("!document.querySelector('button.hold').disabled")
-            page.press("button.hold")
-            pump(1.2)
-            camera.shot("e2_real_running", "#panel", window=700)
-            harness.wait_state(lambda s: any(r.get("outcome") == "completed" for r in s["real"]["runs"]), 20)
-            page.release("button.hold")
-            pump(1.0)
-            page.unload()
-            put_real_data(harness)
-
-            harness.walk_on("compare")
-            open_step(page, harness, "compare")
-            page.wait("!!document.querySelector('.dtable-err')")
-            pump(1.5)
-            camera.shot("e2_compare")
-            page.unload()
-
-            harness.walk_on("report")
-            open_step(page, harness, "report")
-            camera.shot("e2_report")
+            camera = Camera(page, out)
+            if args.only != "e2":
+                statics(camera, Path(work) / "e1")
+            if args.only != "e1":
+                kinematics(camera, Path(work) / "e2")
         finally:
             page.close()
-            harness.close()
     return 0
 
 
