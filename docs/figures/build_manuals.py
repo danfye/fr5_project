@@ -247,16 +247,21 @@ def image_size(path: Path, width_cm: str):
         return width, width * image.height / image.width
 
 
+def image_widths(images) -> List[int]:
+    """The widths on the page of the pictures of one row, in EMU."""
+    sizes = [image_size(*image) for image in images]
+    room = TEXT_WIDTH - IMAGE_GAP * len(images) if len(images) > 1 else TEXT_WIDTH
+    scale = min(1.0, room / sum(width for width, _ in sizes), MAX_IMAGE_HEIGHT / max(height for _, height in sizes))
+    return [round(width * scale) for width, _ in sizes]
+
+
 def add_images(document, images):
     """One picture in the middle of the page, or several side by side in a borderless row.
 
     Returns the paragraph for the caption: under several pictures it is a second row of their
     table, because LibreOffice may otherwise put the caption on the next page.
     """
-    sizes = [image_size(*image) for image in images]
-    room = TEXT_WIDTH - IMAGE_GAP * len(images) if len(images) > 1 else TEXT_WIDTH
-    scale = min(1.0, room / sum(width for width, _ in sizes), MAX_IMAGE_HEIGHT / max(height for _, height in sizes))
-    widths = [round(width * scale) for width, _ in sizes]
+    widths = image_widths(images)
     if len(images) == 1:
         paragraphs = [document.add_paragraph()]
     else:

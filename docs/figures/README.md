@@ -9,11 +9,12 @@ python3 docs/figures/make_dynamics_figures.py  # 实验三理论与仿真的对�
 python3 docs/figures/build_formal_docx.py       # 由总纲 md 重新生成正式 docx，并读回核对
 python3 docs/figures/make_manual_figures.py     # 实验手册的示意图（约 5 s）
 python3 docs/figures/build_manuals.py           # 由 md 生成三份实验手册 docx，并核对内容、编号和引用
+python3 docs/figures/build_manual_pdfs.py       # 由同一份 md 排出三份实验手册 PDF，并读回核对（约 30 s）
 # 实验二手册的软件截图（约 1 min，虚拟控制器，需要桌面软件的环境）
 env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen ~/miniconda3/envs/fr5-local/bin/python docs/figures/make_manual_screenshots.py
 ```
 
-依赖都在 `src/sim/requirements.txt` 里（numpy、matplotlib、Pillow、pybullet），内部图另用 scipy，生成 docx 另用 python-docx。这两个只是文档工具，不在依赖文件里，需要时自行安装。
+依赖都在 `src/sim/requirements.txt` 里（numpy、matplotlib、Pillow、pybullet），内部图另用 scipy，生成 docx 另用 python-docx，排 PDF 另用 tectonic（一个可执行文件，第一次运行时下载 LaTeX 宏包）和 poppler（`pdfinfo`、`pdftotext`），字体用系统里的 Times New Roman、Noto Serif CJK SC、Noto Sans CJK SC。这些只是文档工具，不在依赖文件里，需要时自行安装。
 
 曲线图（内部分析用图和正式总纲的图 5）按课题组 SPH-ANCF 论文的曲线风格画，样式在 `src/fr5lab/plotting/style.py`：8 × 6 in、300 dpi、固定坐标框，Times 类粗体衬线字体（中文逐字退回 Noto Serif CJK），坐标轴标签和图例 21 pt、刻度 19 pt，线宽 2.6，点状浅灰网格，图例在坐标框内且不压数据。理论为黑色虚线，仿真为蓝色实线加实心圆，实测为橙色虚线加空心方块。含中文的标签不用 `$…$` 公式（matplotlib 的公式排版不会退回中文字体），符号直接用 Unicode（|a|、mm/s²、×10⁻⁵）。三方对照图由 `src/fr5lab/plotting/kinematics.py` 生成，运行结果的 `comparison/` 和桌面软件用同一份代码。正式指导书的示意图（结构、静力学、动力学、软件流程）不是曲线图，仍用无衬线中文字体。
 

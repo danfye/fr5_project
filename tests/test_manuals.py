@@ -3,6 +3,7 @@
 import importlib.util
 import math
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -52,6 +53,17 @@ class ManualTest(unittest.TestCase):
         for source in self.builder.sources():
             with self.subTest(source.stem):
                 self.builder.check(source)
+
+    def test_pdf_matches_md(self):
+        """Every PDF is rebuilt whenever its md or a figure changes and holds all of the text."""
+        if not (shutil.which("pdfinfo") and shutil.which("pdftotext")):
+            self.skipTest("poppler not installed")
+        spec = importlib.util.spec_from_file_location("build_manual_pdfs", FIGURES / "build_manual_pdfs.py")
+        pdfs = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pdfs)
+        for source in self.builder.sources():
+            with self.subTest(source.stem):
+                pdfs.check(source)
 
     def test_sections_are_those_of_the_handout(self):
         wanted = ["一、实验目的", "二、仪器、设备及装置", "三、实验原理与方法", "四、实验内容与步骤", "五、实验数据记录与结果",

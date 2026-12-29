@@ -11,7 +11,7 @@
 | [机械臂理论力学实验.md](../机械臂理论力学实验.md)（仓库根目录） | 实验总纲：实验平台与三个实验的内容、目的、装置、工况、软件步骤、理论方法、判据 |
 | [experiments/机械臂理论力学实验.docx](experiments/机械臂理论力学实验.docx) | 由总纲 md 生成：`python3 docs/figures/build_formal_docx.py`，不手改 |
 | [实验指导书 v14（docx）](experiments/实验指导书_汇总版_公式推导与实验结合增强版_v14_加速度截图完整修订版.docx) / [pdf](experiments/实验指导书_汇总版_公式推导与实验结合增强版_v14_加速度截图完整修订版.pdf) | 实验二细化指导书，保留不改；界面改版后另存 v15 |
-| [4.3 实验一（静力学）](experiments/实验手册/实验一_静力学.docx)、[4.2 实验二（运动学）](experiments/实验手册/实验二_运动学.docx)、[4.4 实验三（动力学）](experiments/实验手册/实验三_动力学.docx) | 三份实验手册：目的、装置、原理、步骤、记录表、报告要求、思考题。docx 由同名 md 生成（`python3 docs/figures/build_manuals.py`），不手改 |
+| [4.3 实验一（静力学）](experiments/实验手册/实验一_静力学.docx)、[4.2 实验二（运动学）](experiments/实验手册/实验二_运动学.docx)、[4.4 实验三（动力学）](experiments/实验手册/实验三_动力学.docx)，同名 `.pdf` 供打印和发给学生 | 三份实验手册：目的、装置、原理、步骤、记录表、报告要求、思考题。docx 和 PDF 都由同名 md 生成（`build_manuals.py`、`build_manual_pdfs.py`，见[配图说明](figures/README.md)），不手改 |
 
 ## 内部文档（开发者）
 
@@ -41,7 +41,7 @@
 ## 维护约定
 
 - 改了总纲 md 就重新生成正式 docx（`python3 docs/figures/build_formal_docx.py`）。总纲里的符号和公式一律写成行内 LaTeX `$...$`，生成时转成 Word 公式；改了图就重跑 `docs/figures/` 下对应的脚本。
-- 实验手册的编号：4.1 是讲义原有的自由振动，实验二沿用 v14 和软件里的 4.2（表 4.2-1～4.2-7、式（4.2-1）等与软件的计算表相同），实验一为 4.3，实验三为 4.4。改了手册 md 就运行 `python3 docs/figures/build_manuals.py`，它会检查公式、图、表的编号和引用；手册与总纲里相同的公式、判据、工况要一起改。
+- 实验手册的编号：4.1 是讲义原有的自由振动，实验二沿用 v14 和软件里的 4.2（表 4.2-1～4.2-7、式（4.2-1）等与软件的计算表相同），实验一为 4.3，实验三为 4.4。改了手册 md 或配图就运行 `python3 docs/figures/build_manuals.py` 和 `python3 docs/figures/build_manual_pdfs.py`，前者会检查公式、图、表的编号和引用；手册与总纲里相同的公式、判据、工况要一起改。
 - 软件目前只有实验二的页面。实验一、三的手册按[界面规格](frontend/桌面实验软件界面规格.md) 5.3、5.4 节的步骤写，没有软件截图；页面做好后补截图并核对步骤。
 - 新的仿真/渲染工作记录追加到 [sim_render/工作日志.md](sim_render/工作日志.md)；现状与问题列表以 `sim_render/README.md` 为准。
 - 工作日志和审查报告属于历史记录，其中的路径保留当时的写法，不再回改。过时的文档直接删除，需要时从 git 历史查看。
