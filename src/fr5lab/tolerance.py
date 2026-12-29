@@ -1,4 +1,4 @@
-"""Pass/fail judgements of experiment 2 against the theory (provisional tolerances).
+"""Pass/fail judgements of experiments 1 and 2 against the theory (provisional tolerances).
 
 The theory is always the baseline. Each judgement gives the statistic, its threshold in the
 same unit and whether it passes; the values are those of the desktop software specification
@@ -18,6 +18,16 @@ The noise of the measured acceleration is 10 to 12 mm/s² RMS whatever the motio
 peak can only be met when the peak is at least 120 mm/s². Slower motions are not judged
 (``passed`` is None); students' conditions are kept above it by :mod:`presets`.
 
+Experiment 1 (statics) has six components per load case:
+
+| object      | statistic                                        | pass                 |
+| ----------- | ------------------------------------------------ | -------------------- |
+| hand calc   | largest component error / norm of the theory     | <= 1 %               |
+| simulation  | largest component error / norm of the theory     | <= 0.1 %             |
+| force       | error of a component                             | <= 0.2 N, or 3 % of ‖F‖ when larger    |
+| moment      | error of a component                             | <= 0.01 N·m, or 5 % of ‖M‖ when larger |
+| point       | distance of the points of action                 | <= 5 mm              |
+
 Errors of hand calculations are divided by the vector norm rather than by each component,
 because a component can be close to zero; a floor keeps nearly zero vectors judgeable.
 """
@@ -36,6 +46,13 @@ ACCELERATION_RMS_RELATIVE = 0.10
 ACCELERATION_MIN_PEAK_MM_S2 = 120.0
 LAG_RANGE_S = (0.0, 0.150)
 NOT_ALIGNED = "实测与理论的时间没有对上，不作判定"
+
+STATICS_HANDCALC_RELATIVE = 0.01
+STATICS_FORCE_N, STATICS_FORCE_RELATIVE = 0.2, 0.03
+STATICS_MOMENT_NM, STATICS_MOMENT_RELATIVE = 0.01, 0.05
+STATICS_POINT_MM = 5.0
+# Readings come in steps of 0.1 N and 0.01 N·m, as fine as the bounds: a difference of one step is within them.
+STEP_SLACK = 1e-6
 
 # Norm floors for hand-calculation items, per unit, so a nearly zero vector is not judged on noise.
 HANDCALC_FLOORS = {"mm": 0.1, "mm/s": 1.0, "mm/s²": 1.0}
@@ -164,3 +181,15 @@ def judge_handcalc(key: str, label: str, student: Sequence[float], theory: Seque
     relative = float(np.abs(student - theory).max()) / scale if scale > 0 else float("nan")
     return Judgement(key, label, "max|Δ|/‖v‖", 100 * relative, 100 * HANDCALC_RELATIVE, "%",
                      bool(np.isfinite(relative) and relative <= HANDCALC_RELATIVE))
+
+
+def statics_thresholds(theory: Sequence[float]) -> np.ndarray:
+    """Allowed error of each measured component of a wrench."""
+    theory = np.asarray(theory, dtype=float)
+    force = max(STATICS_FORCE_N, STATICS_FORCE_RELATIVE * float(np.linalg.norm(theory[:3])))
+    moment = max(STATICS_MOMENT_NM, STATICS_MOMENT_RELATIVE * float(np.linalg.norm(theory[3:])))
+    return np.array([force] * 3 + [moment] * 3)
+
+
+def within(error: float, threshold: float) -> bool:
+    return bool(np.isfinite(error) and abs(error) <= threshold + STEP_SLACK)
