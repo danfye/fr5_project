@@ -493,3 +493,16 @@ metadata 中不写 IP 地址和个人信息。
 | P5 首轮实测 | 先做一次试推：30 mm 深、60°、10 mm/s，确认控制器的碰撞保护不会误触发；再做 8 个工况各 3 次；三方对照；修订判据 | 没有开始 | P0、P3 |
 
 原始结果在 NAS：`project/fr5_plate_sand_20261224/`（含驱动程序）和 `project/fr5_plate_sand_20261225/`。力的记录在 [work/verified/dynamics_20261224](../../work/verified/dynamics_20261224/README.md) 和 [work/verified/dynamics_20261225](../../work/verified/dynamics_20261225/README.md)。
+
+**渲染视频**（2026-12-29）：深 50 mm 的 90°、60° 两个工况用同样的输入重跑，粒子帧由 0.5 s 一帧加密到 0.04 s 一帧，水平阻力与 12 月 25 日的结果逐点相同。
+粒子帧、图片和视频在 NAS `project/fr5_plate_sand_video_20261229/`。重新制作：
+
+```bash
+python3 src/sim/push_video/scene.py --run <算例目录> --case d50_a90_v30 --out scene.json
+blender -b --factory-startup -P src/sim/push_video/render.py -- --scene scene.json --frames <算例目录>/out/frames \
+    --assets src/sim/assets --view section --width 1152 --height 560 --out png_section      # 另渲 --view overview --width 684 --height 966
+python3 src/sim/push_video/compose.py --run <算例目录> --scene scene.json --case d50_a90_v30 \
+    --section png_section --arm png_arm --out push.mp4
+```
+
+Blender 要在有显卡的机器上运行（每张约 1 s）。看视频时注意：沙的运动来自仿真，机械臂的姿态由推板位置逆解得到；沙箱与机械臂的相对位置只为画面选取，不是工位布置；画的推板厚 15 mm，与仿真一致（实物 5 mm）；仿真从板已插到设定深度开始，没有插入和抬出。
