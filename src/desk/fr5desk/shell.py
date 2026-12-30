@@ -77,7 +77,7 @@ def report_page_layout() -> QPageLayout:
 
 
 class Backend(QObject):
-    """The backend child process and its two pipes."""
+    """The backend child process and its two pipes. Nothing is read before ``listen``: connect the signals first."""
 
     control = Signal(dict)      # FR5DESK-SHELL lines
     exited = Signal(int)
@@ -95,6 +95,8 @@ class Backend(QObject):
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
                                         text=True, encoding="utf-8", bufsize=1)
         self._write_lock = threading.Lock()
+
+    def listen(self) -> None:
         threading.Thread(target=self._read, name="fr5desk-backend-out", daemon=True).start()
 
     def _read(self) -> None:
@@ -166,6 +168,7 @@ class Window(QMainWindow):
         self.backend = Backend(args, self.token)
         self.backend.control.connect(self._control, Qt.QueuedConnection)
         self.backend.exited.connect(self._backend_exited, Qt.QueuedConnection)
+        self.backend.listen()
         self.beat = QTimer(self, interval=BEAT_MS, timerType=Qt.PreciseTimer)
         self.beat.timeout.connect(lambda: self.backend.send({"type": "beat"}))
         self.beat.start()

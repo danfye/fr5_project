@@ -246,6 +246,17 @@ class ShellTest(unittest.TestCase):
         self.close()
         self.assertTrue(self.wait(lambda: not self.window.isVisible()))
 
+    def test_the_first_words_of_the_backend_are_not_lost_on_a_busy_computer(self):
+        from fr5desk import shell
+
+        class Slow(shell.Backend):
+            def __init__(self, *args):
+                super().__init__(*args)
+                time.sleep(1.0)         # the backend has spoken before the window goes on
+
+        with mock.patch.object(shell, "Backend", Slow):
+            self.open("moving", 0.1)
+
     def test_ctrl_r_only_opens_a_crashed_page_again(self):
         window = self.open("stopped", 0.1)
         window.base_url = "http://127.0.0.1:9"
