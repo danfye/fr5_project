@@ -1,6 +1,6 @@
-"""Software screenshots for the student manuals of experiments 1 and 2 (docs/experiments/实验手册).
+"""Software screenshots for the three student manuals (docs/experiments/实验手册).
 
-    env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen python docs/figures/make_manual_screenshots.py [e1|e2]
+    env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen python docs/figures/make_manual_screenshots.py [e1|e2|e3]
 
 Runs the desk software on the virtual controller, walks the experiment and saves the parts of the
 window each step of the manual talks about, cropped so that the text stays legible on an A4 page.
@@ -10,6 +10,8 @@ window each step of the manual talks about, cropped so that the text stays legib
   (work/verified/real_arm_20261219/accel_j1_cycloid_r4).
 - Experiment 1 (tests/_statics_harness.py): the readings are those of a simulated sensor, and the
   manual says so; no real sensor has carried weights yet.
+- Experiment 3 (tests/_dynamics_harness.py): likewise a simulated sensor and simulated sand on the arm; the
+  simulation shown is the library of work/verified/sph_lib_v1 (its moving sand has to be there).
 
 Needs the desktop software's environment (PySide6, aiohttp) and Pillow; writes docs/figures/manual/*.png.
 """
@@ -31,6 +33,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from _desk_harness import DeskHarness  # noqa: E402
 from _desk_qt import Page, app, pump  # noqa: E402
+from _dynamics_harness import DynamicsHarness  # noqa: E402
 from _statics_harness import StaticsHarness  # noqa: E402
 
 OUT = HERE / "manual"
@@ -149,6 +152,50 @@ def statics(camera: Camera, work: Path) -> None:
         harness.close()
 
 
+def dynamics(camera: Camera, work: Path) -> None:
+    page, harness = camera.page, DynamicsHarness(work)
+    try:
+        harness.walk("condition")
+        harness.post("/api/e3/condition", {"cases": harness.pair})
+        open_step(page, harness, "condition")
+        camera.shot("e3_condition", "#panel", window=700)
+        page.unload()
+
+        harness.walk_on("handcalc")
+        open_step(page, harness, "handcalc")
+        camera.shot("e3_handcalc", "#panel", window=700)
+        page.unload()
+
+        harness.walk_on("simulation")
+        harness._simulation()
+        open_step(page, harness, "simulation")
+        page.wait("!!document.querySelector('.vp-speed') && !!document.querySelector('.tl-range')")
+        page.js("[...document.querySelectorAll('.vp-toggle')].find((item) => item.textContent === '剖开沙箱').click()")
+        page.js("(() => { const range = document.querySelector('.tl-range'); range.value = String((Number(range.min) + Number(range.max)) / 2);"
+                " range.dispatchEvent(new Event('input', { bubbles: true })); })()")
+        pump(1.5)
+        camera.shot("e3_simulation", "#center")
+        page.unload()
+
+        harness.walk_on("real")
+        harness.checked()
+        harness.take()
+        open_step(page, harness, "real")
+        page.click(".read-move .arm-row .btn")
+        page.wait("!document.querySelector('button.hold').disabled")
+        camera.window(CSS_SIZE[1])
+        page.press("button.hold")
+        try:
+            page.wait("parseInt(document.querySelector('.push-far b')?.textContent) >= 60", 40)
+            camera.shot("e3_real_push")
+            harness.wait_state(lambda state: not state["status"]["armed"] and not state["status"]["moving"], 40)
+        finally:
+            page.release("button.hold")
+        page.unload()
+    finally:
+        harness.close()
+
+
 def kinematics(camera: Camera, work: Path) -> None:
     page, harness = camera.page, DeskHarness(work)
     try:
@@ -225,7 +272,7 @@ def kinematics(camera: Camera, work: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("only", nargs="?", choices=("e1", "e2"), help="one experiment only")
+    parser.add_argument("only", nargs="?", choices=("e1", "e2", "e3"), help="one experiment only")
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args()
     out = args.out.resolve()
@@ -235,10 +282,9 @@ def main() -> int:
         page = Page(*CSS_SIZE)
         try:
             camera = Camera(page, out)
-            if args.only != "e2":
-                statics(camera, Path(work) / "e1")
-            if args.only != "e1":
-                kinematics(camera, Path(work) / "e2")
+            for key, walk in (("e1", statics), ("e2", kinematics), ("e3", dynamics)):
+                if args.only in (None, key):
+                    walk(camera, Path(work) / key)
         finally:
             page.close()
     return 0

@@ -422,7 +422,11 @@ metadata 中不写 IP 地址和个人信息。
 - 提炼后的 CSV 和 JSON 每个工况不到 1 MB，可以放在 `work/verified/sph_lib_v1/` 入库；`particles.npz` 单独分发，在维护模式的“SPH 预计算库导入”里装到各工位。
 - 库每更新一次升一个版本号，对照页显示所用的库版本。
 
-## 7. 课上低分辨率运算
+实际做法（2026-12-30）：`python -m fr5lab.experiments.dynamics.run library --run 工况=结果目录 --library-dir work/verified/sph_lib_v1` 由算完的结果生成软件用的库，格式比 6.4 节简单，见 `library.py` 开头的说明。现在是 5 mm 间距、假设的砂参数；沙粒文件（`sand/`，共 96 MB）不入库，单独拷到各台电脑。
+
+## 7. 课上低分辨率运算（2026-12-29 决定不做，保留供参考）
+
+课上只看预先算好的 8 个工况。以下是当时的方案和实测用时。
 
 ### 7.1 工位环境（2026-12-24 实测）
 

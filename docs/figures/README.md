@@ -10,7 +10,7 @@ python3 docs/figures/build_formal_docx.py       # 由总纲 md 重新生成正�
 python3 docs/figures/make_manual_figures.py     # 实验手册的示意图（约 5 s）
 python3 docs/figures/build_manuals.py           # 由 md 生成三份实验手册 docx，并核对内容、编号和引用
 python3 docs/figures/build_manual_pdfs.py       # 由同一份 md 排出三份实验手册 PDF，并读回核对（约 30 s）
-# 实验一、二手册的软件截图（虚拟控制器，需要桌面软件的环境；加 e1 或 e2 只截一个）
+# 三份手册的软件截图（虚拟控制器，需要桌面软件的环境；加 e1、e2 或 e3 只截一个）
 env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen ~/miniconda3/envs/fr5-local/bin/python docs/figures/make_manual_screenshots.py
 ```
 
@@ -43,6 +43,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen ~/miniconda3/envs/fr
 | `e3_setup.png`、`e3_wedge.png`、`e3_push_curve.png` | 实验三：推沙过程、楔体与推板受力、算例的阻力曲线（曲线图用论文风格） |
 | `e1_condition.png`、`e1_handcalc.png`、`e1_calibration.png` | 软件截图，由 `make_manual_screenshots.py e1` 截取；标定图中的读数来自模拟的传感器，图题已注明，装置到位后换成实测 |
 | `e2_*.png`（其余） | 软件截图，由 `make_manual_screenshots.py e2` 截取：在虚拟控制器上走完工况 A，三方对照中的实测数据换成 2026-12-19 的实机记录 `work/verified/real_arm_20261219/accel_j1_cycloid_r4`。改了界面后要重截 |
+| `e3_condition.png`、`e3_handcalc.png`、`e3_simulation.png`、`e3_real_push.png` | 软件截图，由 `make_manual_screenshots.py e3` 截取；推沙时的读数来自模拟的传感器和沙，图题已注明 |
 
 ## 内部分析用图
 
