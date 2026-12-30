@@ -1,0 +1,98 @@
+/* Experiment 3: the push seen from the side, the two cases, the readings and pushes at the arm, the comparison.
+   Loaded after statics.css, whose styles for readings and stages it uses. */
+
+/* ============================================================ the push from the side */
+.wd-box { display: grid; place-items: center; width: 100%; height: 100%; min-height: 0; }
+.wd { display: block; width: 100%; height: 100%; font-family: var(--font); }
+.wd-sand { fill: #F3EBDB; }
+.wd-wedge { fill: #E3CFA2; }
+.wd-heap { fill: #D3B676; stroke: #7C6A45; stroke-width: .7; }
+.wd-swept { fill: #fff; opacity: .82; }
+.wd-surface { fill: none; stroke: #7C6A45; stroke-width: .9; }
+.wd-slip { fill: none; stroke: #18212F; stroke-width: 1.4; stroke-dasharray: 5 3; }
+.wd-plate { fill: #AAB4C1; stroke: #2B3442; stroke-width: .9; }
+.wd-start { fill: none; stroke: #7A8492; stroke-width: .9; stroke-dasharray: 3 2.4; }
+.wd-level { fill: none; stroke: #6B7482; stroke-width: .6; stroke-dasharray: 1.4 1.8; }
+.wd-arc { fill: none; stroke: #18212F; stroke-width: .8; }
+.wd-shaft { fill: none; stroke-width: 1.1; stroke: #18212F; }
+.wd-head { stroke: none; fill: #18212F; }
+.wd-dim .wd-shaft { stroke-width: .7; }
+.wd-push .wd-shaft { stroke-width: 1.8; }
+.wd-force .wd-shaft { stroke: #1F3A5F; stroke-width: 2; }
+.wd-force .wd-head { fill: #1F3A5F; }
+.wd-axis .wd-shaft { stroke: #2B579A; stroke-width: 1.4; }
+.wd-axis .wd-head { fill: #2B579A; }
+.wd-sensor { fill: #3A4250; }
+.wd-text { font-size: 7.5px; fill: var(--text); }
+.wd-sym { font-size: 10px; fill: #18212F; }
+.wd-sym.wd-force { fill: #1F3A5F; }
+.wd-sym.wd-axis { fill: #2B579A; }
+
+.wd-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; height: 100%; min-height: 0; }
+.wd-one { display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
+.wd-one .wd-box { flex: 1; }
+.wd-one.is-off { opacity: .55; }
+.wd-caption { flex: none; text-align: center; font-size: var(--fs-small); color: var(--text-2); }
+.wd-caption b { color: var(--text); font-weight: var(--fw-semibold); }
+.wd-slide { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; }
+.wd-slide .wd-pair { flex: 1; }
+.wd-slider { flex: none; display: flex; align-items: center; gap: 12px; font-size: var(--fs-small); color: var(--text-2); }
+.wd-slider input { flex: 1; }
+.wd-slider span:last-child { width: 92px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ============================================================ choosing the two pushes */
+.pick-rows { display: flex; flex-direction: column; gap: 12px; }
+.pick-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 12px; }
+.pick-row .segmented { width: 100%; }
+.pick-row .seg { flex: 1; }
+.pick-sum { padding: 8px 12px; background: var(--primary-weak); border-radius: var(--r); }
+
+/* The symbols in two columns, one after the other. */
+dl.notes.is-wide { display: block; columns: 2; column-gap: 28px; }
+dl.notes.is-wide > div { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); padding-bottom: 7px; break-inside: avoid; }
+
+/* Known values: name and value, two pairs in a row. */
+.given-list { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); gap: 7px 16px; margin: 0; padding-top: 8px; align-content: start; font-size: var(--fs-small); }
+.given-list dt { color: var(--text-2); }
+.given-list dd { margin: 0; white-space: nowrap; }
+.formulas.is-push { grid-template-columns: repeat(2, minmax(max-content, 1fr)); gap: 13px 30px; }
+.dock-split.is-push { grid-template-columns: minmax(0, 8fr) minmax(max-content, 11fr); }
+
+/* ============================================================ the 3D view */
+.vp-speed { position: absolute; left: 14px; bottom: 12px; z-index: 2; display: grid; gap: 3px; width: 172px; font-size: var(--fs-caption); color: var(--text-2); pointer-events: none; }
+.vp-speed-bar { height: 9px; border-radius: 2px; }
+.vp-speed-ends { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.lbl-push { font-size: var(--fs-small); color: var(--text-2); }
+
+/* ============================================================ at the arm */
+.case-line { color: var(--text-2); }
+.case-group + .case-group { margin-top: 14px; }
+.case-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 0 8px 4px; font-weight: var(--fw-medium); }
+.case-title .chip, .case-title .note { flex: none; white-space: nowrap; }
+.case-group.is-off .case-title { color: var(--text-3); }
+.stage.is-run { grid-template-columns: 62px minmax(0, 1fr) auto; }
+.stage.is-run .stage-count { text-align: left; }
+.stage-value { font-variant-numeric: tabular-nums; margin-right: 10px; color: var(--text); }
+.push-far { display: flex; align-items: baseline; gap: 10px; }
+.push-far b { font-size: 25px; font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.dock-split.is-check { grid-template-columns: minmax(0, 11fr) minmax(max-content, 7fr); }
+
+/* ============================================================ comparison */
+.cmp-class { width: 100%; height: 100%; overflow: auto; }
+.cmp-class .dtable td { height: var(--h-row); }
+.dtable-triple th:first-child { white-space: nowrap; }
+.dtable-triple .spread { display: block; font-size: var(--fs-caption); color: var(--text-3); }
+
+@media (max-width: 1600px), (max-height: 900px) {
+  .wd-pair { gap: 14px; }
+  .pick-rows { gap: 8px; }
+  .pick-row { grid-template-columns: 78px minmax(0, 1fr); }
+  .given-list { gap: 4px 12px; }
+  .formulas.is-push { gap: 8px 22px; }
+  .push-far b { font-size: 20px; }
+  .vp-speed { width: 140px; bottom: 8px; }
+}
+
+/* 参数设置: the place of the sand box, taken from the arm */
+.mplace { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center; margin: 16px 0; }
+.mplace .note { margin: 0; }

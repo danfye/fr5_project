@@ -139,7 +139,7 @@ class InUseTest(unittest.TestCase):
 
     def test_none_broken_and_old(self):
         self.assertIsNone(calibration.current(self.root))
-        self.assertEqual(calibration.problem(None, 180), calibration.MISSING)
+        self.assertEqual(calibration.problem(None, 180), calibration.HOLES.missing)
         stored = taught(self.station, VirtualSensor()).store(self.root)
         self.assertIsNone(calibration.problem(replace(stored, created_at=(datetime.now() - timedelta(days=180)).isoformat()), 180))
         self.assertIn("过期", calibration.problem(replace(stored, created_at=(datetime.now() - timedelta(days=181)).isoformat()), 180))

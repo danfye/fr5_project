@@ -34,10 +34,10 @@ class Inputs:
     simulation_collision: Optional[str] = None   # collision description when the simulation found one
     robot_enabled: bool = True
     robot_problems: Sequence[str] = ()           # red status items (stale 20004, faults, e-stop, layout); block arming
-    sensor_problem: Optional[str] = None         # experiment 1: why the force sensor may not be used
-    sensor_checked: bool = False                 # zero and self check of the sensor passed in this session
+    sensor_problem: Optional[str] = None         # experiments 1 and 3: why the force sensor may not be used
+    sensor_checked: bool = False                 # experiment 1: its zero and self check passed in this session
     calibration_done: bool = False               # the students' calibration is measured and computed
-    completed_runs: int = 0                      # experiment 1: 1 once every load case is measured
+    completed_runs: int = 0                      # experiments 1 and 3: 1 once every case is measured
     runs_required: int = 1
     analysis_done: bool = False
     analysis_overtaken: bool = False             # an analysis is saved, but for another run than the one to compare
@@ -68,7 +68,7 @@ def _specific_reason(key: str, inputs: Inputs) -> Optional[str]:
         if not inputs.simulation_done:
             return "请先完成仿真"
         if inputs.simulation_collision:
-            return f"仿真发现碰撞：{inputs.simulation_collision}"
+            return inputs.simulation_collision if inputs.experiment == "e3" else f"仿真发现碰撞：{inputs.simulation_collision}"
         if not inputs.robot_enabled:
             return "这台电脑没有连接机械臂"
         if inputs.sensor_problem:
@@ -76,8 +76,8 @@ def _specific_reason(key: str, inputs: Inputs) -> Optional[str]:
     if key == "real" and inputs.experiment == "e1" and not inputs.sensor_checked:
         return "请先完成传感器的清零和自检"
     if key == "compare" and inputs.completed_runs < inputs.runs_required:
-        if inputs.experiment == "e1":
-            return "请先测完全部工况"
+        if inputs.experiment in ("e1", "e3"):
+            return "请先测完全部工况" if inputs.experiment == "e1" else "请先测完两个工况"
         return f"还差 {inputs.runs_required - inputs.completed_runs} 次完整的实机运行"
     if key == "report" and not inputs.analysis_done:
         return "实测数据换过了，请检查误差分析并重新保存" if inputs.analysis_overtaken else "请填写误差分析"

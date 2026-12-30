@@ -79,6 +79,15 @@ class GatingTest(unittest.TestCase):
         self.assertEqual(result["theory"][0], "redo")
         self.assertEqual(result["simulation"][0], "locked")     # theory of this condition comes first
 
+    def test_experiment_3(self):
+        before = {**ALL_BEFORE_REAL, "experiment": "e3"}
+        result = states(gating.Inputs(**before))
+        self.assertEqual(list(result), ["prepare", "condition", "handcalc", "theory", "simulation", "real", "compare", "report"])
+        self.assertEqual((result["real"], result["compare"]), (("available", ""), ("locked", "请先测完两个工况")))
+        for changed, why in (({"sensor_problem": "传感器还没有标定，请告诉老师"},) * 2, ({"simulation_collision": "机械臂到不了"},) * 2):
+            self.assertEqual(states(gating.Inputs(**before, **changed))["real"], ("locked", *why.values()))
+        self.assertEqual(states(gating.Inputs(**before, completed_runs=1))["compare"], ("available", ""))
+
     def test_maintenance_locks_the_rail(self):
         result = states(gating.Inputs(**ALL_BEFORE_REAL, maintenance=True))
         self.assertEqual({reason for _, reason in result.values()}, {"维护模式中"})

@@ -16,12 +16,14 @@ APP_SUBTITLE = "FR5 · 静力学 · 运动学 · 动力学"
 ESTOP_PRESSED = "急停已按下"      # the motion layer reports it, the status bar gives it its own item
 EXPERIMENT_NAMES = {"e1": "实验一", "e2": "实验二", "e3": "实验三"}
 EXPERIMENT_SUBJECTS = {"e1": "静力学", "e2": "运动学", "e3": "动力学"}
-EXPERIMENT_TITLES = {"e1": "机械臂末端力系的简化与平衡验证实验", "e2": "多关节机械臂上给定点的位置、速度与加速度测量实验"}
+EXPERIMENT_TITLES = {"e1": "机械臂末端力系的简化与平衡验证实验", "e2": "多关节机械臂上给定点的位置、速度与加速度测量实验",
+                     "e3": "机械臂推板推沙阻力与力矩的测量实验"}
 _FIRST_STEPS = (
     ("prepare", "准备与概念"), ("condition", "选工况"), ("handcalc", "手算录入"), ("theory", "理论计算"), ("simulation", "仿真"))
 _LAST_STEPS = (("real", "实机"), ("compare", "三方对照"), ("report", "报告"))
 # The steps of each experiment this software has, in order.
-STEPS = {"e1": (*_FIRST_STEPS, ("calibration", "传感器标定"), *_LAST_STEPS), "e2": (*_FIRST_STEPS, *_LAST_STEPS)}
+STEPS = {"e1": (*_FIRST_STEPS, ("calibration", "传感器标定"), *_LAST_STEPS), "e2": (*_FIRST_STEPS, *_LAST_STEPS),
+         "e3": (*_FIRST_STEPS, *_LAST_STEPS)}
 STEP_KEYS = {experiment: tuple(key for key, _ in steps) for experiment, steps in STEPS.items()}
 
 DEFAULT_CONTROL_PORT = 8095

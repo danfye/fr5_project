@@ -12,6 +12,7 @@ from unittest import mock
 
 from _desk_harness import STATION_TOML, TOKEN, DeskHarness
 from _virtual_sensor import VirtualSensor, taught
+from fr5desk.calibration import HOLES
 from fr5lab import ft
 
 QUIZ = {"q1": "a", "q2": "b", "q3": "c", "q4": "a", "q5": "b"}
@@ -40,15 +41,15 @@ class StaticsHarness(DeskHarness):
     # --- the teacher ---------------------------------------------------------------------------
 
     def install_calibration(self):
-        stored = taught(self.desk.station, self.sensor).store(self.desk.calibrations_root)
+        stored = taught(self.desk.station, self.sensor).store(self.desk.calibration_root(HOLES))
         self.desk.use_calibration()
         return stored
 
-    def teach(self):
+    def teach(self, plate=HOLES):
         """The whole procedure in maintenance mode; the state before the calibration is adopted."""
         self.post("/api/maintenance/enter")
         self.post("/api/e1/real/prepare")
-        state = self.post("/api/maintenance/calibration/begin")
+        state = self.post("/api/maintenance/calibration/begin", {"plate": plate.key})
         while state["procedure"]["next"]:
             key = state["procedure"]["next"]
             self.sensor.hang(*([(1000, (0, 0))] if key == "weight" else []))
@@ -60,14 +61,14 @@ class StaticsHarness(DeskHarness):
 
     # --- moving and reading --------------------------------------------------------------------
 
-    def move(self, path="/api/e1/real/arm", **changed):
+    def move(self, path="/api/e1/real/arm", body=None, **changed):
         """Arm the move and hold the button until the arm is there; ``changed`` as in :meth:`_move`."""
-        asyncio.run_coroutine_threadsafe(self._move(path, **changed), self.loop).result(40)
+        asyncio.run_coroutine_threadsafe(self._move(path, body, **changed), self.loop).result(60)
         if changed:
             return self.wait_state(lambda state: not state["status"]["moving"], 10)
         return self.wait_state(lambda state: not state["status"]["moving"] and state["status"]["sensor"]["at_pose"], 10)
 
-    async def _move(self, path, armed=None, until=lambda state: state["status"]["phase"] == "at_start" and not state["status"]["armed"]):
+    async def _move(self, path, body=None, armed=None, until=lambda state: state["status"]["phase"] == "at_start" and not state["status"]["armed"]):
         """``armed()`` runs between arming and the press; the button is let go once ``until`` is true."""
         import aiohttp
 
@@ -75,10 +76,10 @@ class StaticsHarness(DeskHarness):
             async with client.ws_connect(f"{self.base}/ws") as ws:
                 await ws.send_json({"type": "auth", "token": TOKEN})
                 await ws.receive_json(timeout=5)
-                await asyncio.to_thread(self.post, path)
+                await asyncio.to_thread(self.post, path, body)
                 if armed is not None:
                     await asyncio.to_thread(armed)
-                await self._hold(ws, until, 30)
+                await self._hold(ws, until, 50)
 
     def read(self, path, body):
         self.post(path, body)

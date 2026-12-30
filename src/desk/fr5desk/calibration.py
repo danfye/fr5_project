@@ -1,11 +1,12 @@
 """The teacher's calibration of the force sensor, and which calibration is in use.
 
-What a teacher does once a term in maintenance mode (docs/hardware/六维力传感器标定规程.md section 3):
-with the plate mounted and no weights the arm goes through ten poses (:data:`POSES`), one reading in
-each; back in the measuring pose one kilogram hangs in the middle hole. From these come the axes and
-sign of the raw channel, the zero, and the mass and centroid of the plate (:meth:`Procedure.evaluate`).
-Results live in ``<work>/calibration/<YYYYMMDD-HHMMSS>/calibration.json``; ``current.json`` beside them
-names the one in use. The scale factors students found are added to it when the teacher accepts them.
+What a teacher does once a term in maintenance mode (docs/hardware/六维力传感器标定规程.md section 3), for
+each of the two plates (:data:`ATTACHMENTS`): with the plate mounted and no weights the arm goes through
+ten poses (:data:`POSES`), one reading in each; back in the measuring pose one kilogram hangs in the hole.
+From these come the axes and sign of the raw channel, the zero, and the mass and centroid of the plate
+(:meth:`Procedure.evaluate`). Results live in ``<work>/<folder of the plate>/<YYYYMMDD-HHMMSS>/calibration.json``;
+``current.json`` beside them names the one in use. The scale factors students found with the perforated plate
+are added to its calibration when the teacher accepts them.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import math
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Mapping, Optional, Sequence, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -23,6 +24,7 @@ from fr5desk.records import write_json
 from fr5desk.sensing import Reading
 from fr5lab import frames, ft
 from fr5lab.experiments.kinematics import presets as kinematics_presets
+from fr5lab.experiments.dynamics.presets import Plate
 from fr5lab.experiments.statics.calibration import ZERO_FORCE_N
 from fr5lab.experiments.statics.presets import AT_POSE_DEG, MEASURE_POSE_DEG, PLATE_EDGE_MM
 from fr5lab.model import forward_kinematics
@@ -31,16 +33,14 @@ from fr5lab.trajectory import JointTrajectory
 
 SCHEMA = "fr5desk.calibration/1"
 CURRENT = "current.json"
-MISSING = "传感器还没有标定，请联系教师"
-TOO_FAR = "机械臂离测量位形太远，请老师先用示教器把它移到附近"
+TOO_FAR = "机械臂离要去的位置太远，请老师先用示教器把它移到附近"
 BLOCKED = "从现在的位置直接移过去会发生碰撞，请老师先用示教器调整机械臂的位置"
 STILL_LOADED_N = 0.6    # no motion with more than this on the plate; the lightest weight is 0.98 N
 LOADED = "板上可能还挂着砝码，请全部取下再移动"
 NO_SENSOR_DATA = "传感器没有数据，不能确认砝码已取下"
 
 SIGN_KEY, SIGN_G = "weight", 1000
-# Below the sensor the plate and what holds it are a box this high.
-PLATE_HEIGHT_MM, PLATE_CLEARANCE_M = 42.0, 0.010
+CLEARANCE_M = 0.010             # each of plate and arm grows by this; plate and arm by half of it against what stands around
 PATH_STEP_DEG = 2.0
 CARRIES_PLATE = "child7"        # the sensor of the CAD model, which the plate touches
 
@@ -57,11 +57,44 @@ CONDITION = 5.0
 SCALE_LIMIT = 0.05
 
 
+# A box in space: its centre and its axes (columns) in the CAD frame, and half its size, m.
+Box = Tuple[np.ndarray, np.ndarray, np.ndarray]
+
+
+@dataclass(frozen=True)
+class Attachment:
+    """A plate on the sensor; a sensor calibration holds for the one it was made with."""
+
+    key: str
+    name: str
+    folder: str                     # of its calibrations
+    room_mm: Tuple[Tuple[Tuple[float, float, float], Tuple[float, float, float]], ...]    # boxes it fits in: low and high corner in S
+    hole: str                       # where the weight hangs that shows the sign
+    level: str                      # what it looks like in the measuring pose
+    missing: str
+
+
+_HALF_EDGE_MM, _PUSH = PLATE_EDGE_MM / 2.0, Plate()
+HOLES = Attachment("holes", "开孔板", "calibration",
+                   (((-_HALF_EDGE_MM, -_HALF_EDGE_MM, 0.0), (_HALF_EDGE_MM, _HALF_EDGE_MM, 42.0)),),
+                   "中心孔", "板面水平", "传感器还没有标定，请联系教师")
+# The front face goes through the sensor axis; the end that is screwed on is bent back from it.
+_HALF_WIDTH_MM, _THICK_MM = 500.0 * _PUSH.width, 1e3 * _PUSH.thickness
+PUSH = Attachment("push", "推板", "calibration_push",
+                  (((-_THICK_MM, -_HALF_WIDTH_MM, 0.0), (0.0, _HALF_WIDTH_MM, 1e3 * _PUSH.tip_to_sensor)),
+                   ((-1e3 * _PUSH.fold, -_HALF_WIDTH_MM, 0.0), (5.0, _HALF_WIDTH_MM, 15.0))),
+                  "挂孔", "推板竖直", "装上推板后传感器还没有标定，请联系教师")
+ATTACHMENTS = {item.key: item for item in (HOLES, PUSH)}
+
+
 @dataclass(frozen=True)
 class Pose:
     key: str
     q_deg: Tuple[float, ...]
-    title: str
+    tilt: str                       # empty for the measuring pose
+
+    def title(self, attachment: Attachment) -> str:
+        return self.tilt or attachment.level + ("，复查" if self.key == "P10" else "")
 
 
 def _poses() -> Tuple[Pose, ...]:
@@ -75,7 +108,7 @@ def _poses() -> Tuple[Pose, ...]:
               for index, q6 in enumerate((-135.0, -45.0, 45.0, 135.0), start=2)]
     upright = [Pose(f"P{index}", turned(90.0, q6), f"倾斜 90°，J6 = {q6:g}°".replace("-", "−"))
                for index, q6 in enumerate((135.0, 45.0, -45.0, -135.0), start=6)]
-    return (Pose("P1", level, "板面水平"), *tilted, *upright, Pose("P10", level, "板面水平，复查"))
+    return (Pose("P1", level, ""), *tilted, *upright, Pose("P10", level, ""))
 
 
 POSES = _poses()
@@ -104,31 +137,44 @@ def standing(pose_deg: Sequence[float]) -> JointTrajectory:
     return JointTrajectory(np.array([pose_deg], dtype=float), zeros, zeros)
 
 
-def _plate_box(q_deg: Sequence[float], psi0_deg: Optional[float], thickness_mm: float):
-    edge = PLATE_EDGE_MM if psi0_deg is not None else math.sqrt(2.0) * PLATE_EDGE_MM
+def _plate_boxes(attachment: Attachment, q_deg: Sequence[float], psi0_deg: Optional[float], thickness_mm: float) -> List[Box]:
     rotation = ft.sensor_rotation(q_deg, psi0_deg or 0.0)
-    middle = forward_kinematics(q_deg).point("flange") + rotation[:, 2] * (thickness_mm + PLATE_HEIGHT_MM / 2)
-    half = np.array([edge, edge, PLATE_HEIGHT_MM]) / 2000.0
-    return frames.base_point_to_cad(middle), frames.BASE_TO_CAD @ rotation, half
+    origin = forward_kinematics(q_deg).point("flange") + rotation[:, 2] * thickness_mm
+    boxes = []
+    for corners in attachment.room_mm:
+        low, high = np.array(corners)
+        if psi0_deg is None:
+            reach = float(np.hypot(*np.maximum(np.abs(low), np.abs(high))[:2]))
+            low[:2], high[:2] = -reach, reach
+        boxes.append((frames.base_point_to_cad(origin + rotation @ (low + high) / 2.0), frames.BASE_TO_CAD @ rotation,
+                      (high - low) / 2000.0))
+    return boxes
+
+
+def touching(attachment: Attachment, q_deg: Sequence[float], psi0_deg: Optional[float] = None,
+             thickness_mm: float = ft.THICKNESS_MM, around: Sequence[Box] = ()) -> bool:
+    """Whether arm, plate and the boxes ``around`` them come too close to each other in a pose.
+
+    ``psi0_deg`` is how the plate is turned on the flange; without it there has to be room for any angle.
+    """
+    checker, overlap = kinematics.collision_checker(), kinematics.sim_kinematics.obb_overlaps
+    plate, links = _plate_boxes(attachment, q_deg, psi0_deg, thickness_mm), checker.boxes(list(q_deg))
+    return any(item["name"] != CARRIES_PLATE and overlap(part, link, CLEARANCE_M)
+               for item, link in zip(checker.items, links) for part in plate) \
+        or any(overlap(part, box, CLEARANCE_M / 2.0) for box in around for part in (*plate, *links)) \
+        or bool(checker.check(list(q_deg)))
 
 
 def path_problem(start_deg: Sequence[float], target_deg: Sequence[float], psi0_deg: Optional[float] = None,
-                 thickness_mm: float = ft.THICKNESS_MM) -> Optional[str]:
-    """Why the arm may not go straight (joint by joint, all at once) from one pose to the other, with the plate on.
-
-    ``psi0_deg`` is how the plate is turned on the flange; without it the box has room for any angle.
-    """
+                 thickness_mm: float = ft.THICKNESS_MM, attachment: Attachment = HOLES, around: Sequence[Box] = (),
+                 travel_deg: Optional[Tuple[Tuple[float, float], ...]] = None) -> Optional[str]:
+    """Why the arm may not go straight (joint by joint, all at once) from one pose to the other, with the plate on."""
     start, target = np.asarray(start_deg, dtype=float), np.asarray(target_deg, dtype=float)
-    if not all(low <= value <= high for value, (low, high) in zip(start, travel_range_deg())):
+    if not all(low <= value <= high for value, (low, high) in zip(start, travel_deg or travel_range_deg())):
         return TOO_FAR
-    checker = kinematics.collision_checker()
     count = int(np.abs(target - start).max() / PATH_STEP_DEG) + 2
-    for q in np.linspace(start, target, count):
-        plate = _plate_box(q, psi0_deg, thickness_mm)
-        touched = any(item["name"] != CARRIES_PLATE and kinematics.sim_kinematics.obb_overlaps(plate, box, PLATE_CLEARANCE_M)
-                      for item, box in zip(checker.items, checker.boxes(list(q))))
-        if touched or checker.check(list(q)):
-            return BLOCKED
+    if any(touching(attachment, q, psi0_deg, thickness_mm, around) for q in np.linspace(start, target, count)):
+        return BLOCKED
     return None
 
 
@@ -145,6 +191,10 @@ class Calibration:
     scale: Tuple[float, float, float]           # force, Mx, My
     data: Mapping[str, object]
 
+    @property
+    def attachment(self) -> Attachment:
+        return ATTACHMENTS[str(self.data.get("attachment", HOLES.key))]
+
     def wrench(self, raw: Sequence[float]) -> np.ndarray:
         """A raw reading in S, zero and plate included, without the scale factors."""
         return self.frame.to_sensor(np.asarray(raw, dtype=float))
@@ -157,6 +207,11 @@ class Calibration:
     @property
     def corrected(self) -> bool:
         return self.scale != (1.0, 1.0, 1.0)
+
+    def load(self, live: Mapping[str, np.ndarray], zero: Mapping[str, object], gravity: float) -> np.ndarray:
+        """What pulls on the plate now, in S: the live reading against the unloaded one, taken in any pose."""
+        change = self.fit.weight(live["q_deg"], gravity) - self.fit.weight(zero["q_deg"], gravity)
+        return self.wrench(live["raw"]) - np.asarray(zero["wrench"], dtype=float) - change
 
     def days(self, now: Optional[datetime] = None) -> int:
         return ((now or datetime.now()) - datetime.fromisoformat(self.created_at)).days
@@ -184,10 +239,11 @@ def current(root: Path) -> Optional[Calibration]:
         raise ValueError(f"传感器的标定文件读不出来：{error}") from error
 
 
-def problem(calibration: Optional[Calibration], valid_days: float, sensor_config: Optional[Sequence[int]] = None) -> Optional[str]:
+def problem(calibration: Optional[Calibration], valid_days: float, sensor_config: Optional[Sequence[int]] = None,
+            attachment: Attachment = HOLES) -> Optional[str]:
     """Why students may not measure with it; ``sensor_config`` is what the controller has now, None before it was asked."""
     if calibration is None:
-        return MISSING
+        return attachment.missing
     if sensor_config is not None and list(sensor_config) != list(calibration.data["sensor_config"]):
         return "控制器中的传感器设置与标定时不同，请联系教师" if sensor_config else "读不出控制器中的传感器设置，请联系教师"
     if calibration.days() > valid_days:
@@ -218,7 +274,9 @@ def _row(label: str, value: float, limit: float, unit: str, nominal: float = 0.0
 class Procedure:
     """One run through the poses; kept in memory until it is stored."""
 
-    def __init__(self, station, commit: str, sensor_config: Sequence[int], previous: Optional[Calibration] = None):
+    def __init__(self, station, commit: str, sensor_config: Sequence[int], previous: Optional[Calibration] = None,
+                 attachment: Attachment = HOLES):
+        self.attachment = attachment
         self.gravity = float(station.get("statics.g_m_s2"))
         self.thickness_mm = float(station.get("ft_sensor.thickness_mm"))
         self.weight_kg = (SIGN_G + float(station.get("statics.hook_mass_g"))) / 1000.0
@@ -288,6 +346,8 @@ class Procedure:
         fitted = [pose for pose in POSES if pose.key != "P10"]
         angles = [self.readings[pose.key].q_deg for pose in fitted]
         fit = ft.fit_plate(angles, [frame.to_sensor(raw[pose.key]) for pose in fitted], self.gravity)
+        if self.attachment is PUSH and fit.centroid_mm[0] > 0:
+            raise ValueError("推板装反了：贴着沙推的一面应朝向传感器的 +x 方向")
         frame = replace(frame, psi0_deg=fit.psi0_deg)
         flange = max(ft.angle_between_deg(ft.rotation_from_rpy(*self.readings[pose.key].flange[3:]),
                                           ft.flange_rotation(self.readings[pose.key].q_deg)) for pose in POSES)
@@ -300,10 +360,10 @@ class Procedure:
              and self.sensor_config[1] == 0},
             _row("J6 每转 90°，水平力转过的角度与 90° 之差", turning, TURN_ERROR_DEG, "°"),
             _row("法兰姿态的计算值与控制器给出的值之差", flange, FLANGE_ERROR_DEG, "°"),
-            _row(f"中心孔挂 {self.weight_kg:g} kg 时的 Fz", load[2], max(LOAD_ERROR_N, 0.01 * weight), "N", weight),
+            _row(f"{self.attachment.hole}挂 {self.weight_kg:g} kg 时的 Fz", load[2], max(LOAD_ERROR_N, 0.01 * weight), "N", weight),
             _row("同时 Fx、Fy 的最大读数", np.abs(load[:2]).max(), max(CROSSTALK_N, 0.01 * weight), "N"),
-            _row("两次板面水平时读数之差（力）", drift[:3].max(), DRIFT_N, "N"),
-            _row("两次板面水平时读数之差（力矩）", drift[3:].max(), DRIFT_NM, "N·m"),
+            _row(f"两次{self.attachment.level}时读数之差（力）", drift[:3].max(), DRIFT_N, "N"),
+            _row(f"两次{self.attachment.level}时读数之差（力矩）", drift[3:].max(), DRIFT_NM, "N·m"),
             _row("拟合后剩余误差的标准差（力）", fit.force_std, FORCE_STD_N, "N"),
             _row("拟合后剩余误差的标准差（力矩）", fit.moment_std, MOMENT_STD_NM, "N·m"),
             _row("单个读数的最大剩余误差（力）", residuals[:, :3].max(), RESIDUAL_N, "N"),
@@ -321,8 +381,8 @@ class Procedure:
         if not self.result["passed"]:
             raise ValueError("有不合格的项目，不能采用；请查明原因后重测")
         return _store(root, {
-            "schema": SCHEMA, "created_at": datetime.now().isoformat(timespec="seconds"), "software_commit": self.commit,
-            "station": self.station_id, "gravity": self.gravity, "weight_kg": self.weight_kg, "sensor_config": self.sensor_config,
+            "schema": SCHEMA, "attachment": self.attachment.key, "created_at": datetime.now().isoformat(timespec="seconds"),
+            "software_commit": self.commit, "station": self.station_id, "gravity": self.gravity, "weight_kg": self.weight_kg, "sensor_config": self.sensor_config,
             "frame": self.result["frame"].as_dict(), "fit": self.result["fit"].as_dict(), "scale": None,
             "checks": self.result["rows"], "readings": {key: reading.as_dict() for key, reading in self.readings.items()},
         })
@@ -330,8 +390,10 @@ class Procedure:
     def payload(self) -> Dict[str, object]:
         fit = self.result["fit"] if self.result else None
         return {
+            "attachment": self.attachment.key, "name": self.attachment.name,
             "sensor_config": self.sensor_config, "next": self.next_key, "error": self.error, "doubt": self._doubt(),
-            "steps": [{"key": key, "title": POSE[key].title if key in POSE else f"板面水平，中心孔挂 {SIGN_G / 1000:g} kg",
+            "steps": [{"key": key, "title": POSE[key].title(self.attachment) if key in POSE
+                       else f"{self.attachment.level}，{self.attachment.hole}挂 {SIGN_G / 1000:g} kg",
                        "raw": list(self.readings[key].raw) if key in self.readings else None} for key in KEYS],
             "rows": self.result["rows"] if self.result else None,
             "passed": self.result["passed"] if self.result else None,

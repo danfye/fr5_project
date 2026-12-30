@@ -27,7 +27,7 @@ MIN_WINDOW_FRAMES = 15
 WAITING = {
     "stream": "没有实时数据，请检查控制器",
     "inactive": "传感器没有激活，请告诉老师",
-    "away": "机械臂不在测量位形",
+    "away": "机械臂离开了读数的位置",
     "moving": "等机械臂停稳",
     "swinging": "等砝码停止摆动",
 }

@@ -24,14 +24,16 @@ from _statics_harness import ANALYSIS, QUIZ, StaticsHarness
 BUTTON = "[...document.querySelectorAll('button')].filter((b) => b.offsetParent && b.textContent.trim().startsWith({0}))"
 
 
-class StaticsPageCase(unittest.TestCase):
-    maxDiff = None
+class PageCase(unittest.TestCase):
+    """The page's own buttons, for the experiments with the force sensor."""
+
+    maxDiff, kind = None, StaticsHarness
 
     def setUp(self):
         app()
         tmp = tempfile.TemporaryDirectory(prefix="fr5desk_statics_page_")
         self.addCleanup(tmp.cleanup)
-        self.harness = StaticsHarness(Path(tmp.name))
+        self.harness = self.kind(Path(tmp.name))
         self.addCleanup(self.harness.close)
         self.page = Page(1366, 768)
         self.addCleanup(self.page.close)
@@ -42,10 +44,15 @@ class StaticsPageCase(unittest.TestCase):
     def click(self, label, last=False):
         """The visible, enabled button whose label starts like this, with the mouse."""
         found = BUTTON.format(json.dumps(label))
-        self.page.wait(f"{found}.some((b) => !b.disabled)")
-        self.page.js(f"document.querySelectorAll('[data-test]').forEach((b) => b.removeAttribute('data-test'));"
-                     f"{found}.filter((b) => !b.disabled).at({-1 if last else 0}).dataset.test = 'here'")
-        self.page.click("[data-test]")
+        for _ in range(5):
+            self.page.wait(f"{found}.some((b) => !b.disabled)")
+            self.page.js(f"document.querySelectorAll('[data-test]').forEach((b) => b.removeAttribute('data-test'));"
+                         f"{found}.filter((b) => !b.disabled).at({-1 if last else 0}).dataset.test = 'here'")
+            try:
+                return self.page.click("[data-test]")
+            except LookupError:                 # drawn anew in between
+                continue
+        raise LookupError(label)
 
     def type(self, selector, text, index=0):
         self.page.js(f"(() => {{ const e = document.querySelectorAll({json.dumps(selector)})[{index}]; e.value = {json.dumps(text)};"
@@ -79,13 +86,16 @@ class StaticsPageCase(unittest.TestCase):
         return step["key"]
 
 
-class StudentsPageTest(StaticsPageCase):
+class StudentsPageTest(PageCase):
     def test_every_step_with_the_mouse(self):
         harness, page = self.harness, self.page
         page.load(harness.page_url)
         pump(0.6)           # the start screen fades
         self.click("实验一")
         self.type(".start textarea", "2026101\n2026102")
+        self.assertTrue(page.js("""(() => { const all = document.querySelector('.start-exp .segmented');
+            return all.children.length === 3 && all.scrollWidth <= all.clientWidth
+                && [...all.children].every((one) => one.scrollWidth <= one.clientWidth); })()"""), "an experiment's name is cut off")
         self.click("开始实验", last=True)        # the first one is in the head of the window
         page.wait("!!window.fr5desk.snapshot.session && !document.querySelector('.modal')")
         for index, answer in enumerate(QUIZ.values(), start=1):
@@ -148,7 +158,7 @@ class StudentsPageTest(StaticsPageCase):
         self.assertEqual(harness.get("/api/state")["calibration"]["next"], "check_2")
 
 
-class TeacherPageTest(StaticsPageCase):
+class TeacherPageTest(PageCase):
     def test_the_procedure_and_a_result_of_students(self):
         harness, page = self.harness, self.page
         harness.walk("calibration")
@@ -179,7 +189,7 @@ class TeacherPageTest(StaticsPageCase):
         page.wait("window.fr5desk.snapshot.procedure.next === 'P2'")
 
 
-class CalibratedAgainPageTest(StaticsPageCase):
+class CalibratedAgainPageTest(PageCase):
     def test_a_finished_measurement_and_a_new_calibration(self):
         harness, page = self.harness, self.page
         harness.walk("calibration")

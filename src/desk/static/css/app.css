@@ -525,6 +525,7 @@ details[open] .disc-chev { transform: rotate(90deg); }
                 border-top: 1px solid var(--divider); font-size: var(--fs-small); color: var(--text-2); }
 .start-resume .btn { flex: none; }
 .start-exp { padding: 12px 0; border: solid var(--divider); border-width: 1px 0; font-weight: var(--fw-medium); }
+.start-exp .seg { padding: 0 4px; }
 .log { max-height: 52vh; overflow: auto; }
 .log-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--divider); font-size: var(--fs-small); }
 .log-time { color: var(--text-3); }

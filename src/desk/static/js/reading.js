@@ -8,19 +8,21 @@ import { realReady } from "./arm.js";
 
 const SLOW = { swinging: "砝码摆动较久时，用手轻轻扶稳再松开。", moving: "机械臂应当停着不动，请告诉老师。" };
 
-/** What the sensor shows now, ten times a second: Fz, Mx and My large, the others small. */
+const CHANNELS = [["F_x", "N", 2], ["F_y", "N", 2], ["F_z", "N", 2], ["M_x", "N·m", 3], ["M_y", "N·m", 3], ["M_z", "N·m", 3]];
+
+/** What the sensor shows now, ten times a second: the three channels `main` large, the others small. */
 export class LiveLoad {
-  constructor(note = "还没有清零，读数包括板的重力") {
+  constructor(note = "还没有清零，读数包括板的重力", main = [2, 3, 4]) {
     this.values = {};
-    const cell = (index, symbol, unit, digits) => {
+    const cell = (index) => {
+      const [symbol, unit, digits] = CHANNELS[index];
       const value = h("span.live-value", "—");
       this.values[index] = { value, digits };
       return h("div.live-cell", h("span.live-name", tex(symbol)), value, h("span.live-unit", unit));
     };
     this.note = h("p.note", { hidden: true }, note);
     this.node = h("div.live",
-      h("div.live-main", cell(2, "F_z", "N", 2), cell(3, "M_x", "N·m", 3), cell(4, "M_y", "N·m", 3)),
-      h("div.live-rest", cell(0, "F_x", "N", 2), cell(1, "F_y", "N", 2), cell(5, "M_z", "N·m", 3)), this.note);
+      h("div.live-main", main.map(cell)), h("div.live-rest", CHANNELS.map((_, i) => i).filter((i) => !main.includes(i)).map(cell)), this.note);
   }
 
   show(sensor) {
@@ -34,17 +36,24 @@ export class LiveLoad {
 
 /** The foot of a step with readings: the way to the pose, then the button that takes the reading. */
 export class ReadingControl {
-  /** Paths of the routes: arm, disarm, reading, cancel. `poseName`: what the arm is moved to. */
-  constructor(app, { paths, poseName = "测量位形" }) {
+  /**
+   * Paths of the routes: arm, disarm, reading, cancel. `poseName`: what the arm is moved to; `body` goes with arm;
+   * `onHold`: the button was pressed or let go.
+   */
+  constructor(app, { paths, poseName = "测量位形", body = {}, onHold }) {
     this.app = app;
     this.paths = paths;
-    this.poseName = poseName;
+    this.toPose = { label: `移到${poseName}`, path: paths.arm, body };
+    this.motion = null;             // another motion that comes first: {label, path, body}
+    this.progress = null;           // of a motion that is not the way to a pose
     this.wanted = null;             // {key, label} of the reading the button takes
     this.hold = new HoldButton({
       send: (msg) => app.send(msg),
       onChange: (down) => {
         app.setHolding(down);
-        if (this.node.isConnected) this.render();
+        if (!this.node.isConnected) return;
+        this.render();
+        onHold?.();
       },
     });
     this.armRow = h("div.arm-row");
@@ -58,17 +67,23 @@ export class ReadingControl {
     this.hold.destroy();
   }
 
+  /** The plate is on its way out of the sand, or just out with the button still pressed. */
+  get lifting() {
+    return this.app.snapshot.real?.motion === "lift" && (this.app.moving || this.hold.held);
+  }
+
   get sensor() {
     return this.app.snapshot.status?.sensor || null;
   }
 
   /** The arm stands where the reading is taken and nothing is about to move it. */
   get reading() {
-    return !!this.sensor?.at_pose && !this.app.moving && !this.app.snapshot.real?.armed && !this.hold.held;
+    return !this.motion && !!this.sensor?.at_pose && !this.app.moving && !this.app.snapshot.real?.armed && !this.hold.held;
   }
 
-  render(wanted = this.wanted) {
+  render(wanted = this.wanted, motion = this.motion) {
     this.wanted = wanted;
+    this.motion = motion;
     const reading = this.reading;
     this.move.hidden = reading;
     this.take.node.hidden = !reading;
@@ -82,9 +97,10 @@ export class ReadingControl {
     const ready = realReady(real) && !working;
     const { held } = this.hold;
     const armed = !!real.armed;
-    const go = button(`移到${this.poseName}`, { kind: armed ? "armed" : "secondary", cls: "btn-grow", disabled: !ready || moving || held });
+    const { label, path, body } = this.motion || this.toPose;
+    const go = button(label, { kind: armed ? "armed" : "secondary", cls: "btn-grow", disabled: !ready || moving || held });
     go.setAttribute("aria-pressed", String(armed));
-    go.addEventListener("click", () => busy(go, () => this.app.post(this.paths.arm, {})));
+    go.addEventListener("click", () => busy(go, () => this.app.post(path, body)));
     clear(this.armRow).append(go);
     if (armed && !moving) {
       const cancel = button("取消", { kind: "ghost", disabled: held });
@@ -92,9 +108,9 @@ export class ReadingControl {
       this.armRow.append(cancel);
     }
     const phase = this.app.snapshot.status?.phase || real.phase;
-    this.hold.setArmed(armed && ready, !ready ? "机械臂就绪后可用" : armed ? `移到${this.poseName}` : `先点「移到${this.poseName}」`,
+    this.hold.setArmed(armed && ready, !ready ? "机械臂就绪后可用" : armed ? label : `先点「${label}」`,
       phase === "stopping" || (moving && !ready));
-    this.hold.setProgress(phase === "moving_to_start" ? null : 0);
+    this.hold.setProgress(phase === "moving_to_start" ? null : phase === "running" ? this.progress : 0);
   }
 
   renderTake() {

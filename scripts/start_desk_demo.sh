@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Open the desktop software without a robot: simulated arm, force sensor and weights (tests/desk_demo.py).
+# Open the desktop software without a robot: simulated arm, force sensor, weights and sand (tests/desk_demo.py).
 # For trying the experiments and for showing them; never moves a real arm. Arguments pass through (e.g. --size
 # 1920x1080). Sessions are kept in work/desk_demo.
 # Env: FR5_PYTHON (an interpreter with PySide6, aiohttp and the vendor SDK, e.g. the fr5-local conda env).

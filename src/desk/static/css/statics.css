@@ -105,6 +105,8 @@ select.input { padding: 0 6px; }
 .mpage > div:empty { display: none; }
 .mpage > .mpage-head { flex-direction: row; }
 .mpage > .mcal { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 24px; align-items: start; }
+.mpage > .mcal.is-lift { grid-template-columns: minmax(0, 520px); }
+.mcal.is-lift > :first-child { display: none; }
 .mcal-now { display: flex; flex-direction: column; gap: 16px; }
 .mpage .mpage-actions { align-items: center; }
 .mpage .btn-block { height: 40px; }

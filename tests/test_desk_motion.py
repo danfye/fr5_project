@@ -230,6 +230,14 @@ class MotionTest(MotionCase):
         self.assertEqual(len(live["q_deg"][0]), 6)
         self.assertEqual(motion.take_live()["t"], [])
 
+    def test_an_error_after_the_run_does_not_say_the_arm_never_moved(self):
+        _, _, motion = self.start_motion()
+        self.prepare_and_arm(motion)
+        with mock.patch.object(Motion, "_write_run_files", side_effect=RuntimeError("x")), self.assertLogs("fr5desk", "ERROR"):
+            self.press(motion)
+            record = self.record()
+        self.assertEqual((record.outcome, record.moved), ("failed", True))
+
     def test_an_open_reader_keeps_a_bounded_history(self):
         """The reader stays open for the whole real-arm step, so old 20004 frames must be dropped."""
         default = Motion(MotionSettings(robot_ip="127.0.0.1", robot_enabled=True))._reader_factory("127.0.0.1")

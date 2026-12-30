@@ -6,8 +6,9 @@ kept (a second one is refused). Connections without the token are read-only: the
 state but their ``hold``/``beat`` messages are ignored. Step availability comes from
 :mod:`fr5desk.gating` only; every action checks it again here.
 
-Routes under ``/api/e1`` and ``/api/e2`` belong to the experiment of the open session and are refused
-for the other one. What only experiment 1 has is in :mod:`fr5desk.api_statics`.
+Routes under ``/api/e1``, ``/api/e2`` and ``/api/e3`` belong to the experiment of the open session and are refused
+for the others. What only experiment 1 has is in :mod:`fr5desk.api_statics`, for experiment 3 in
+:mod:`fr5desk.api_dynamics`.
 """
 from __future__ import annotations
 
@@ -24,15 +25,17 @@ from typing import Dict, Tuple
 import numpy as np
 from aiohttp import WSMsgType, web
 
-from fr5desk import api_statics, compare, config, gating, kinematics, station as station_module, statics, words
-from fr5desk.desk import (DESK_KEY, REAL_IDLE, DeskApp, at_arm_step, body_of, desk_of, json_error, need_session,
-                          not_moving, ok, reply)
+from fr5desk import (api_dynamics, api_statics, compare, config, gating, kinematics, pushing, station as station_module, statics,
+                     words)
+from fr5desk.calibration import PUSH
+from fr5desk.desk import (DESK_KEY, REAL_IDLE, DeskApp, at_arm_step, body_of, desk_of, json_error, need_session, not_busy,
+                          not_moving, ok, reply, teacher, working_on)
 from fr5desk.records import Session
 
 AUTH_TIMEOUT_S = 5.0
 REJECTED_CODE = 4001
 STL_NAMES = {"base", *(f"child{i}" for i in range(1, 8))}
-EXPERIMENT = "/api/{experiment:e1|e2}"
+EXPERIMENT = "/api/{experiment:e1|e2|e3}"
 
 log = logging.getLogger(__name__)
 
@@ -67,10 +70,7 @@ async def guard(request: web.Request, handler):
 def working(request: web.Request, experiment: str = "") -> Tuple[DeskApp, Session]:
     """The open session, which has to be of the experiment in the path (or the one given)."""
     desk = desk_of(request)
-    session = need_session(desk)
-    if session.experiment != (experiment or request.match_info["experiment"]):
-        raise ValueError(f"现在做的是{config.EXPERIMENT_NAMES[session.experiment]}")
-    return desk, session
+    return desk, working_on(desk, experiment or request.match_info["experiment"])
 
 
 # --- routes ------------------------------------------------------------------------------------
@@ -110,11 +110,14 @@ async def get_state(request: web.Request) -> web.Response:
 
 @routes.get("/api/scene")
 async def get_scene(request: web.Request) -> web.Response:
-    """The arm, and the plate experiment 1 has on it."""
+    """The arm and the plate on it."""
     desk = desk_of(request)
-    placed = desk.plate()
-    plate = await asyncio.to_thread(statics.scene, **placed)
-    return reply({**kinematics.scene(), "plate": {**plate, **placed}})
+    plate = desk.plate()
+    if plate["kind"] == PUSH.key:
+        shape = await asyncio.to_thread(pushing.scene, desk.place)
+    else:
+        shape = await asyncio.to_thread(statics.scene, plate["psi0_deg"], plate["thickness_mm"])
+    return reply({**kinematics.scene(), "plate": plate, "shape": shape})
 
 
 @routes.get("/api/layout")
@@ -156,8 +159,7 @@ async def start_session(request: web.Request) -> web.Response:
     if not students:
         raise ValueError("请至少填写一个学号")
     group = str(body.get("group", "")).strip() or "-".join(students)    # optional; seeds the hand-calc instant
-    if desk.busy:
-        raise ValueError(f"正在{desk.busy}，请稍候")
+    not_busy(desk)
     await desk.release_arm()
     desk.session = Session.create(desk.sessions_root, station_id=desk.station.id, station_sha256=desk.station.sha256,
                                   group=group, students=students, experiment=experiment, commit=desk.commit)
@@ -173,8 +175,7 @@ async def resume_session(request: web.Request) -> web.Response:
     not_moving(desk)
     if desk.maintenance:
         raise ValueError("维护模式中，不能开始实验")
-    if desk.busy:
-        raise ValueError(f"正在{desk.busy}，请稍候")
+    not_busy(desk)
     session = desk.last_session
     if session is None or desk.session is not None:
         raise ValueError("没有可以继续的实验")
@@ -271,8 +272,7 @@ async def theory(request: web.Request) -> web.Response:
 async def simulation(request: web.Request) -> web.Response:
     desk, session = working(request)
     desk.require("simulation")
-    if desk.busy:
-        raise ValueError(f"正在{desk.busy}，请稍候")
+    not_busy(desk)
     fingerprint, solver = session.fingerprint, desk.experiment
     session.update_progress(fingerprint=fingerprint, simulation={"state": "running", "progress": None})   # an earlier result is void
     desk.busy = "仿真"
@@ -296,7 +296,7 @@ async def simulation(request: web.Request) -> web.Response:
     return ok(desk, status=202)
 
 
-# Connecting, enabling and releasing are the same in both experiments, and for the teacher in maintenance mode.
+# Connecting, enabling and releasing are the same in every experiment, and for the teacher in maintenance mode.
 
 @routes.post(EXPERIMENT + "/real/prepare")
 async def real_prepare(request: web.Request) -> web.Response:
@@ -338,7 +338,7 @@ async def real_arm(request: web.Request) -> web.Response:
     item = kinematics.planned(session, fingerprint)
     run_dir = session.next_run_dir(fingerprint) if phase == "trajectory" else session.next_start_dir(fingerprint)
     await asyncio.to_thread(desk.motion.arm, phase, item.trajectory, run_dir,
-                            desk.run_finished_callback(session, fingerprint), epoch)
+                            desk.run_finished_callback(session, fingerprint, phase), epoch)
     session.event("armed", phase=phase)
     desk.note("准备" + ("移到起点" if phase == "start" else "执行轨迹"))
     return ok(desk)
@@ -420,14 +420,36 @@ async def series(request: web.Request) -> web.Response:
 async def maintenance_enter(request: web.Request) -> web.Response:
     desk = desk_of(request)
     not_moving(desk)
-    if desk.busy:
-        raise ValueError(f"正在{desk.busy}，请稍候")
+    not_busy(desk)
     await desk.release_arm()
     desk.maintenance = True
     if desk.session is not None:
         desk.session.event("maintenance_enter")
     desk.note("进入维护模式", "warn")
     return ok(desk)
+
+
+def _arm_settings(station: station_module.Station) -> Tuple[object, ...]:
+    return (station.robot_ip, station.robot_enabled,
+            {key: value for key, value in station.values.items() if key.startswith(("robot.", "motion."))})
+
+
+async def _take_over(desk: DeskApp, station: station_module.Station) -> None:
+    """Work with changed settings from here on; new ones for the arm itself need a new connection to it."""
+    if station.values == desk.station.values and station.problems == desk.station.problems:
+        return
+    await asyncio.to_thread(desk.motion.disarm)         # what is ready to move was checked against the old ones
+    connection = _arm_settings(station) != _arm_settings(desk.station)
+    if connection:
+        await desk.release_arm()
+        await asyncio.to_thread(desk.motion.close)
+    desk.use_station(station)
+    if connection:
+        desk.motion = desk.motion_factory(station)
+        desk.motion.start()
+        desk.real = dict(REAL_IDLE)
+    if desk.session is not None and desk.session.fingerprint:
+        await asyncio.to_thread(desk.experiment.recheck_condition, desk.session)
 
 
 @routes.post("/api/maintenance/exit")
@@ -438,15 +460,7 @@ async def maintenance_exit(request: web.Request) -> web.Response:
     not_moving(desk)
     await desk.stop_reading()
     await desk.release_arm()
-    reloaded = station_module.load(desk.station.path)
-    if reloaded.values != desk.station.values or reloaded.problems != desk.station.problems:
-        await asyncio.to_thread(desk.motion.close)
-        desk.use_station(reloaded)
-        desk.motion = desk.motion_factory(reloaded)
-        desk.motion.start()
-        desk.real = dict(REAL_IDLE)
-        if desk.session is not None and desk.session.fingerprint:
-            await asyncio.to_thread(desk.experiment.recheck_condition, desk.session)
+    await _take_over(desk, station_module.load(desk.station.path))
     desk.maintenance, desk.procedure = False, None
     desk.current_step = desk.last_open_step(desk.current_step)
     if desk.session is not None:
@@ -463,15 +477,17 @@ async def maintenance_station(request: web.Request) -> web.Response:
 
 @routes.post("/api/maintenance/station")
 async def maintenance_station_save(request: web.Request) -> web.Response:
-    desk = desk_of(request)
-    if not desk.maintenance:
-        raise ValueError("请先进入维护模式")
+    desk = teacher(request)
     values = dict((await body_of(request)).get("values") or {})
+    not_moving(desk)
+    await desk.stop_reading()
     try:
         saved, backup = station_module.save(values, desk.station.path)
     except ValueError as error:
         return json_error(400, "参数没有保存", problems=str(error).split("；"))
     desk.note(f"参数已保存{'，旧文件备份为 ' + backup.name if backup else ''}")
+    # At once: the arm may be moved before the teacher leaves, and the box stands where the new settings say.
+    await _take_over(desk, station_module.load(desk.station.path))
     return reply(station_module.form(saved))
 
 
@@ -599,7 +615,7 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
 def create_app(desk: DeskApp) -> web.Application:
     app = web.Application(middlewares=[guard], client_max_size=4 * 1024 * 1024)
     app[DESK_KEY] = desk
-    app.add_routes([*api_statics.routes, *routes])
+    app.add_routes([*api_statics.routes, *api_dynamics.routes, *routes])
     app.router.add_static("/static/", config.STATIC_DIR, show_index=False)
     app.on_startup.append(desk.start)
     # on_shutdown, not on_cleanup: aiohttp waits (60 s by default) for open handlers between the two,

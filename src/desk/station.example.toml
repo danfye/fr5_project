@@ -25,12 +25,25 @@ allow_slow = false              # 老师试走或检查设备时改为 true：�
 
 [ft_sensor]
 thickness_mm = 28               # 传感器厚度，用卡尺量
-calibration_valid_days = 180    # 老师标定传感器的结果用多久；标定结果本身在 work/desk/calibration/
+calibration_valid_days = 180    # 老师标定传感器的结果用多久；标定结果本身在 work/desk/calibration/（开孔板）和 work/desk/calibration_push/（推板）
 
 [statics]
 weights_g = "100, 200, 500, 1000, 1000"     # 每个砝码的标称质量（g）
 hook_mass_g = 0                 # 一个挂钩的质量（g），计入载荷
 g_m_s2 = 9.80                   # 重力加速度
+
+[dynamics]
+sand_measured = false           # 沙的三个参数测量过以后改为 true
+unit_weight_kn_m3 = 15          # 沙的重度 γ（kN/m³）
+friction_deg = 35               # 沙的内摩擦角 φ（°）
+wall_friction_deg = 17.5        # 推板与沙的摩擦角 δ（°）
+start_x_mm = -663               # 推沙起点（板尖正下方的沙面），机械臂基坐标系
+start_y_mm = -229
+sand_level_mm = 130             # 沙面到机械臂底座安装面的高度，沙面较高为正
+push_deg = 105                  # 推进方向，从基坐标系的 x 轴转向 y 轴
+hole_mm = 100                   # 推板的挂孔到传感器下端面的距离；砝码用细绳从板的背面垂到板尖以下，不能碰到沙
+force_limit_n = 50              # 推沙时允许的最大力，超过时自动停止
+library = ""                    # 仿真结果的文件夹，留空时使用软件自带的结果
 
 [server]
 control_port = 8095             # 控制站点端口，只绑 127.0.0.1

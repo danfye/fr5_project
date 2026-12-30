@@ -19,6 +19,10 @@ const Y_WIDTH = 60;     // both panels, so that their time axes line up
  * side. An experiment draws the page (load, renderHead) and the errors (renderSide, once per sideKey).
  */
 export class CompareBase extends StepView {
+  get intro() {
+    return "把仿真和实测结果与理论比较，分析误差的来源。";
+  }
+
   mount() {
     this.app.layout("page");
     this.page = clear(this.app.dom.page);
@@ -26,7 +30,7 @@ export class CompareBase extends StepView {
     this.plots = h("div.cmp-plots");
     this.page.append(h("div.cmp", this.head.node, this.plots));
 
-    this.f = this.frame("把仿真和实测结果与理论比较，分析误差的来源。");
+    this.f = this.frame(this.intro);
     this.side = new Region(h("div"));
     this.analysisText = this.snap.compare?.analysis || "";
     this.area = h("textarea.textarea", { rows: window.innerHeight > 900 ? 8 : 5, "aria-label": "误差分析" });

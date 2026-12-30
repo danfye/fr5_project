@@ -58,9 +58,9 @@ export class StepView {
    * Whether the pane under the 3D view has room for two columns; without it their contents get tabs of
    * their own. It changes with the window and with the dividers.
    */
-  watchDock(minWidth, onChange) {
+  watchDock(minWidth, onChange, minHeight = DOCK_TWO_COLUMNS) {
     const pane = this.app.dom.dock;
-    const roomy = () => pane.clientWidth >= minWidth && pane.clientHeight >= DOCK_TWO_COLUMNS;
+    const roomy = () => pane.clientWidth >= minWidth && pane.clientHeight >= minHeight;
     this.roomy = roomy();
     this.dockWatch = new ResizeObserver(() => requestAnimationFrame(() => {
       if (!this.app.isMounted(this) || roomy() === this.roomy) return;
@@ -68,6 +68,14 @@ export class StepView {
       onChange();
     }));
     this.dockWatch.observe(pane);
+  }
+
+  /** What `answer` brings; undefined when the view has gone or has asked for something newer since. */
+  async latest(answer) {
+    const turn = (this.turn || 0) + 1;
+    this.turn = turn;
+    const value = await answer;
+    return turn === this.turn && this.app.isMounted(this) ? value : undefined;
   }
 
   mount() {}
@@ -126,24 +134,29 @@ export class Dock {
   }
 }
 
-/** Play / scrub bar for the 3D pose; lives in the viewport foot. */
+/**
+ * Play / scrub bar for the 3D pose; lives in the viewport foot. `times` may also be another quantity that grows
+ * during the motion, in `unit`, with `rate` of it going by in a second.
+ */
 export class Timeline {
-  constructor({ times, onChange }) {
+  constructor({ times, onChange, unit = "s", digits = 2, rate = 1, name = "时间轴" }) {
     this.times = times;
+    this.digits = digits;
+    this.rate = rate;
     this.onChange = onChange;
     this.index = 0;
     this.playing = false;
     const end = times[times.length - 1] || 0;
     this.playBtn = h("button.tl-play", { type: "button", "aria-label": "播放或暂停", on: { click: () => this.toggle() } }, icon("play", 16));
     this.range = h("input.tl-range", {
-      type: "range", min: 0, max: Math.max(0, times.length - 1), step: 1, value: 0, "aria-label": "时间轴",
+      type: "range", min: 0, max: Math.max(0, times.length - 1), step: 1, value: 0, "aria-label": name,
     });
     this.range.addEventListener("input", () => {
       this.pause();
       this.set(Number(this.range.value));
     });
     this.readout = h("span.tl-time", "");
-    this.node = h("div.timeline", this.playBtn, this.range, h("span.tl-times", this.readout, ` / ${end.toFixed(2)} s`));
+    this.node = h("div.timeline", this.playBtn, this.range, h("span.tl-times", this.readout, ` / ${end.toFixed(digits)} ${unit}`));
     this.set(0, true);
   }
 
@@ -154,7 +167,7 @@ export class Timeline {
     const pct = this.times.length > 1 ? (this.index / (this.times.length - 1)) * 100 : 0;
     this.range.style.setProperty("--pct", `${pct}%`);
     const time = t ?? this.times[this.index] ?? 0;
-    this.readout.textContent = time.toFixed(2);
+    this.readout.textContent = time.toFixed(this.digits);
     if (!silent) this.onChange(this.index, time);
   }
 
@@ -175,10 +188,10 @@ export class Timeline {
     if (this.index >= this.times.length - 1) this.set(0);
     this.playing = true;
     clear(this.playBtn).append(icon("pause", 16));
-    const t0 = performance.now() - (this.times[this.index] - this.times[0]) * 1000;
+    const t0 = performance.now() - ((this.times[this.index] - this.times[0]) / this.rate) * 1000;
     const tick = (now) => {
       if (!this.playing) return;
-      const t = this.times[0] + (now - t0) / 1000;
+      const t = this.times[0] + ((now - t0) / 1000) * this.rate;
       let i = this.index;
       while (i < this.times.length - 1 && this.times[i + 1] <= t) i++;
       if (i !== this.index) this.set(i);

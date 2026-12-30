@@ -16,15 +16,22 @@ from _virtual_controller import RobotStatePkg
 if RobotStatePkg is None or any(importlib.util.find_spec(name) is None for name in ("PySide6", "aiohttp")):
     raise unittest.SkipTest("needs PySide6, aiohttp and the vendor SDK (fr5-local)")
 
+from _dynamics_harness import PAIR, QUIZ
 from _statics_harness import StaticsHarness, wait
-from _virtual_sensor import VirtualSensor
+from _virtual_sensor import VirtualSensor, taught
 from desk_demo import MARK, Hands, prepare
+from fr5desk.calibration import PUSH
 
 
 class HandsTest(unittest.TestCase):
     def setUp(self):
         self.harness = StaticsHarness()
         self.addCleanup(self.harness.close)
+        sensor, desk = self.harness.sensor, self.harness.desk
+        sensor.mount_push_plate(desk.place)
+        taught(desk.station, sensor, PUSH).store(desk.calibration_root(PUSH))
+        sensor.mount_perforated_plate()
+        desk.use_calibration()
         hands = Hands(self.harness.sensor, self.harness.base + "/api/state")
         self.addCleanup(hands.join, 5)
         self.addCleanup(hands.done.set)
@@ -52,6 +59,28 @@ class HandsTest(unittest.TestCase):
     def test_in_maintenance(self):
         state = self.harness.teach()
         self.assertTrue(state["procedure"]["passed"], state["procedure"]["rows"])
+
+    def test_the_plate_of_the_experiment(self):
+        """Experiment 3 gets the push plate with the sand and its weight, the next group the perforated one again."""
+        harness, sensor = self.harness, self.harness.sensor
+        self.assertIsNone(sensor.sand)
+        harness.post("/api/session", {"students": ["2026101"], "experiment": "e3"})
+        self.assertTrue(wait(lambda: sensor.sand is not None, 5))
+        self.assertEqual(sensor.sand.place, harness.desk.place)
+        for path, body in (("quiz", {"answers": QUIZ}), ("condition", {"cases": PAIR}), ("theory", {}), ("simulation", {})):
+            harness.post(f"/api/e3/{path}", body)
+        harness.wait_state(lambda state: (state["simulation"] or {}).get("state") == "done" and not state["busy"], 30)
+        harness.post("/api/step", {"step": "real"})
+        harness.post("/api/e3/real/prepare")
+        harness.move("/api/e3/real/arm", {"phase": "start"})
+        self.hangs()
+        harness.read("/api/e3/reading", {})
+        self.hangs((1000, (0, 0)))
+        state = harness.read("/api/e3/reading", {})
+        self.assertTrue(state["measure"]["cases"][PAIR[0]]["checked"], state["measure"]["cases"][PAIR[0]]["check"])
+        self.hangs()
+        harness.post("/api/session", {"students": ["2026102"], "experiment": "e1"})
+        self.assertTrue(wait(lambda: sensor.sand is None, 5))
 
 
 class DemoTest(unittest.TestCase):

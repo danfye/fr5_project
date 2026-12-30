@@ -1,5 +1,6 @@
-// Maintenance mode (spec §9), for the teacher: 参数设置 (station.toml), 传感器标定 (maintenance_sensor.js) and 诊断. The steps are
-// hidden and an amber bar marks the mode; leaving it reloads the station file on the backend.
+// Maintenance mode (spec §9), for the teacher: 参数设置 (station.toml, with the place of the sand box read off the arm),
+// 传感器标定 (maintenance_sensor.js) and 诊断. The steps are hidden and an amber bar marks the mode; leaving it reloads the
+// station file on the backend.
 
 import { h, clear, button, busy, banner, chip, parseNumber, table, toast, section } from "./ui.js";
 import * as link from "./link.js";
@@ -11,6 +12,7 @@ const GROUPS = [
   { prefix: "motion.", title: "运动与停止" },
   { prefix: "ft_sensor.", title: "六维力传感器" },
   { prefix: "statics.", title: "砝码与重力加速度" },
+  { prefix: "dynamics.", title: "推板、沙与沙箱" },
   { prefix: "station.", title: "实验室" },
   { prefix: "server.", title: "软件" },
 ];
@@ -86,10 +88,11 @@ export class MaintenanceView {
   }
 
   // ------------------------------------------------------------------ 参数设置
-  async renderStation(shell, data) {
+  /** `values`: what is in the fields and not saved yet. */
+  async renderStation(shell, data, values = {}) {
     data = data || (await link.get("/api/maintenance/station"));
     this.station = data;
-    this.values = { ...(data.values || {}) };
+    this.values = { ...(data.values || {}), ...values };
 
     this.testOut = h("div");
     const test = button("测试连接", { kind: "secondary" });
@@ -114,7 +117,48 @@ export class MaintenanceView {
     shell.append(this.testOut);
     for (const group of GROUPS) {
       const fields = (data.fields || []).filter((f) => f.key.startsWith(group.prefix));
-      if (fields.length) shell.append(section(group.title, {}, h("div.mfields", fields.map((f) => this.fieldNode(f)))));
+      if (!fields.length) continue;
+      const push = group.prefix === "dynamics.";
+      const found = push ? h("div.mpush") : null;
+      const taught = push ? button("由推板的位置得到", { kind: "secondary" }) : null;
+      taught?.addEventListener("click", () => busy(taught, () => this.takePlace(shell)));
+      shell.append(section(group.title, {}, h("div.mfields", fields.map((f) => this.fieldNode(f))),
+        push ? h("div.mplace", taught, h("p.note", "把推板移到推沙的起点：板面竖直，前表面朝推进方向，板尖刚好接触沙面。起点、沙面高度和推进方向由机械臂的位置算出，保存后生效。")) : null, found));
+      if (push) this.showPush(found, values);
+    }
+  }
+
+  // ------------------------------------------------------------------ 推板、沙与沙箱
+  /** The place of the box from where the arm holds the plate now, into the fields. */
+  async takePlace(shell) {
+    try {
+      const { values, blocked } = await link.post("/api/maintenance/dynamics/place", {});
+      this.blocked = blocked;
+      const page = this.root.scrollTop;
+      await this.renderStation(shell, this.station, { ...this.values, ...values });
+      this.root.scrollTop = page;
+      toast("ok", "已填入，检查后请保存");
+    } catch (error) {
+      toast("warn", error.message, { title: "没有得到位置" });
+    }
+  }
+
+  /** Whether the arm reaches every push where the box stands, and which simulated results there are. */
+  async showPush(node, unsaved) {
+    const about = (name) => name.replace(/^d(\d+)_a(\d+)_v(\d+)$/, "深 $1\u00a0mm、倾角 $2°、$3\u00a0mm/s");
+    try {
+      const { library, blocked: saved } = await link.get("/api/maintenance/dynamics");
+      const blocked = Object.keys(unsaved).length ? this.blocked || [] : saved;
+      const reach = blocked.length ? [chip("warn", `${blocked.length} 个工况不能做`), blocked.map((item) => `${about(item.key)}：${item.message}`).join("；")]
+        : [chip("ok", "正常"), "8 个工况的推沙路径都能走完"];
+      const missing = library.missing || [];
+      const results = library.text ? [chip("warn", "读不出"), library.text]
+        : [missing.length ? chip("warn", `缺 ${missing.length} 个工况`) : library.fits ? chip("ok", "正常") : chip("warn", "沙的参数不同"),
+          [missing.length ? `缺少：${missing.map(about).join("；")}。` : "8 个工况都有。",
+            library.fits ? "计算所用的沙与已保存的参数一致。" : `计算所用的沙：γ = ${library.sand.unit_weight_kn_m3} kN/m³，φ = ${library.sand.friction_deg}°，δ = ${library.sand.wall_friction_deg}°，与已保存的参数不同，学生只能比较趋势。`].join("")];
+      clear(node).append(table(["项目", "结果", "说明"], [["沙箱的位置", reach[0], h("span.cell-wrap", reach[1])], ["仿真结果", results[0], h("span.cell-wrap", results[1])]]));
+    } catch (error) {
+      clear(node).append(banner("warn", "读取失败", error.message));
     }
   }
 
@@ -131,14 +175,17 @@ export class MaintenanceView {
       return h("label.field", h("span.field-label", f.label), h("span.switch-row", input, h("span", "启用")), hintNode);
     }
     const input = h("input.input", { type: "text", value: value ?? "", inputmode: f.type === "number" ? "decimal" : undefined, spellcheck: "false", autocomplete: "off" });
-    input.addEventListener("input", () => {
-      this.values[f.key] = f.type === "number" ? (input.value.trim() === "" ? null : parseNumber(input.value)) : input.value;
-      const v = this.values[f.key];
-      const bad = f.type === "number" && (v === null || Number.isNaN(v) || (f.min != null && v < f.min) || (f.max != null && v > f.max));
-      input.closest(".field").classList.toggle("is-invalid", bad);
-    });
-    return h("label.field", h("span.field-label", f.label),
+    const field = h("label.field", h("span.field-label", f.label),
       h("div.input-box", input, f.unit ? h("span.input-unit", f.unit) : null), hintNode);
+    /** What is no number stays as it was typed, for the teacher to correct. */
+    const take = () => {
+      const v = f.type === "number" ? parseNumber(input.value) : 0;
+      this.values[f.key] = f.type !== "number" || Number.isNaN(v) ? input.value : v;
+      field.classList.toggle("is-invalid", Number.isNaN(v) || (f.type === "number" && ((f.min != null && v < f.min) || (f.max != null && v > f.max))));
+    };
+    input.addEventListener("input", take);
+    if (f.type === "number" && typeof value === "string") take();
+    return field;
   }
 
   showTest(result) {

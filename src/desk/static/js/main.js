@@ -12,6 +12,7 @@ import { chartIds, chartSeries } from "./charts.js";
 import { route } from "./step_view.js";
 import { KINEMATICS_VIEWS } from "./exp_kinematics.js";
 import { STATICS_VIEWS } from "./exp_statics.js";
+import { DYNAMICS_VIEWS } from "./exp_dynamics.js";
 import { CompareView } from "./compare.js";
 import { ReportView } from "./report.js";
 import { MaintenanceView } from "./maintenance.js";
@@ -19,10 +20,11 @@ import { MaintenanceView } from "./maintenance.js";
 const VIEWS = {
   e1: { ...STATICS_VIEWS, report: ReportView },
   e2: { ...KINEMATICS_VIEWS, compare: CompareView, report: ReportView },
+  e3: { ...DYNAMICS_VIEWS, report: ReportView },
 };
 const ARM_STEPS = ["calibration", "real"];
-/** How the plate of experiment 1 sits on the arm, as a snapshot and the scene give it. */
-const placement = (plate) => JSON.stringify([plate?.psi0_deg, plate?.thickness_mm]);
+/** Which plate is on the arm, how it sits there and where the sand box stands, as a snapshot and the scene give it. */
+const placement = (plate) => JSON.stringify([plate?.kind, plate?.psi0_deg, plate?.thickness_mm, plate?.box?.start_mm, plate?.box?.push_deg]);
 
 // Test hooks (contract §10).
 const hooks = {
@@ -233,15 +235,21 @@ class App {
     this.maybePromptSession();
   }
 
-  /** The teacher calibrated the sensor or changed its thickness: the plate sits differently on the arm. */
+  /** Another experiment with another plate, or the teacher calibrated the sensor or moved the sand box. */
   async placePlate(plate) {
     if (!this.placed || placement(plate) === this.placed) return;
-    this.placed = placement(plate);
+    const wanted = this.placed = placement(plate);
     try {
-      this.scene.placePlate((await link.get("/api/scene")).plate);
+      const scene = await link.get("/api/scene");
+      if (this.placed !== wanted) return;         // it has changed again meanwhile
+      this.scene.placePlate(scene);
     } catch (error) {
+      this.placed = "unknown";                    // the next snapshot tries again
       console.error(error);
+      return;
     }
+    // A step mounted before drew nothing on the plate that was not there yet.
+    this.view?.onPlate?.();
   }
 
   renderStatus() {
@@ -378,11 +386,13 @@ class App {
   series(kind) {
     const s = this.snapshot || {};
     const fp = s.condition?.fingerprint || "";
+    const pushes = Object.values(s.measure?.cases || {}).map((item) => (item.runs || []).map((run) => run.state));
     const versions = {
       condition: [fp],
-      theory: [fp, !!s.theory?.done],
-      simulation: [fp, s.simulation?.state, s.simulation?.elapsed_s],
-      compare: [fp, s.compare?.run, (s.real?.runs || []).length],
+      theory: [fp, s.theory?.done ?? !!s.theory],
+      simulation: [fp, s.simulation?.state, s.simulation?.elapsed_s, s.simulation?.place],
+      measure: [fp, pushes],
+      compare: [fp, s.compare?.run, (s.real?.runs || []).length, pushes],
     };
     const key = `${kind}|${JSON.stringify(versions[kind] || [])}`;
     if (!this.seriesCache.has(key)) {

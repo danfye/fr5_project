@@ -1,9 +1,10 @@
-"""A force sensor with a perforated plate and weights, for the virtual controller.
+"""A force sensor with the perforated plate and weights, or the push plate and sand, for the virtual controller.
 
 What the raw channel shows is computed from the pose of the arm (the weight of the plate), the weights hung
 on it, a zero, scale errors and the resolution of the real channel (0.1 N, 0.01 N·m). Weights swing for a
 moment after they are hung. ``FRAME`` says how the raw axes relate to the sensor frame S, which the teacher's
-calibration has to find out.
+calibration has to find out. The sand pushes back with a quarter more than the theory, a little differently
+every time the plate comes down into it.
 """
 
 import math
@@ -17,6 +18,8 @@ import numpy as np
 
 from _support import REPO_ROOT
 from fr5lab import ft
+from fr5lab.experiments.dynamics import arm_path, hand
+from fr5lab.experiments.dynamics.presets import CASES
 from fr5lab.experiments.statics import theory
 from fr5lab.model import forward_kinematics
 
@@ -28,6 +31,38 @@ ZERO = np.array([1.3, -0.7, 2.4, 0.03, -0.05, 0.01])
 SCALE = np.array([1.0, 1.0, 1.004, 1.008, 0.996, 1.0])
 STEP = np.array([ft.FORCE_STEP_N] * 3 + [ft.MOMENT_STEP_NM] * 3)
 SWING_N, SWING_HZ, SWING_FADES_S = 0.6, 1.4, 0.35
+# The push plate: its mass and centroid, where the cord of a weight leaves its hole (station dynamics.hole_mm), the sand.
+PUSH_KG, PUSH_CENTROID_MM, PUSH_HANGS_MM = CASES["d50_a90_v30"].plate.mass, (-6.0, 0.4, 92.0), (-5.0, 0.0, 100.0)
+SAND_FACTOR, SAND_SPREAD, STARTS_WITHIN_MM = 1.25, 0.03, 4.0
+STROKES_M = np.linspace(0.0, 0.1, 51)
+
+
+class VirtualSand:
+    """What the sand does to the push plate while the arm goes through one of the pushes."""
+
+    def __init__(self, place, seed=1):
+        self.place, self._random = place, random.Random(seed)
+        by_depth = {(case.depth, case.rake_deg): case for case in CASES.values()}
+        self._cases = {rake: by_depth[0.05, rake] for rake in (90.0, 60.0)}
+        self._curves = {key: hand.curves(case, STROKES_M) for key, case in by_depth.items()}
+        self._factor = None
+
+    def wrench(self, q):
+        """In S; zeros while the plate is out of the sand."""
+        errors = {rake: arm_path.lean_error_deg(case, self.place, q) for rake, case in self._cases.items()}
+        rake = min(errors, key=errors.get)
+        x, _, z = arm_path.tips(self._cases[rake], self.place, q)[0]
+        if z >= 0.0 or errors[rake] > 5.0:
+            self._factor = None
+            return np.zeros(6)
+        if self._factor is None:
+            self._factor = SAND_FACTOR * self._random.gauss(1.0, SAND_SPREAD)
+        depth = 0.03 if -z < 0.04 else 0.05
+        share = self._factor * min(1.0, (-z / depth) ** 2) * min(1.0, max(0.0, 1e3 * x) / STARTS_WITHIN_MM)
+        horizontal, vertical, moment = (share * float(np.interp(x, STROKES_M, self._curves[depth, rake][key])) for key in "HVM")
+        lean = math.radians(rake)
+        return np.array([vertical * math.cos(lean) - horizontal * math.sin(lean), 0.0,
+                         -horizontal * math.cos(lean) - vertical * math.sin(lean), 0.0, -moment, 0.0])
 
 
 def rpy_deg(rotation):
@@ -42,10 +77,17 @@ class VirtualSensor:
         self.active, self.hook_g, self.swing_s = 1, hook_g, swing_s
         self.zero, self.scale = ZERO.copy(), SCALE.copy()
         self.config = [24, 0, 0, 0]
-        self.plate_kg = PLATE_KG
+        self.mount_perforated_plate()
         self._random, self._lock = random.Random(seed), threading.Lock()
         self._loads, self._hung_at, self._seat = (), time.monotonic() - 60.0, np.zeros(6)
         self._read_at = datetime.min
+
+    def mount_perforated_plate(self):
+        self.plate_kg, self.centroid_mm, self.hangs_mm, self.sand = PLATE_KG, CENTROID_MM, (0.0, 0.0, 30.0), None
+
+    def mount_push_plate(self, place):
+        """The push plate in place of the perforated one, with the sand box at ``place``."""
+        self.plate_kg, self.centroid_mm, self.hangs_mm, self.sand = PUSH_KG, PUSH_CENTROID_MM, PUSH_HANGS_MM, VirtualSand(place)
 
     def hang(self, *loads):
         """``(grams, (x, y))`` each; nothing takes every weight off."""
@@ -62,11 +104,13 @@ class VirtualSensor:
     def wrench(self, q):
         """The undisturbed action on the sensor in S, with zero and plate."""
         pull = ft.gravity_in_sensor(q, FRAME.psi0_deg, ft.GRAVITY_M_S2)
-        total = np.concatenate([self.plate_kg * pull, np.cross(np.array(CENTROID_MM) / 1000.0, self.plate_kg * pull)])
+        total = np.concatenate([self.plate_kg * pull, np.cross(np.array(self.centroid_mm) / 1000.0, self.plate_kg * pull)])
+        if self.sand is not None:
+            total += self.sand.wrench(q)
         with self._lock:
             for load in self._loads:
                 force = load.mass_kg * pull
-                total += np.concatenate([force, np.cross(np.array([load.x_mm, load.y_mm, 30.0]) / 1000.0, force)])
+                total += np.concatenate([force, np.cross((np.array([load.x_mm, load.y_mm, 0.0]) + self.hangs_mm) / 1000.0, force)])
             seat = self._seat if self._loads else 0.0
         return total * self.scale + self.zero + seat
 
@@ -94,11 +138,11 @@ class VirtualSensor:
                        self._read_at.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3])
 
 
-def taught(station, sensor):
-    """The teacher's procedure with every reading of ``sensor`` in it."""
+def taught(station, sensor, attachment=None):
+    """The teacher's procedure with every reading of ``sensor`` in it, for the plate that is mounted on it."""
     from fr5desk import calibration
 
-    procedure = calibration.Procedure(station, "test", sensor.config)
+    procedure = calibration.Procedure(station, "test", sensor.config, attachment=attachment or calibration.HOLES)
     for key in calibration.KEYS:
         loads = [(calibration.SIGN_G, (0, 0))] if key == calibration.SIGN_KEY else []
         procedure.add(key, sensor.still_reading(procedure.pose_of(key).q_deg, *loads))

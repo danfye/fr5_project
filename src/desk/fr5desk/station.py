@@ -19,8 +19,13 @@ from typing import Dict, List, Optional, Tuple
 
 from fr5desk import config
 from fr5lab import ft
+from fr5lab.experiments.dynamics.arm_path import DEFAULT_PLACE as _PLACE
+from fr5lab.experiments.dynamics.presets import Sand
 from fr5lab.experiments.statics.presets import WEIGHTS_G
 from fr5lab.robot import config as robot_config
+
+
+_SAND = Sand()
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,22 @@ FIELDS: Tuple[Field, ...] = (
     Field("statics.weights_g", "砝码", "text", ", ".join(map(str, WEIGHTS_G)), "g", help="每个砝码的标称质量，用逗号隔开"),
     Field("statics.hook_mass_g", "一个挂钩的质量", "number", 0, "g", minimum=0, maximum=200),
     Field("statics.g_m_s2", "重力加速度", "number", ft.GRAVITY_M_S2, "m/s²", minimum=9.7, maximum=9.9),
+    Field("dynamics.sand_measured", "沙的参数已经测量", "bool", False, help="没有测量时用假设值，结果只能看趋势"),
+    Field("dynamics.unit_weight_kn_m3", "沙的重度 γ", "number", _SAND.unit_weight / 1e3, "kN/m³", minimum=10, maximum=22),
+    Field("dynamics.friction_deg", "沙的内摩擦角 φ", "number", _SAND.friction_deg, "°", minimum=20, maximum=50),
+    Field("dynamics.wall_friction_deg", "推板与沙的摩擦角 δ", "number", _SAND.wall_friction_deg, "°", minimum=2, maximum=40),
+    Field("dynamics.start_x_mm", "推沙起点 x", "number", _PLACE.start_mm[0], "mm", minimum=-950, maximum=950,
+          help="机械臂基坐标系；用「由推板的位置得到」量取"),
+    Field("dynamics.start_y_mm", "推沙起点 y", "number", _PLACE.start_mm[1], "mm", minimum=-950, maximum=950),
+    Field("dynamics.sand_level_mm", "沙面高度", "number", _PLACE.start_mm[2], "mm", minimum=-500, maximum=600,
+          help="从机械臂底座的安装面算起"),
+    Field("dynamics.push_deg", "推进方向", "number", _PLACE.push_deg, "°", minimum=-180, maximum=180,
+          help="从基坐标系的 x 轴转向 y 轴的角度"),
+    Field("dynamics.hole_mm", "推板的挂孔到传感器下端面的距离", "number", 100, "mm", minimum=20, maximum=155,
+          help="自检时挂 1 kg 砝码的孔；细绳从板的背面垂到板尖以下，砝码不能碰到沙"),
+    Field("dynamics.force_limit_n", "推沙时允许的最大力", "number", 50, "N", minimum=5, maximum=120,
+          help="超过时机械臂自动停止"),
+    Field("dynamics.library", "仿真结果的文件夹", "text", "", help="留空时使用软件自带的结果"),
     Field("server.control_port", "软件端口", "number", config.DEFAULT_CONTROL_PORT, minimum=1024, maximum=65535),
 )
 FIELD_BY_KEY = {item.key: item for item in FIELDS}

@@ -1,10 +1,10 @@
-"""The desktop software without a robot: a simulated arm, force sensor and weights (a tool, not a unit test).
+"""The desktop software without a robot: a simulated arm, force sensor, weights and sand (a tool, not a unit test).
 
     scripts/start_desk_demo.sh [--size 1920x1080]
 
 Everything is the software itself; only the controller behind it is tests/_virtual_controller.py with the sensor
-of tests/_virtual_sensor.py. The weights the page asks for hang by themselves. Window and reports say that the
-data are not measured. Sessions, settings and the calibration are in work/desk_demo, apart from the real ones,
+of tests/_virtual_sensor.py. The plate of the open experiment is on the sensor and the weights the page asks for
+hang by themselves. Window and reports say that the data are not measured. Sessions, settings and the calibration are in work/desk_demo, apart from the real ones,
 and marked as a demo's; the address of the controller is forced to this computer, so a demo never reaches a
 real arm.
 """
@@ -23,12 +23,13 @@ from _support import REPO_ROOT
 from _virtual_controller import CommandServer, VirtualArm, VirtualController
 from _virtual_sensor import VirtualSensor, taught
 
-from fr5desk import calibration, config, station as station_module
+from fr5desk import calibration, config, pushing, station as station_module
+from fr5lab.experiments.dynamics.arm_path import Place
 
 WORK = REPO_ROOT / "work" / "desk_demo"
 MARK = "demo.txt"       # in a work directory that is a demo's
 HOST = "127.0.0.1"
-START = [6.545, -59.43, 35.74, -67.68, -85.87, -136.24]       # near the measuring pose and the starts of experiment 2
+START = [6.545, -59.43, 35.74, -67.68, -85.87, -136.24]       # near the measuring pose and the starts of the experiments
 STATION = """[station]
 id = "demo"
 
@@ -45,6 +46,10 @@ def wanted_loads(snapshot):
         return ()
     if snapshot["procedure"] is not None:
         return ((calibration.SIGN_G, (0, 0)),) if snapshot["procedure"]["next"] == calibration.SIGN_KEY else ()
+    if snapshot["experiment"] == "e3":
+        measure = snapshot["measure"]
+        key = (sensor["reading"] or {}).get("key") or (measure and measure["cases"][measure["active"]]["stage"])
+        return ((measure["check"]["grams"], (0, 0)),) if measure and key == "check" else ()
     part = snapshot["calibration"] if snapshot["current_step"] == "calibration" else snapshot["measure"]
     key = (sensor["reading"] or {}).get("key") or part["next"]      # a reading taken again is not the next one
     loads = next((step["loads"] for step in part["steps"] if step["key"] == key), ())
@@ -52,19 +57,32 @@ def wanted_loads(snapshot):
 
 
 class Hands(threading.Thread):
-    """Hangs on the virtual plate what the page asks for."""
+    """Screws on the plate the open experiment needs and hangs what the page asks for."""
 
     def __init__(self, sensor, url):
         super().__init__(name="demo-hands", daemon=True)
         self.sensor, self.url = sensor, url
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))     # this computer, never a proxy
-        self.done, self._hung = threading.Event(), ()
+        self.done, self._hung, self._mounted = threading.Event(), (), None
+
+    def mount(self, plate):
+        """``plate`` of a snapshot; the box stands where the software has it."""
+        if plate == self._mounted:
+            return
+        self._mounted = plate
+        if plate["kind"] == calibration.PUSH.key:
+            box = plate["box"]
+            self.sensor.mount_push_plate(Place(tuple(box["start_mm"]), box["push_deg"], plate["psi0_deg"], plate["thickness_mm"]))
+        else:
+            self.sensor.mount_perforated_plate()
 
     def run(self):
         while not self.done.wait(0.2):
             try:
                 with self._opener.open(self.url, timeout=2) as response:
-                    loads = wanted_loads(json.load(response))
+                    snapshot = json.load(response)
+                self.mount(snapshot["plate"])
+                loads = wanted_loads(snapshot)
             except (OSError, ValueError):       # not up yet, or closing
                 continue
             if loads != self._hung:
@@ -79,18 +97,24 @@ def free_port():
 
 
 def prepare(work, sensor):
-    """Settings and a calibration of the virtual sensor in ``work``; the path of the settings."""
+    """Settings and a calibration of the virtual sensor with either plate in ``work``; the path of the settings."""
     work.mkdir(parents=True, exist_ok=True)
     (work / MARK).write_text("Simulated arm and sensor; nothing here was measured.\n", encoding="utf-8")
-    station_path, calibrations = work / "station.toml", work / "calibration"
+    station_path = work / "station.toml"
     if not station_path.exists():
         station_path.write_text(STATION, encoding="utf-8")
-    try:
-        ready = calibration.current(calibrations) is not None
-    except ValueError:          # of an earlier version
-        ready = False
-    if not ready:
-        taught(station_module.load(station_path), sensor).store(calibrations)
+    station = station_module.load(station_path)
+    for plate in (calibration.PUSH, calibration.HOLES):
+        try:
+            ready = calibration.current(work / plate.folder) is not None
+        except ValueError:          # of an earlier version
+            ready = False
+        if ready:
+            continue
+        if plate is calibration.PUSH:
+            sensor.mount_push_plate(pushing.place_of(station, None))
+        taught(station, sensor, plate).store(work / plate.folder)
+        sensor.mount_perforated_plate()
     return station_path
 
 

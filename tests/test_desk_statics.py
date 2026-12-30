@@ -462,8 +462,8 @@ class StaticsGateTest(unittest.TestCase):
         self.assertEqual(self.states(sensor_checked=True)["real"], ("available", ""))      # the rest may come later
 
     def test_without_a_calibration_of_the_teacher(self):
-        found = self.states(sensor_problem=calibration.MISSING, sensor_checked=True)
-        self.assertEqual((found["calibration"], found["real"]), (("locked", calibration.MISSING),) * 2)
+        found = self.states(sensor_problem=calibration.HOLES.missing, sensor_checked=True)
+        self.assertEqual((found["calibration"], found["real"]), (("locked", calibration.HOLES.missing),) * 2)
 
     def test_after_the_simulation_only(self):
         self.assertEqual(self.states(simulation_done=False)["calibration"], ("locked", "请先完成仿真"))

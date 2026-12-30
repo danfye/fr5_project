@@ -6,7 +6,7 @@ import { h, num } from "./ui.js";
 const NS = "http://www.w3.org/2000/svg";
 const MARGIN = 24;          // mm around the plate, for the axes and their numbers
 
-function s(tag, attrs = {}, ...children) {
+export function s(tag, attrs = {}, ...children) {
   const node = document.createElementNS(NS, tag);
   for (const [key, value] of Object.entries(attrs)) if (value != null) node.setAttribute(key, value);
   node.append(...children);
@@ -97,7 +97,7 @@ export function planView({ form, loads = [], wanted = [], picks = [], centre = n
 }
 
 /** An italic letter with an upright index, as the formulas set it. */
-function symbol(x, y, letter, index, cls) {
+export function symbol(x, y, letter, index, cls) {
   const node = s("text", { x, y, class: `plan-symbol ${cls}` }, letter);
   if (index) node.append(s("tspan", { dy: 2.4, class: "plan-index" }, index));
   return node;

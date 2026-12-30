@@ -697,10 +697,7 @@ def _refuse_forgotten(session: Session, taken: Mapping[str, object]) -> None:
 def load_now(session: Session, calibration: Calibration, live: Mapping[str, np.ndarray], gravity: float) -> Optional[np.ndarray]:
     """The load on the plate from the live raw channel, in any pose; None before the first unloaded reading."""
     zero = last_zero(session, calibration.origin)
-    if zero is None:
-        return None
-    unloaded = np.asarray(zero["wrench"]) + calibration.fit.weight(live["q_deg"], gravity) - calibration.fit.weight(zero["q_deg"], gravity)
-    return calibration.wrench(live["raw"]) - unloaded
+    return None if zero is None else calibration.load(live, zero, gravity)
 
 
 # --- step 8: comparison ----------------------------------------------------------------------------

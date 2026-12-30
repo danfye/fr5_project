@@ -223,6 +223,7 @@ class RunRecord:
     send_times: List[float] = field(default_factory=list)
     started_at: str = ""
     servo_stalls: List[Tuple[int, float]] = field(default_factory=list)
+    moved: bool = False                               # a motion command went out, or may have
 
 
 @dataclass
@@ -236,6 +237,7 @@ class _Job:
     travel_range_deg: Tuple[Tuple[float, float], ...]       # the joint angles this job may use
     arrive_within_deg: float                                # of the target, in every joint: the arm is there
     may_move: Optional[Callable[[Sequence[float]], Optional[str]]] = None
+    watch: Optional[Callable[[object], Optional[str]]] = None       # looks at every frame of the trajectory phase
     start_pose: Optional[List[float]] = None     # MoveJ target in Cartesian space, asked for while arming
     moved: bool = False
     thread: Optional[threading.Thread] = None
@@ -739,8 +741,8 @@ class Motion:
         return [int(value) for value in values or []]
 
     def take_live(self) -> dict:
-        """20004 samples of the current or last motion not taken yet: t (s, controller clock), q, q̇."""
-        empty = {"t": [], "q_deg": [], "qd_deg_s": []}
+        """20004 samples of the current or last motion not taken yet: t (s, controller clock), q, q̇, raw force channel."""
+        empty = {"t": [], "q_deg": [], "qd_deg_s": [], "ft_raw": []}
         with self._lock:
             reader, start, end = self._reader, self._live_next, self._live_end
         if reader is None or start is None:
@@ -765,6 +767,7 @@ class Motion:
             "t": [round((frame.controller_time - t0).total_seconds(), 3) for frame in frames],
             "q_deg": [frame.value("jt_cur_pos") for frame in frames],
             "qd_deg_s": [frame.value("actual_qd") for frame in frames],
+            "ft_raw": [frame.value("ft_sensor_raw_data") for frame in frames],
         }
 
     # Arming and the run button ------------------------------------------------------
@@ -773,7 +776,8 @@ class Motion:
             on_finished: Callable[[RunRecord], None], epoch: Optional[int] = None,
             travel_range_deg: Optional[Tuple[Tuple[float, float], ...]] = None,
             arrive_within_deg: float = robot_config.START_POSE_TOLERANCE_DEG,
-            may_move: Optional[Callable[[Sequence[float]], Optional[str]]] = None) -> None:
+            may_move: Optional[Callable[[Sequence[float]], Optional[str]]] = None,
+            watch: Optional[Callable[[object], Optional[str]]] = None) -> None:
         """Check everything, plan the stop ramps and wait (on the motion thread) for a new press.
 
         ``on_finished(RunRecord)`` is called on the motion thread once the job has moved the arm
@@ -784,7 +788,8 @@ class Motion:
 
         For the start phase: the arm is at the target once every joint is ``arrive_within_deg`` close.
         ``may_move(joint angles)`` runs on the motion thread after each press, before the arm moves; the
-        reason it returns ends the job.
+        reason it returns ends the job. ``watch(frame)`` is asked before every point of a trajectory, with the
+        newest frame; the reason it returns stops the arm like a release.
         """
         if phase not in ("start", "trajectory"):
             raise MotionError(f"未知的运动阶段 {phase}")
@@ -836,7 +841,7 @@ class Motion:
                 raise MotionError(NOT_AT_REST)
             job = _Job(phase, trajectory, Path(run_dir) if run_dir is not None else None, on_finished, ramps,
                        presses_seen=self._presses, travel_range_deg=travel, arrive_within_deg=arrive_within_deg,
-                       may_move=may_move, start_pose=start_pose)
+                       may_move=may_move, watch=watch, start_pose=start_pose)
             job.thread = threading.Thread(target=self._run_job, args=(job,), name=f"fr5desk-motion-{phase}",
                                           daemon=True)
             self._job, self._abort_reason, self._last_thread = job, None, job.thread
@@ -1196,7 +1201,19 @@ class Motion:
         faults = _motion_faults(frame.pkg)
         if faults:
             return "控制器报告：" + "；".join(faults), None
-        return None, None
+        return self._watched(frame), None
+
+    def _watched(self, frame) -> Optional[str]:
+        """What the trajectory under way was told to look out for; not being able to look is a reason too."""
+        with self._lock:
+            watch = self._job.watch if self._job is not None and self._phase == "running" else None
+        if watch is None:
+            return None
+        try:
+            return watch(frame)
+        except Exception:
+            log.exception("检查运行条件时出错")
+            return "不能检查运行条件"
 
     def _wait_for_press(self, job: _Job) -> bool:
         """Block until a press newer than the last one the job used; False once the job is aborted."""
@@ -1227,6 +1244,7 @@ class Motion:
             record = self._run_start(job) if job.phase == "start" else self._run_trajectory(job)
         except Exception as exc:  # the thread must not die silently with the arm possibly moving
             log.exception("运动线程异常")
+            reason, stopped = f"运动线程异常：{type(exc).__name__}: {exc}", None
             if job.moved:
                 with self._lock:
                     commanded, stop = self._commanded, self._stop
@@ -1238,8 +1256,8 @@ class Motion:
                     except Exception:
                         log.exception("停止机械臂时出错")
                         time.sleep(STOP_RESEND_S)
-                record = RunRecord(job.phase, "failed", f"运动线程异常：{type(exc).__name__}: {exc}", job.run_dir,
-                                   {"reason": "运动线程异常", "phase": job.phase, "k": None, **stop.record()})
+                stopped = {"reason": "运动线程异常", "phase": job.phase, "k": None, **stop.record()}
+            record = RunRecord(job.phase, "failed", reason, job.run_dir, stopped, moved=job.moved)
         finally:
             with self._lock:
                 if self._job is job:
@@ -1416,6 +1434,14 @@ class Motion:
         if not self._wait_for_press(job):
             return None
         arm, reader = self._arm, self._reader
+        if job.may_move is not None:
+            try:
+                problem = job.may_move(robot_arm.latest_frame(reader).value("jt_cur_pos"))
+            except Exception as error:      # the arm has not moved, and does not
+                log.exception("检查能否运动时出错")
+                problem = str(error)
+            if problem:
+                return RunRecord("trajectory", "failed", problem)
         q_deg = job.trajectory.q_deg
         started_at = _wall()
         record_start = self._begin_live()
@@ -1481,7 +1507,7 @@ class Motion:
                                                 stopped, stop)
             stop_record["ramp_error"] = ramp_error
         record = RunRecord("trajectory", outcome, reason, job.run_dir, stop_record, frames,
-                           origin[0] if origin else None, send_times, started_at, stalls)
+                           origin[0] if origin else None, send_times, started_at, stalls, job.moved)
         try:
             self._write_run_files(job, record)
         except OSError as exc:

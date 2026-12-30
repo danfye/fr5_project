@@ -20,6 +20,7 @@ if RobotStatePkg is None or importlib.util.find_spec("aiohttp") is None:
 
 from _statics_harness import StaticsHarness, show, wait
 from _virtual_sensor import FRAME, PLATE_KG, SCALE
+from fr5desk.calibration import HOLES
 from fr5lab.experiments.statics.presets import MEASURE_POSE_DEG
 
 
@@ -82,8 +83,9 @@ class StudentsTest(StaticsFlowCase):
         harness.post("/api/maintenance/calibration/accept", {"session": found["session"]})
         overview = harness.get("/api/maintenance/calibration")
         self.assertTrue(overview["students"][0]["used"])
-        self.assertTrue(overview["current"]["corrected"])
-        self.assertAlmostEqual(overview["current"]["scale"]["mx"], SCALE[3], delta=0.004)
+        holes, push = overview["plates"]
+        self.assertEqual((holes["key"], holes["current"]["corrected"], push["key"], push["current"]), ("holes", True, "push", None))
+        self.assertAlmostEqual(holes["current"]["scale"]["mx"], SCALE[3], delta=0.004)
         harness.post("/api/maintenance/exit")
         self.assertEqual(harness.desk.calibration.origin, found["teacher"])
 
@@ -301,19 +303,19 @@ class WithoutCalibrationTest(StaticsFlowCase):
         self.assertEqual(self.step(state, "calibration"), ("locked", "请先完成：仿真"))
         state = harness.walk_on("calibration")
         self.assertEqual(self.step(state, "calibration")[0], "active")
-        stored = json.loads(next(harness.desk.calibrations_root.glob("*/calibration.json")).read_text(encoding="utf-8"))
+        stored = json.loads(next(harness.desk.calibration_root(HOLES).glob("*/calibration.json")).read_text(encoding="utf-8"))
         self.assertEqual(len(stored["readings"]), 11)
 
     def test_a_calibration_file_that_cannot_be_read(self):
         harness = self.harness
         harness.install_calibration()
-        path = next(harness.desk.calibrations_root.glob("*/calibration.json"))
+        path = next(harness.desk.calibration_root(HOLES).glob("*/calibration.json"))
         path.write_text("{", encoding="utf-8")
         with self.assertLogs("fr5desk", "WARNING"):
             harness.desk.use_calibration()
         harness.walk("simulation")
         self.assertEqual(self.step(harness._simulation(), "calibration"), ("locked", "传感器的标定文件不能用，请联系教师"))
-        self.assertIn("读不出来", harness.get("/api/maintenance/calibration")["error"])
+        self.assertIn("读不出来", harness.get("/api/maintenance/calibration")["plates"][0]["error"])
 
 
 if __name__ == "__main__":

@@ -237,7 +237,8 @@ function baseAxis(label, extra = {}) {
  * lineChart(id, container, {x, series:[{label, values, style, color, unit}], yLabel,
  *   xLabel, log, thresholds:[{value, kind:"meas"|"sim", label}], sync, markers,
  *   marks:[index…] (numbered points on the first curve), onPick(t), empty,
- *   xUnit (not time: the cursor shows this unit, and the points at both ends get room)})
+ *   xUnit (not time: the cursor shows this unit, and the points at both ends get room), xName (its symbol),
+ *   band: {from, to, label} (a stretch of the x axis with a grey ground)})
  * A series with `pointsOnly` is drawn as its markers alone.
  */
 export function lineChart(id, container, opts) {
@@ -357,7 +358,7 @@ export function lineChart(id, container, opts) {
     },
     focus: { alpha: 0.35 },
     hooks: {
-      drawClear: [scaleDashes],
+      drawClear: [scaleDashes, (u) => drawBand(u, opts.band)],
       draw: [(u) => drawOverlay(u, handle, thresholds)],
       setCursor: [(u) => updateLegendValues(u, handle)],
     },
@@ -399,6 +400,22 @@ export function lineChart(id, container, opts) {
     plot.setScale("x", { min: x[0], max: x[x.length - 1] });
   });
   return handle;
+}
+
+function drawBand(u, band) {
+  if (!band) return;
+  const { ctx, bbox: { left, top, width, height } } = u;
+  const at = (x) => Math.max(left, Math.min(left + width, u.valToPos(x, "x", true)));
+  const [from, to] = [at(band.from), at(band.to)];
+  ctx.save();
+  ctx.fillStyle = "#EEF1F5";
+  ctx.fillRect(from, top, to - from, height);
+  ctx.fillStyle = "#5E6775";
+  ctx.font = `${11 * uPlot.pxRatio}px ${getComputedStyle(document.body).fontFamily}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  if (band.label && ctx.measureText(band.label).width < to - from) ctx.fillText(band.label, (from + to) / 2, top + height - 5 * uPlot.pxRatio);
+  ctx.restore();
 }
 
 function drawOverlay(u, handle, thresholds) {
@@ -481,18 +498,18 @@ const LIST_POINTS = 11;     // from the start to the end of the motion, evenly s
  * {node, marks, setMarker}. `marks` are the indices of the instants for lineChart; `onPick(t)` is called
  * for a clicked row; setMarker(t) highlights the row of that instant.
  */
-export function dataList(x, series, { unit, digits = 2, onPick }) {
+export function dataList(x, series, { unit, digits = 2, onPick, xName = "t", xUnit = "s" }) {
   const count = Math.min(LIST_POINTS, x.length);
   const marks = Array.from({ length: count }, (_, n) => {
     const t = x[0] + ((x[x.length - 1] - x[0]) * n) / (count - 1);
     return x.reduce((best, v, i) => (Math.abs(v - t) < Math.abs(x[best] - t) ? i : best), 0);
   });
   const rows = marks.map((i, n) => h("tr", { on: { click: () => onPick?.(x[i]) } },
-    h("td", String(n + 1)), h("td.num", num(x[i], 3)), series.map((s) => h("td.num", num(s.values[i], digits)))));
+    h("td", String(n + 1)), h("td.num", num(x[i], xUnit === "s" ? 3 : 0)), series.map((s) => h("td.num", num(s.values[i], digits)))));
   const node = h("div.data-list",
     h("div.data-list-head", h("span", "数据列表"), h("span.data-list-unit", `单位 ${unit}`)),
     h("div.data-list-body", h("table.dtable.dtable-list",
-      h("thead", h("tr", h("th", "序号"), h("th.num", tex("t"), " (s)"), series.map((s) => h("th.num", s.label)))),
+      h("thead", h("tr", h("th", "序号"), h("th.num", tex(xName), ` (${xUnit})`), series.map((s) => h("th.num", s.label)))),
       h("tbody", rows))));
   return {
     node, marks,
@@ -544,7 +561,11 @@ function buildLegend(node, series, opts, handle, thresholds = []) {
 
 function updateLegendValues(u, handle) {
   const idx = u.cursor.idx;
-  if (handle.cursorTime) handle.cursorTime.textContent = idx == null ? "" : handle.opts.xUnit ? `光标 ${num(u.data[0][idx], 3)} ${handle.opts.xUnit}` : `光标 t = ${num(u.data[0][idx], 3)} s`;
+  const { xUnit, xName } = handle.opts;
+  if (handle.cursorTime) {
+    handle.cursorTime.textContent = idx == null ? ""
+      : `光标 ${xName || !xUnit ? `${xName || "t"} = ` : ""}${num(u.data[0][idx], 3)} ${xUnit || "s"}`;
+  }
   (handle.legendValues || []).forEach((slot, i) => {
     const v = idx == null ? null : (handle.raw?.[i] ?? u.data[i + 1])?.[idx];
     const text = v == null ? "" : `${slot.log ? sci(v, 2) : num(v, slot.digits)} ${slot.unit}`.trim();

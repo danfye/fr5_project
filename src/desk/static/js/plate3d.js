@@ -16,12 +16,15 @@ const FRAME = { reach: 0.08, from: -0.03, to: 0.13 };      // what the close-up 
 const AXIS_BESIDE_SYSTEM = 0.55;    // the axes step back when a force system is drawn
 
 export class PlateModel {
-  /** `spec`: `plate` of GET /api/scene; `scene`: the Scene3D that draws arrows and labels. */
+  /** `spec`: the shape of GET /api/scene; `scene`: the Scene3D that draws arrows and labels. */
   constructor(scene, spec) {
+    this.kind = "holes";
     this.scene = scene;
+    this.shape = spec;
+    this.labels = [];
     this.group = new THREE.Group();
     this.group.matrixAutoUpdate = false;
-    this.place(spec);
+    this.group.matrix.fromArray(spec.matrix);
     this.group.add(this.disc(ADAPTER.radius, 0, ADAPTER.to, COLORS.adapter), this.plate(spec));
     this.axes = new THREE.Group();
     this.weights = new THREE.Group();
@@ -37,10 +40,18 @@ export class PlateModel {
     }
   }
 
-  /** Where S is on the last link. */
-  place(spec) {
-    this.group.matrix.fromArray(spec.matrix);
-    this.group.matrixWorldNeedsUpdate = true;
+  attach(link) {
+    link.add(this.group);
+  }
+
+  dispose() {
+    for (const label of this.labels) this.scene.removeLabel(label);
+    disposeAll(this.group);
+    this.group.removeFromParent();
+  }
+
+  setVisible(on) {
+    this.group.visible = on;
   }
 
   /** A cylinder about an axis along z_s. */
@@ -84,7 +95,7 @@ export class PlateModel {
   }
 
   label(text, key, cls, visible, options) {
-    this.scene.addLabel(text, () => this.group.localToWorld(this.points[key].clone()), cls, () => this.group.visible && visible(), options);
+    this.labels.push(this.scene.addLabel(text, () => this.group.localToWorld(this.points[key].clone()), cls, () => this.group.visible && visible(), options));
   }
 
   sizeAxes(scale) {
@@ -98,7 +109,7 @@ export class PlateModel {
 
   /** Weights [{hole: [x, y] in mm, mass_kg}]; `wanted`: they still have to be hung, drawn as outlines. */
   setLoads(loads, { wanted = false } = {}) {
-    clearGroup(this.weights);
+    disposeAll(this.weights);
     this.loads = loads || [];
     for (const { hole: [x, y], mass_kg: mass } of this.loads) {
       const size = Math.cbrt(Math.min(1, mass));
@@ -125,7 +136,7 @@ export class PlateModel {
 
   /** Principal vector and moment at O_s, and the single resultant through `point` (mm); null clears them. */
   setSystem(wrench, point) {
-    clearGroup(this.system);
+    disposeAll(this.system);
     for (const key of ["force", "moment", "resultant"]) this.points[key] = null;
     this.sizeAxes(wrench ? AXIS_BESIDE_SYSTEM : 1);
     if (wrench) {
@@ -171,7 +182,8 @@ function dot(position, color) {
   return mesh;
 }
 
-function clearGroup(group) {
+/** Free what a group has on the graphics card and empty it. */
+export function disposeAll(group) {
   group.traverse((item) => {
     item.geometry?.dispose();
     item.material?.dispose();

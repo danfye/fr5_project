@@ -2,7 +2,7 @@
 
 ``DeskApp`` holds the station, the motion layer, the force sensor, the open session and the connections; it
 decides what the page may show and do (step availability comes from :mod:`fr5desk.gating` only) and
-pushes the state. The routes are in :mod:`fr5desk.api_statics` and :mod:`fr5desk.api`.
+pushes the state. The routes are in :mod:`fr5desk.api_statics`, :mod:`fr5desk.api_dynamics` and :mod:`fr5desk.api`.
 """
 from __future__ import annotations
 
@@ -20,14 +20,14 @@ from typing import Callable, Dict, List, Optional, Sequence
 import numpy as np
 from aiohttp import web
 
-from fr5desk import calibration, config, gating, kinematics, report, statics, words
+from fr5desk import calibration, config, dynamics, gating, kinematics, pushing, report, words
+from fr5desk.calibration import Attachment, Calibration
 from fr5desk.experiments import EXPERIMENTS
 from fr5desk.records import Session, unfinished
 from fr5desk.sensing import Cancelled, Reading, Sensor
 from fr5desk.station import Station
 from fr5lab import frames
 from fr5lab.experiments.statics import calibration as sensor_limits
-from fr5lab.experiments.statics.presets import MEASURE_POSE_DEG
 from fr5lab.model import forward_kinematics
 from fr5lab.rigid_body import point_motion
 
@@ -42,6 +42,7 @@ ZERO_RATES = (0.0,) * 6
 MODE_NAMES = {0: "自动", 1: "手动"}
 REAL_IDLE = {"connected": False, "reasons": [], "needs_enable": None, "needs_auto": None, "start_reached": False}
 READING = "读数"
+LEFT_DOWN = "推板还停在沙箱里，请老师在「教师维护」的「传感器标定」里抬出"
 
 log = logging.getLogger(__name__)
 
@@ -67,13 +68,12 @@ class DeskApp:
         self.shell_send = shell_send
         self.sessions_root = sessions_root or config.work_dir() / "sessions"
         self.layout_path = self.sessions_root.parent / "layout.json"
-        self.calibrations_root = self.sessions_root.parent / "calibration"
+        self.session: Optional[Session] = None
+        self.procedure: Optional[calibration.Procedure] = None      # a teacher is calibrating the sensor
         self.use_station(station)
         self.sensor = Sensor(lambda seconds: self.motion.recent_frames(seconds))
         self._reading: Optional[asyncio.Task] = None
-        self.procedure: Optional[calibration.Procedure] = None      # a teacher is calibrating the sensor
         self.sensor_found: Optional[List[int]] = None   # its settings in the controller, asked for on connecting
-        self.session: Optional[Session] = None
         self.last_session = unfinished(self.sessions_root)      # offered until a session is open
         self.simulation_error = ""      # why the last simulation gave no result, for the teacher
         self.current_step = "prepare"
@@ -84,6 +84,7 @@ class DeskApp:
         self.busy: Optional[str] = None
         self._revision = itertools.count(1)     # snapshot order: a page drops a snapshot older than its own
         self.real: Dict[str, object] = dict(REAL_IDLE)
+        self.motion_for = ""            # what the motion armed last is for: "start", "trajectory", "push" or "lift"
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.arm_access: Optional[asyncio.Lock] = None          # connecting, enabling and releasing, one at a time
         self.chrono = _chrono_available()
@@ -105,23 +106,48 @@ class DeskApp:
         self.use_calibration()
 
     def use_calibration(self) -> None:
-        """Take over the station's settings and the sensor calibration now in use."""
-        try:
-            self.calibration, self.calibration_error = calibration.current(self.calibrations_root), ""
-        except ValueError as error:
-            log.warning("%s", error)
-            self.calibration, self.calibration_error = None, str(error)
-        self.experiments = {key: kind(self.station, self.calibration) for key, kind in EXPERIMENTS.items()}
+        """Take over the station's settings and the sensor calibrations now in use, one per plate."""
+        self.calibrations: Dict[str, Optional[Calibration]] = {}
+        self.calibration_errors: Dict[str, str] = {}
+        for key, attachment in calibration.ATTACHMENTS.items():
+            try:
+                self.calibrations[key] = calibration.current(self.calibration_root(attachment))
+            except ValueError as error:
+                log.warning("%s", error)
+                self.calibrations[key], self.calibration_errors[key] = None, str(error)
+        self.experiments = {key: kind(self.station, self.calibrations[kind.attachment.key] if kind.attachment else None)
+                            for key, kind in EXPERIMENTS.items()}
 
-    def plate(self) -> Dict[str, float]:
-        """How the plate sits on the flange, for the 3D view and for the path of the arm."""
-        return {"psi0_deg": self.calibration.frame.psi0_deg if self.calibration else 0.0,
-                "thickness_mm": float(self.station.get("ft_sensor.thickness_mm"))}
+    def calibration_root(self, attachment: Attachment) -> Path:
+        return self.sessions_root.parent / attachment.folder
 
     @property
     def experiment(self):
         """The one of the open session."""
         return self.experiments[self.session.experiment if self.session else "e2"]
+
+    @property
+    def attachment(self) -> Attachment:
+        """The plate that is on the sensor: the one being calibrated, else the one of the experiment."""
+        return self.procedure.attachment if self.procedure is not None else self.experiment.attachment or calibration.HOLES
+
+    @property
+    def calibration(self) -> Optional[Calibration]:
+        """The one in use for this plate."""
+        return self.calibrations[self.attachment.key]
+
+    @property
+    def place(self) -> pushing.Place:
+        """Where the sand box stands."""
+        return pushing.place_of(self.station, self.calibrations[calibration.PUSH.key])
+
+    def plate(self) -> Dict[str, object]:
+        """The plate and how it sits on the flange, for the 3D view; the push plate with the box in front of it."""
+        plate = {"kind": self.attachment.key, "psi0_deg": self.calibration.frame.psi0_deg if self.calibration else 0.0,
+                 "thickness_mm": float(self.station.get("ft_sensor.thickness_mm"))}
+        if self.attachment is calibration.PUSH:
+            plate["box"] = {"start_mm": list(self.place.start_mm), "push_deg": self.place.push_deg}
+        return plate
 
     # --- messages and pushes -------------------------------------------------------------------
 
@@ -218,30 +244,61 @@ class DeskApp:
         return {"items": items, "moving": moving, "red": any(item["level"] == "error" for item in items),
                 "q_deg": raw.get("q_deg"), "phase": raw.get("phase"), "armed": raw.get("armed"),
                 "problems": problems, "enabled": enabled, "auto": None if raw.get("mode") is None else raw["mode"] == 0,
-                "stop": raw.get("stop"), "sensor": self._sensor_status(raw.get("q_deg")),
+                "stop": raw.get("stop"), "sensor": self._sensor_status(raw.get("q_deg")), "low": self.low(raw.get("q_deg")),
                 "blocking": [words.plain(item) for item in raw.get("blocking") or []] if reader.get("ok") else None}
 
-    def pose_wanted(self) -> Optional[Sequence[float]]:
-        """Where the arm has to stand for the next reading, None where no reading is taken."""
+    def reads(self) -> bool:
+        """Whether readings of the force sensor are taken on the page that is open."""
         if self.procedure is not None:
-            return self.procedure.pose_of(self.procedure.next_key or "P10").q_deg
-        measuring = self.session is not None and self.session.experiment == "e1" and self.current_step in gating.ARM_STEPS
-        return MEASURE_POSE_DEG if measuring and not self.maintenance else None
+            return True
+        return self.session is not None and self.experiment.attachment is not None and self.session.fingerprint is not None \
+            and self.current_step in gating.ARM_STEPS and not self.maintenance
+
+    def where(self, q_deg: Optional[Sequence[float]]) -> Dict[str, bool]:
+        """``at_pose``: the arm stands where the next reading is taken. Only while :meth:`reads`."""
+        if q_deg is None:
+            return {"at_pose": False}
+        if self.procedure is not None:
+            return {"at_pose": calibration.at_pose(q_deg, self.procedure.pose_of(self.procedure.next_key or "P10").q_deg)}
+        return self.experiment.where(self.session, q_deg)
+
+    def low(self, q_deg: Optional[Sequence[float]]) -> bool:
+        """The push plate is down in the sand box, from where it may only be lifted out."""
+        concerned = self.maintenance or self.attachment is calibration.PUSH and self.current_step in gating.ARM_STEPS
+        return bool(concerned and q_deg is not None and pushing.low(q_deg, self.place))
+
+    @property
+    def _in_sand(self) -> Path:
+        return self.sessions_root.parent / "plate_in_sand"
+
+    def plate_in_sand(self, there: bool) -> None:
+        """Kept on disk from the beginning of a push until the plate is out again."""
+        if there:
+            self._in_sand.touch()
+        else:
+            self._in_sand.unlink(missing_ok=True)
+
+    def plate_left_down(self) -> bool:
+        """A push ended in the sand and the arm still stands there, whichever experiment is open now.
+
+        Without the mark the pose alone says nothing: in experiment 2 the arm moves there without plate and box.
+        """
+        q_deg = self.raw_status().get("q_deg")
+        return bool(q_deg is not None and self._in_sand.exists() and pushing.low(q_deg, self.place)
+                    and pushing.held_case(q_deg, self.place))
 
     def _sensor_status(self, q_deg: Optional[Sequence[float]]) -> Optional[Dict[str, object]]:
         """What the force sensor shows now; ``load`` is without the plate once an unloaded reading was taken."""
-        wanted = self.pose_wanted()
-        if wanted is None:
+        if not self.reads():
             return None
         live, load, zeroed = self.sensor.live(), None, False
         if live is not None:
             shown = live["raw"]
             if self.procedure is None and self.calibration is not None:
-                left = statics.load_now(self.session, self.calibration, live, float(self.station.get("statics.g_m_s2")))
+                left = self.experiment.load_now(self.session, live)
                 shown, zeroed = (self.calibration.wrench(live["raw"]), False) if left is None else (left, True)
             load = [round(float(value), 3) + 0.0 for value in shown]
-        return {"active": live is not None, "at_pose": q_deg is not None and calibration.at_pose(q_deg, wanted),
-                "load": load, "zeroed": zeroed, "reading": self.sensor.state}
+        return {"active": live is not None, **self.where(q_deg), "load": load, "zeroed": zeroed, "reading": self.sensor.state}
 
     def _readiness(self, status: Dict[str, object]) -> Dict[str, object]:
         """The last 「连接机械臂」 result, with enable and mode as the controller reports them now."""
@@ -307,27 +364,30 @@ class DeskApp:
         """Take one reading in the background and give it to ``store``."""
         if self.busy:
             raise ValueError(f"正在{self.busy}，请稍候")
-        status, wanted = self.status(), self.pose_wanted()
-        if wanted is None:
-            raise ValueError("请先回到「传感器标定」或「实机」")
+        if not self.reads():
+            steps = dict(config.STEPS[self.experiment.key])
+            raise ValueError("请先回到" + "或".join(f"「{steps[key]}」" for key in steps if key in gating.ARM_STEPS))
+        status = self.status()
         if status["moving"] or status["armed"]:
             raise ValueError("机械臂运行时不能读数")
-        if not calibration.at_pose(status["q_deg"] or (999.0,) * 6, wanted):
-            raise ValueError("请先把机械臂移到测量位形")
+        if not status["sensor"]["at_pose"]:
+            raise ValueError(f"请先把机械臂移到{'测量位形' if self.procedure is not None else self.experiment.goal}")
         self.busy = READING
-        self._reading = asyncio.create_task(self._read(key, wanted, files, store))
+        self._reading = asyncio.create_task(self._read(key, files, store))
 
-    def may_arm(self) -> None:
+    def may_arm(self, lifting: bool = False) -> None:
         """Refuses while the arm is not connected or the status bar shows a problem."""
         if not self.real.get("connected"):
             raise ValueError("机械臂未连接，请先点「连接机械臂」")
+        if not lifting and self.plate_left_down():
+            raise ValueError(pushing.IN_BOX if self.maintenance or self.attachment is calibration.PUSH else LEFT_DOWN)
         blocked = gating.arming_reason(self.gate_inputs()) if not self.maintenance else "；".join(self.status()["problems"])
         if blocked:
             raise conflict(blocked)
 
-    async def _read(self, key: str, wanted: Sequence[float], files: Path, store: Callable[[Reading], None]) -> None:
+    async def _read(self, key: str, files: Path, store: Callable[[Reading], None]) -> None:
         try:
-            reading = await asyncio.to_thread(self.sensor.read, key, lambda q_deg: calibration.at_pose(q_deg, wanted), files)
+            reading = await asyncio.to_thread(self.sensor.read, key, lambda q_deg: self.where(q_deg)["at_pose"], files)
             store(reading)          # here, not in the thread: the snapshots read what it changes
         except Cancelled:
             self.note("读数已取消")
@@ -350,7 +410,7 @@ class DeskApp:
 
     async def ask_sensor(self) -> None:
         """How the controller has the force sensor set; it has to be as it was when the teacher calibrated it."""
-        if self.maintenance or self.session is None or self.session.experiment != "e1":
+        if self.maintenance or self.session is None or self.experiment.attachment is None:
             return
         try:
             self.sensor_found = await asyncio.to_thread(self.motion.sensor_config)
@@ -360,9 +420,10 @@ class DeskApp:
 
     def sensor_problem(self) -> Optional[str]:
         """Why students may not use the force sensor."""
-        if self.calibration_error:
+        if self.calibration_errors.get(self.attachment.key):
             return "传感器的标定文件不能用，请联系教师"
-        return calibration.problem(self.calibration, float(self.station.get("ft_sensor.calibration_valid_days")), self.sensor_found)
+        return calibration.problem(self.calibration, float(self.station.get("ft_sensor.calibration_valid_days")), self.sensor_found,
+                                   self.attachment)
 
     def loaded(self) -> Optional[str]:
         """Why the arm may not move with the plate on: something still hangs on it, or it cannot be told."""
@@ -370,13 +431,12 @@ class DeskApp:
         if self.procedure is not None:
             return self.procedure.still_loaded(live)
         if self.calibration is None or self.session is None:
-            return calibration.MISSING
+            return self.attachment.missing
         if live is None:
             return f"{calibration.NO_SENSOR_DATA}，请告诉老师"
-        gravity = float(self.station.get("statics.g_m_s2"))
-        load, limit = statics.load_now(self.session, self.calibration, live, gravity), calibration.STILL_LOADED_N
+        load, limit = self.experiment.load_now(self.session, live), calibration.STILL_LOADED_N
         if load is None:        # no unloaded reading yet: against the teacher's, whose zero may have drifted
-            load = self.calibration.fit.zero_change(live["q_deg"], self.calibration.wrench(live["raw"]), gravity)
+            load = self.calibration.fit.zero_change(live["q_deg"], self.calibration.wrench(live["raw"]), self.experiment.gravity)
             limit = sensor_limits.ZERO_FORCE_N
         if float(np.linalg.norm(load[:3])) <= limit:
             return None
@@ -391,7 +451,7 @@ class DeskApp:
             return gating.Inputs(maintenance=self.maintenance, moving=status["moving"])
         progress = session.progress() if session.fingerprint else {}
         special = self.experiment.gate(session)
-        if session.experiment == "e1":
+        if self.experiment.attachment is not None:
             special["sensor_problem"] = self.sensor_problem()
         return gating.Inputs(
             experiment=session.experiment,
@@ -456,7 +516,7 @@ class DeskApp:
             "real": {"available": real_unlocked,
                      "reasons": (arming.split("；") if arming else []) if real_unlocked else [gating.reason(steps, at_arm)],
                      **self._readiness(status),
-                     "armed": status.get("armed"), "phase": phase, "runs": runs,
+                     "armed": status.get("armed"), "motion": self.motion_for, "phase": phase, "runs": runs,
                      "shell_attached": self.shell_attached},
             "report": report.payload(session),
             "procedure": self.procedure.payload() if self.procedure is not None else None,
@@ -548,40 +608,63 @@ class DeskApp:
                      for pose, qd in zip(poses, rates)] if len(rates) == len(poses) else [None] * len(poses)
             await self.push("live", {"t": [round(float(t), 4) for t in times], "q_deg": np.round(q, 5).tolist(),
                                      "j4_cad": np.round(frames.base_point_to_cad(points), 5).tolist(),
-                                     "speed_mm_s": speed})
+                                     "speed_mm_s": speed, "force": self._live_forces(q, live)})
 
-    def run_finished_callback(self, session: Optional[Session], fingerprint: Optional[str]) -> Callable[[object], None]:
+    def _live_forces(self, q_deg: np.ndarray, live: Dict[str, object]) -> Optional[Dict[str, object]]:
+        """Resistance over the push distance, while the sand is pushed."""
+        raw = live.get("ft_raw") or []
+        if self.motion_for != "push" or self.session is None or self.calibration is None or len(raw) != len(q_deg):
+            return None
+        try:
+            return dynamics.live_forces(self.session, self.calibration, q_deg, np.asarray(raw, dtype=float))
+        except Exception:       # the curve is a convenience; the arm must not notice
+            log.exception("实时的力曲线算不出来")
+            return None
+
+    def run_finished_callback(self, session: Optional[Session], fingerprint: Optional[str], motion_for: str) -> Callable[[object], None]:
         """``on_finished`` for Motion.arm: the record goes to the session and condition it was armed for, if any."""
+        self.motion_for = motion_for
+
         def finished(record) -> None:     # motion thread
             if self.loop is not None:
-                asyncio.run_coroutine_threadsafe(self._finish_run(session, fingerprint, record), self.loop)
+                asyncio.run_coroutine_threadsafe(self._finish_run(session, fingerprint, record, motion_for), self.loop)
         return finished
 
-    async def _finish_run(self, session: Optional[Session], fingerprint: Optional[str], record) -> None:
+    async def _finish_run(self, session: Optional[Session], fingerprint: Optional[str], record, motion_for: str) -> None:
         current = session is None or (session is self.session and fingerprint == session.fingerprint)
-        to_pose = session is None or session.experiment == "e1"
+        experiment = self.experiments[session.experiment] if session is not None else None
+        done = record.outcome == "completed"
         reason = words.plain(record.reason)
         if reason != record.reason:
             log.warning("%s：%s", reason, record.reason)
         if record.phase == "start":
             if current:
-                self.real["start_reached"] = record.outcome == "completed"
+                self.real["start_reached"] = done
             if session is not None:
                 session.event("start_finished", condition=fingerprint, outcome=record.outcome, reason=record.reason,
                               stop=record.stop)
-            goal = "测量位形" if to_pose else "起点"
-            self.note(f"已移到{goal}" if record.outcome == "completed" else f"移到{goal}中断：{reason}",
-                      "info" if record.outcome == "completed" else "warn")
+            goal = experiment.goal if experiment is not None else "测量位形"
+            self.note(f"已移到{goal}" if done else f"移到{goal}中断：{reason}", "info" if done else "warn")
         else:
             if current:
                 self.real["start_reached"] = False
-            if record.run_dir is not None:
-                summary = await asyncio.to_thread(kinematics.finish_run, session, fingerprint, record)
-                level = "info" if summary["outcome"] == "completed" else "warn"
-                self.note(f"第 {summary['index']} 次运行" + ("完成" if level == "info" else f"中断：{summary['reason']}"), level)
+            if motion_for == "lift":
+                if session is not None:
+                    session.event("lift_finished", condition=fingerprint, outcome=record.outcome, reason=record.reason, stop=record.stop)
+                reason = reason.replace("请先移到起点", "请再点一次「抬出推板」")
+                self.note("推板已抬出" if done else f"抬出推板中断：{reason}", "info" if done else "warn")
+            elif record.run_dir is not None:
+                try:
+                    told = await asyncio.to_thread(experiment.finish_run, session, fingerprint, record)
+                except Exception:
+                    log.exception("这次运行没有记下来")
+                    told = "这次运行的数据没有保存好，请重新运行一次", "warn"
+                self.note(*told)
                 if self.current_step == "compare":      # the student went on before the run was in the records
                     await self.follow_runs()
-        if record.outcome != "completed":
+            if done and motion_for in ("push", "lift"):
+                self.plate_in_sand(False)
+        if not done:
             await self.push("stopped", {"reason": reason, "phase": record.phase,
                                         "k": (record.stop or {}).get("k"), "time": datetime.now().strftime("%H:%M:%S.%f")[:-3]})
         await self.push_state()
@@ -632,9 +715,39 @@ def need_session(desk: DeskApp) -> Session:
     return desk.session
 
 
+def working_on(desk: DeskApp, experiment: str, step: Optional[str] = None) -> Session:
+    """The open session, which has to be of ``experiment`` and, when given, on ``step``."""
+    session = need_session(desk)
+    if session.experiment != experiment:
+        raise ValueError(f"现在做的是{config.EXPERIMENT_NAMES[session.experiment]}")
+    if step is not None:
+        desk.require(step)
+        if desk.current_step != step:
+            raise ValueError("请先回到这一步")
+    return session
+
+
+def teacher(request: web.Request) -> DeskApp:
+    desk = desk_of(request)
+    if not desk.maintenance:
+        raise ValueError("请先进入维护模式")
+    return desk
+
+
 def not_moving(desk: DeskApp) -> None:
     if desk.status()["moving"]:
         raise conflict("运动中不能进行此操作")
+
+
+def not_busy(desk: DeskApp) -> None:
+    if desk.busy:
+        raise ValueError(f"正在{desk.busy}，请稍候")
+
+
+def next_path(folder: Path, name: str) -> Path:
+    """``<folder>/<number>_<name>``, numbered in the order things were taken."""
+    count = sum(1 for _ in folder.glob("[0-9]*")) if folder.is_dir() else 0
+    return folder / f"{count + 1:03d}_{name}"
 
 
 def at_arm_step(desk: DeskApp) -> None:

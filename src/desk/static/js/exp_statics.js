@@ -25,7 +25,7 @@ const short = (title) => title.replace(" 挂点 ", "-");
 /** What the steps of this experiment have in common: the arm in the measuring pose with weights on the plate. */
 class PlateStep extends StepView {
   get plate() {
-    return this.app.scene.plate;
+    return this.app.scene.plateOf("holes");
   }
 
   /** The arm in the measuring pose, unless the page follows the real one. */
@@ -35,7 +35,13 @@ class PlateStep extends StepView {
     scene.setFoot(null);
     scene.setActiveJoints([]);
     scene.setCloseUp(true);
-    if (scene.sceneJson?.plate) scene.setPose(scene.sceneJson.plate.pose);
+    if (scene.plateOf("holes")) scene.setPose(scene.sceneJson.shape.pose);
+  }
+
+  /** The plate is on the arm only now, or sits there differently. */
+  onPlate() {
+    this.pose();
+    this.update(this.snap);
   }
 
   show(loads, { wanted = false, wrench = null, at = null } = {}) {
@@ -58,7 +64,11 @@ class PrepareView extends PrepareBase {
   }
 
   get plate() {
-    return this.app.scene.plate;
+    return this.app.scene.plateOf("holes");
+  }
+
+  onPlate() {
+    this.setScene();
   }
 
   example() {
