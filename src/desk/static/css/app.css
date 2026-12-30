@@ -485,6 +485,16 @@ details[open] .disc-chev { transform: rotate(90deg); }
 .mpage-actions { display: flex; gap: 8px; }
 .mpage .psec { padding: 0; }
 .mfields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 28px; }
+.mfilter { display: flex; align-items: center; gap: 12px; }
+.mpage > .mfilter { flex-direction: row; }
+.mfilter .input { width: 170px; }
+.pick { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--primary); }
+.dtable-history :is(th, td):first-child { width: 36px; }
+.dtable-history td { height: 40px; }
+.dtable-history :is(th, td):last-child { width: 96px; padding-left: 28px; }
+.dtable-history .btn { height: 28px; margin-left: -16px; }
+.mreport { width: 100%; height: calc(100vh - 275px); border: 1px solid var(--border); background: var(--surface); }
+.mdelete { margin: 8px 0; padding-left: 20px; }
 .switch-row { display: flex; align-items: center; gap: 10px; min-height: var(--h-control); }
 .switch-row input { width: 17px; height: 17px; margin: 0; accent-color: var(--primary); }
 .console { margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface-2); font-family: var(--font-mono); font-size: 13px; line-height: 1.6; white-space: pre-wrap; max-height: 260px; overflow: auto; }

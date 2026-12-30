@@ -105,6 +105,33 @@ class ShellTest(unittest.TestCase):
         self.closed_at = time.monotonic()
         self.window.close()
 
+    def test_a_saved_file_is_reported(self):
+        from PySide6.QtCore import QObject, Signal
+        from fr5desk import shell
+
+        class Download(QObject):
+            isFinishedChanged = Signal()
+            DownloadState = shell.QWebEngineDownloadRequest.DownloadState
+            ended = DownloadState.DownloadCompleted
+
+            def __getattr__(self, name):        # what else the shell asks for or sets
+                return lambda *args: "report.pdf"
+
+            def state(self):
+                return self.ended
+
+        window = self.open("stopped", 0)
+        for ended, good in ((Download.DownloadState.DownloadCompleted, True), (Download.DownloadState.DownloadInterrupted, False)):
+            download, sent = Download(), []
+            download.ended = ended
+            with mock.patch.object(shell.QFileDialog, "getSaveFileName", return_value=(str(self.tmp / "a.pdf"), "")), \
+                    mock.patch.object(window.backend, "send", sent.append):
+                window._download(download)
+                self.assertEqual(sent, [])
+                download.isFinishedChanged.emit()
+            self.assertEqual(sent, [{"type": "saved", "name": "a.pdf", "ok": good}])
+        self.close()
+
     def test_the_page_grows_with_the_window(self):
         from fr5desk.shell import page_zoom
 

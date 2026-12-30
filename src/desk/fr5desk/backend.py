@@ -8,8 +8,9 @@ Shell channel (``--shell-pipe``):
 - stdin, one JSON object per line from the shell: ``{"type": "beat"}`` every 100 ms,
   ``{"type": "event", "name": "blur|minimized|hidden|render-crash"}``,
   ``{"type": "active", "value": true}`` whether the window is the one in use,
-  ``{"type": "pdf_done", "path": "...", "ok": true}``. End of file means the shell is gone: the
-  motion stops and the backend exits.
+  ``{"type": "pdf_done", "path": "...", "ok": true}``,
+  ``{"type": "saved", "name": "...", "ok": true}`` when a download has ended. End of file means the
+  shell is gone: the motion stops and the backend exits.
 - stdout, lines ``FR5DESK-SHELL {json}`` to the shell: ``ready`` (port) once the site listens,
   ``print_pdf`` (url, path) when a report is exported, ``arm`` (state ``disconnected``, ``stopped``,
   ``moving`` or ``unconfirmed``) whenever that changes, ``alert`` when the call for the
@@ -90,6 +91,10 @@ def _read_shell(desk: api.DeskApp, loop: asyncio.AbstractEventLoop, stop: asynci
             desk.window_active = bool(message.get("value"))
         elif kind == "pdf_done":
             asyncio.run_coroutine_threadsafe(_pdf_done(desk, message), loop)
+        elif kind == "saved":
+            saved = bool(message.get("ok"))
+            desk.push_soon("toast", {"level": "ok" if saved else "warn",
+                                     "text": f"{'已保存' if saved else '没有保存成功'}：{message.get('name')}"})
     desk.motion.shell_event("eof")
     loop.call_soon_threadsafe(stop.set)
 

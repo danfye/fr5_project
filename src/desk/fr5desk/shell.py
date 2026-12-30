@@ -33,7 +33,7 @@ from typing import Dict, Optional
 import shiboken6
 from PySide6.QtCore import QMarginsF, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QIcon, QKeySequence, QPageLayout, QPageSize
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
+from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineProfile
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox
 
@@ -236,6 +236,8 @@ class Window(QMainWindow):
             return
         download.setDownloadDirectory(str(Path(target).parent))
         download.setDownloadFileName(Path(target).name)
+        download.isFinishedChanged.connect(lambda: self.backend.send(
+            {"type": "saved", "name": Path(target).name, "ok": download.state() == QWebEngineDownloadRequest.DownloadState.DownloadCompleted}))
         download.accept()
 
     # --- safety events -------------------------------------------------------------------------
@@ -438,7 +440,11 @@ def main(argv: Optional[list] = None) -> int:
     if os.environ.get("QT_QPA_PLATFORM") == "offscreen" and OFFSCREEN_CHROMIUM_FLAGS not in flags:
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = f"{flags} {OFFSCREEN_CHROMIUM_FLAGS}".strip()
     app = QApplication(sys.argv[:1])
-    app.setApplicationName(config.APP_NAME)
+    # The desktop finds the icon of a window by this name (StartupWMClass in scripts/fr5-desk.desktop.in); it reads
+    # the window class as Latin-1, so no Chinese here.
+    name = "fr5-desk-demo" if config.demo() else "fr5-desk"
+    app.setApplicationName(name)
+    app.setDesktopFileName(name)
     app.setQuitOnLastWindowClosed(True)
     window = Window(args)
     if args.size:

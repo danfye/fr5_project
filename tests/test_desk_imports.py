@@ -14,10 +14,10 @@ from _support import REPO_ROOT
 
 DESK = REPO_ROOT / "src" / "desk"
 PACKAGE = DESK / "fr5desk"
-ORDER = ["config", "words", "station", "records", "gating", "exercises", "motion", "sensing", "kinematics", "compare", "report",
+ORDER = ["config", "words", "station", "records", "history", "gating", "exercises", "motion", "sensing", "kinematics", "compare", "report",
          "calibration", "pushing", "dynamics", "statics", "statics_report", "dynamics_report", "experiments", "desk",
-         "api_statics", "api_dynamics", "api", "backend", "shell"]
-NEEDS = {"desk": ["aiohttp"], "api_statics": ["aiohttp"], "api_dynamics": ["aiohttp"], "api": ["aiohttp"], "backend": ["aiohttp"], "shell": ["PySide6"]}
+         "api_history", "api_statics", "api_dynamics", "api", "backend", "shell"]
+NEEDS = {"desk": ["aiohttp"], "api_history": ["aiohttp"], "api_statics": ["aiohttp"], "api_dynamics": ["aiohttp"], "api": ["aiohttp"], "backend": ["aiohttp"], "shell": ["PySide6"]}
 
 sys.path.insert(0, str(DESK))
 

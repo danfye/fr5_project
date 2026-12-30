@@ -1,12 +1,13 @@
 // Maintenance mode (spec §9), for the teacher: 参数设置 (station.toml, with the place of the sand box read off the arm),
-// 传感器标定 (maintenance_sensor.js) and 诊断. The steps are hidden and an amber bar marks the mode; leaving it reloads the
-// station file on the backend.
+// 传感器标定 (maintenance_sensor.js), 历史数据 (maintenance_history.js) and 诊断. The steps are hidden and an amber bar marks the
+// mode; leaving it reloads the station file on the backend.
 
 import { h, clear, button, busy, banner, chip, parseNumber, table, toast, section } from "./ui.js";
 import * as link from "./link.js";
+import { HistoryPage } from "./maintenance_history.js";
 import { SensorPage } from "./maintenance_sensor.js";
 
-const PAGES = [["station", "参数设置"], ["sensor", "传感器标定"], ["diagnostics", "诊断"]];
+const PAGES = [["station", "参数设置"], ["sensor", "传感器标定"], ["history", "历史数据"], ["diagnostics", "诊断"]];
 const GROUPS = [
   { prefix: "robot.", title: "机械臂" },
   { prefix: "motion.", title: "运动与停止" },
@@ -81,6 +82,7 @@ export class MaintenanceView {
     try {
       if (key === "station") await this.renderStation(shell);
       else if (key === "sensor") this.sensor = new SensorPage(this.app, shell);
+      else if (key === "history") await new HistoryPage(shell).load();
       else await this.renderDiagnostics(shell);
     } catch (error) {
       clear(shell).append(banner("warn", "读取失败", error.message));

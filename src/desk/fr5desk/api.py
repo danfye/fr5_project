@@ -8,7 +8,7 @@ state but their ``hold``/``beat`` messages are ignored. Step availability comes 
 
 Routes under ``/api/e1``, ``/api/e2`` and ``/api/e3`` belong to the experiment of the open session and are refused
 for the others. What only experiment 1 has is in :mod:`fr5desk.api_statics`, for experiment 3 in
-:mod:`fr5desk.api_dynamics`.
+:mod:`fr5desk.api_dynamics`; the recorded sessions for the teacher are in :mod:`fr5desk.api_history`.
 """
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ from typing import Dict, Tuple
 import numpy as np
 from aiohttp import WSMsgType, web
 
-from fr5desk import (api_dynamics, api_statics, compare, config, gating, kinematics, pushing, station as station_module, statics,
-                     words)
+from fr5desk import (api_dynamics, api_history, api_statics, compare, config, gating, history, kinematics, pushing,
+                     station as station_module, statics, words)
 from fr5desk.calibration import PUSH
 from fr5desk.desk import (DESK_KEY, REAL_IDLE, DeskApp, at_arm_step, body_of, desk_of, json_error, need_session, not_busy,
                           not_moving, ok, reply, teacher, working_on)
@@ -462,6 +462,7 @@ async def maintenance_exit(request: web.Request) -> web.Response:
     await desk.release_arm()
     await _take_over(desk, station_module.load(desk.station.path))
     desk.maintenance, desk.procedure = False, None
+    await asyncio.to_thread(history.clear, api_history.zip_dir(desk))
     desk.current_step = desk.last_open_step(desk.current_step)
     if desk.session is not None:
         desk.session.event("maintenance_exit")
@@ -612,11 +613,17 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
     return ws
 
 
+async def _clear_zip(app: web.Application) -> None:
+    """A zip of student data does not stay behind when the software ended before the teacher left the page."""
+    await asyncio.to_thread(history.clear, api_history.zip_dir(app[DESK_KEY]))
+
+
 def create_app(desk: DeskApp) -> web.Application:
     app = web.Application(middlewares=[guard], client_max_size=4 * 1024 * 1024)
     app[DESK_KEY] = desk
-    app.add_routes([*api_statics.routes, *api_dynamics.routes, *routes])
+    app.add_routes([*api_history.routes, *api_statics.routes, *api_dynamics.routes, *routes])
     app.router.add_static("/static/", config.STATIC_DIR, show_index=False)
+    app.on_startup.append(_clear_zip)
     app.on_startup.append(desk.start)
     # on_shutdown, not on_cleanup: aiohttp waits (60 s by default) for open handlers between the two,
     # and an open WebSocket only returns once desk.stop closes it.
