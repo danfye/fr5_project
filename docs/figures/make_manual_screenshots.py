@@ -178,7 +178,17 @@ def dynamics(camera: Camera, work: Path) -> None:
         page.unload()
 
         harness.walk_on("real")
-        harness.checked()
+        harness.to_start()
+        harness.take()
+        harness.sensor.hang((1000, (0, 0)))
+        open_step(page, harness, "real")
+        page.wait("!!document.querySelector('.btn-read')")
+        pump(1.5)
+        camera.shot("e3_check", window=740)
+        page.unload()
+
+        harness.take(weight=True)
+        harness.post("/api/e3/levelled")
         harness.take()
         open_step(page, harness, "real")
         page.click(".read-move .arm-row .btn")
@@ -191,6 +201,14 @@ def dynamics(camera: Camera, work: Path) -> None:
             harness.wait_state(lambda state: not state["status"]["armed"] and not state["status"]["moving"], 40)
         finally:
             page.release("button.hold")
+        page.unload()
+
+        harness.take()
+        harness.walk_on("compare")
+        open_step(page, harness, "compare")
+        page.wait("!!document.querySelector('.cmp-bottom canvas')")
+        pump(1.5)
+        camera.shot("e3_compare")
         page.unload()
     finally:
         harness.close()

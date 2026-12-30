@@ -43,7 +43,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen ~/miniconda3/envs/fr
 | `e3_setup.png`、`e3_wedge.png`、`e3_push_curve.png` | 实验三：推沙过程、楔体与推板受力、算例的阻力曲线（曲线图用论文风格） |
 | `e1_condition.png`、`e1_handcalc.png`、`e1_calibration.png` | 软件截图，由 `make_manual_screenshots.py e1` 截取；标定图中的读数来自模拟的传感器，图题已注明，装置到位后换成实测 |
 | `e2_*.png`（其余） | 软件截图，由 `make_manual_screenshots.py e2` 截取：在虚拟控制器上走完工况 A，三方对照中的实测数据换成 2026-12-19 的实机记录 `work/verified/real_arm_20261219/accel_j1_cycloid_r4`。改了界面后要重截 |
-| `e3_condition.png`、`e3_handcalc.png`、`e3_simulation.png`、`e3_real_push.png` | 软件截图，由 `make_manual_screenshots.py e3` 截取；推沙时的读数来自模拟的传感器和沙，图题已注明 |
+| `e3_condition.png`、`e3_handcalc.png`、`e3_simulation.png`、`e3_check.png`、`e3_real_push.png`、`e3_compare.png` | 软件截图，由 `make_manual_screenshots.py e3` 截取；自检、推沙和三方对照的读数来自模拟的传感器和沙，图题已注明 |
 
 ## 内部分析用图
 
