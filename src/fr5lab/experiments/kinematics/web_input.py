@@ -1,9 +1,9 @@
-"""Experiment 2 from the 8094 page's motion inputs.
+"""Experiment 2 from joint speeds with start and end times.
 
     python3 -m fr5lab.experiments.kinematics.web_input --help
 
-The page describes the motion as six joint speeds (rad/s), start and end times and a
-total duration. This converts it into an 8 ms trajectory ``.txt`` with its analytic
+The motion is given as six joint speeds (rad/s), start and end times and a total
+duration (the inputs of the web page that preceded the desktop software). This converts it into an 8 ms trajectory ``.txt`` with its analytic
 rates CSV and metadata beside it, then runs :mod:`fr5lab.experiments.kinematics.run`
 on that trajectory.
 """

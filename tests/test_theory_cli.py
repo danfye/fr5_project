@@ -64,7 +64,6 @@ class TheoryCliTest(unittest.TestCase):
         self.assertEqual(header, EXPECTED_HEADER)
 
     def test_metadata_marks_confirmed_model(self):
-        # src/web/app.py treats a run without this marker as legacy and rewrites it.
         metadata = (self.out / "metadata.txt").read_text(encoding="utf-8")
         self.assertIn("状态: theory_only_done", metadata)
         self.assertIn("已确认关节中心模型", metadata)

@@ -1,6 +1,6 @@
 """Finite differences, the joint-centre kinematics CSV, resampling and error measures.
 
-The kinematics CSV is shared by the theory, the measured data and the 8094 page:
+The kinematics CSV is shared by the theory, the simulation, the measured data and the desktop software:
 one row per sample with joint angles and rates, joint-centre positions and
 velocities, speeds and link angular velocities. Acceleration columns follow when
 the table has them.

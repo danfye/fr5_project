@@ -2,7 +2,7 @@
 
 Two motion descriptions produce trajectories with analytic rates:
 
-* web input (the 8094 page and the simulation): each joint has a speed, a start time
+* web input (``web_input`` and the simulation ``simulate.py``): each joint has a speed, a start time
   and an end time. It ramps up smoothly over ``speed_ramp`` seconds, cruises, and
   holds its angle from its end time on.
 * synchronous trapezoid: all joints accelerate, cruise and decelerate together.

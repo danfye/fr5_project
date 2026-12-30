@@ -2,7 +2,7 @@
 #   python3 -m pip install -r src/sim/requirements-lock.txt
 # Resolved from requirements.txt on 2026-12-20 in a clean CPython 3.12.2 venv
 # (Ubuntu 22.04 x86_64) and verified with the src/sim unit tests, the desk tests
-# (tests/test_desk_*.py) and the docs/sim_render/本机运行与复现手册.md web smoke check.
+# (tests/test_desk_*.py) and a smoke check of the software.
 # Regenerate after changing requirements.txt: create a clean 3.12 venv, run
 #   pip install -r src/sim/requirements.txt
 #   pip freeze --exclude pip --exclude setuptools --exclude wheel

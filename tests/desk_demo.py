@@ -118,6 +118,17 @@ def prepare(work, sensor):
     return station_path
 
 
+def say(text):
+    """To the terminal, and in a window when the demo was opened from its icon."""
+    print(text, file=sys.stderr)
+    if os.environ.get("DISPLAY") and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        from PySide6.QtWidgets import QApplication, QMessageBox
+
+        app = QApplication(sys.argv[:1])
+        app.setApplicationName("fr5-desk-demo")
+        QMessageBox.information(None, config.APP_NAME, text)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--work-dir", type=Path, default=WORK, help="sessions and settings of the demo")
@@ -132,7 +143,7 @@ def main() -> int:
     try:
         controller = VirtualController(q=START, address=(args.controller, 20004))
     except OSError:
-        print("演示已经打开，或端口 20004 被别的程序占用", file=sys.stderr)
+        say("演示已经打开了，请使用已打开的窗口。")
         return 2
     controller.sensor = VirtualSensor()
     server = CommandServer(VirtualArm(controller), address=(args.controller, 20003))

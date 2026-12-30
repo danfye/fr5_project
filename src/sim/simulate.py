@@ -175,7 +175,7 @@ def main():
         state = run_loop(args, renderer, collision, chrono_solver, sample_log, csv_path, fieldnames,
                          detected_collision)
     finally:
-        # Also on the 8094 Stop (SIGTERM, see __main__): keep the samples solved so far.
+        # Also on SIGTERM (see __main__): keep the samples solved so far.
         if chrono_solver is not None:
             sample_log.write(args.frame_dir / CSV_NAME)
     renderer.close()
@@ -272,7 +272,7 @@ def run_loop(args, renderer, collision, chrono_solver, sample_log, csv_path, fie
 
 
 if __name__ == "__main__":
-    # The 8094 Stop sends SIGTERM; exit through the finally blocks instead of dying in place.
+    # On SIGTERM exit through the finally blocks instead of dying in place.
     signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
     try:
         main()

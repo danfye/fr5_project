@@ -1,8 +1,7 @@
 """Shared helpers for the repository-level tests.
 
-The tests in this directory pin today's observable behaviour (model geometry, web
-trajectory, theory-only CLI output, 8094 HTTP contract) so the restructure in
-docs/planning/正式研究准备_重构计划.md can be checked against it.
+The golden tests pin the observable behaviour of the model geometry, the trajectory
+and the theory-only CLI output.
 """
 
 import csv

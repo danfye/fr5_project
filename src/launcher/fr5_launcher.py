@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""FR5 launcher: check / start / stop / status / logs for the 8094 page, desk for the desktop software.
+"""FR5 launcher: check this computer for the desktop software, open it, show its log.
 
-Start and stop delegate to scripts/start_web.sh and scripts/stop_web.sh, desk to scripts/start_desk.sh.
-Settings come from the environment (FR5_WEB_HOST, FR5_WEB_PORT, FR5_PYTHON, FR5_SIM_ENGINE,
-FR5_STATION_CONFIG).
+    python3 src/launcher/fr5_launcher.py check | desk [arguments] | logs [-n 80]
+
+The interpreter is FR5_PYTHON, else the one scripts/install_desktop_entry.sh remembered, else python3.
 """
 from __future__ import annotations
 
@@ -15,41 +15,40 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional, Tuple
-from urllib.request import urlopen
+from typing import Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO_ROOT / "scripts"
-LOG_FILE = REPO_ROOT / "work" / "logs" / "web_8094.log"
+LOG_FILE = REPO_ROOT / "work" / "logs" / "desk.log"
 CHRONO_DIR = REPO_ROOT / "src" / "sim" / "vendor" / "chrono8"
-HOST = os.environ.get("FR5_WEB_HOST", "127.0.0.1")
-PORT = int(os.environ.get("FR5_WEB_PORT", "8094"))
-PYTHON = os.environ.get("FR5_PYTHON", "python3")
+ENV_FILE = Path.home() / ".config" / "fr5" / "fr5-desk.env"
+
+
+def interpreter() -> str:
+    """The one scripts/start_desk.sh runs the software with."""
+    if os.environ.get("FR5_PYTHON"):
+        return os.environ["FR5_PYTHON"]
+    lines = ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.is_file() else []
+    chosen = [line.split("=", 1)[1] for line in lines if line.startswith("FR5_PYTHON=")]
+    return chosen[-1] if chosen and chosen[-1] else "python3"
+
+
+PYTHON = interpreter()
 
 REQUIRED_PATHS = [
     "src/fr5lab",
-    "src/web/app.py",
     "src/sim",
     "src/robot/vendor/akai_fr_xmlrpc",
-    "scripts/start_web.sh",
-    "scripts/stop_web.sh",
     "src/desk/app.py",
     "scripts/start_desk.sh",
+    "work/verified/sph_lib_v1/index.json",
 ]
 
 
-def get_json(path: str, timeout: float = 2.5) -> Optional[dict]:
-    try:
-        with urlopen("http://{}:{}{}".format(HOST, PORT, path), timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except (OSError, ValueError):
-        return None
-
-
-def port_in_use() -> bool:
+def port_free(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.5)
-        return sock.connect_ex((HOST, PORT)) == 0
+        return sock.connect_ex(("127.0.0.1", port)) != 0
 
 
 def probe(code: str) -> str:
@@ -67,7 +66,8 @@ def desk_page_check() -> Tuple[bool, str]:
     with tempfile.TemporaryDirectory(prefix="fr5_launcher_desk_") as tmp:
         shot = Path(tmp) / "page.png"
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen", FR5_STATION_CONFIG=str(Path(tmp) / "none.toml"))
-        env.pop("FR5DESK_TOKEN", None)
+        for name in ("FR5DESK_TOKEN", "DISPLAY", "WAYLAND_DISPLAY"):    # with a display Chromium asks it for OpenGL
+            env.pop(name, None)
         try:
             result = subprocess.run(
                 [PYTHON, str(REPO_ROOT / "src" / "desk" / "app.py"), "--port", "0", "--work-dir", str(Path(tmp) / "work"),
@@ -120,12 +120,7 @@ def command_check(_: argparse.Namespace) -> int:
             "sys.argv[1]", repr(str(CHRONO_DIR))
         )
     )
-    engine = os.environ.get("FR5_SIM_ENGINE", "auto")
-    chosen = ("chrono" if chrono else "preview") if engine == "auto" else engine
-    print("[{}] vendored PyChrono {}; FR5_SIM_ENGINE={} -> {}".format(
-        "ok" if chrono else "--", chrono or "not importable", engine, chosen))
-    if chosen == "chrono" and not chrono:
-        report(False, "FR5_SIM_ENGINE=chrono needs PyChrono")
+    report(bool(chrono), "vendored PyChrono " + (chrono or "not importable: the simulation steps need it (CPython 3.12)"))
 
     sdk = probe("import akai_fr_xmlrpc; print(akai_fr_xmlrpc.__file__)")
     vendored = bool(sdk) and "src/sim" not in Path(sdk).as_posix()
@@ -144,36 +139,14 @@ def command_check(_: argparse.Namespace) -> int:
     print("[{}] station config {}".format("ok" if station and "|" in station and "没有" not in station else "--",
                                           station or "unreadable"))
 
-    if not port_in_use():
-        print("[ok] port {}:{} is free".format(HOST, PORT))
-    elif get_json("/api/status") is not None:
-        print("[ok] port {}:{} is serving the FR5 page".format(HOST, PORT))
-    else:
-        report(False, "port {}:{} is taken by something else".format(HOST, PORT))
+    sand = (REPO_ROOT / "work" / "verified" / "sph_lib_v1" / "sand").is_dir()
+    print("[{}] sand of experiment 3 {}".format(*(("ok", "present") if sand else
+                                                  ("--", "missing: only the curves are shown (see work/README.md)"))))
+    port = int(probe("import sys; sys.path.insert(0, 'src/desk'); from fr5desk import station; "
+                     "print(station.load().control_port)") or 8095)
+    print("[{}] port {} {}".format(*(("ok", port, "is free") if port_free(port) else
+                                     ("--", port, "is in use: the desktop software is open, or another program has it"))))
     return 0 if ok else 1
-
-
-def command_start(args: argparse.Namespace) -> int:
-    return run_script("start_web.sh", *(["--foreground"] if args.foreground else []))
-
-
-def command_stop(_: argparse.Namespace) -> int:
-    return run_script("stop_web.sh")
-
-
-def command_status(_: argparse.Namespace) -> int:
-    status = get_json("/api/status")
-    if status is None:
-        print("not running: nothing answers on http://{}:{}/".format(HOST, PORT))
-        return 1
-    print("running: http://{}:{}/".format(HOST, PORT))
-    kinematics = get_json("/api/kinematics/status") or {}
-    for label, payload in (("simulation", status), ("kinematics", kinematics)):
-        state = payload.get("state") if isinstance(payload.get("state"), dict) else {}
-        engine = payload.get("engine") or state.get("engine")
-        print("{}: running={} job={}{}".format(
-            label, bool(payload.get("running")), payload.get("jobId"), " engine={}".format(engine) if engine else ""))
-    return 0
 
 
 def command_desk(args: argparse.Namespace) -> int:
@@ -190,18 +163,13 @@ def command_logs(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="FR5 launcher (8094 page and desktop software)")
+    parser = argparse.ArgumentParser(description="FR5 launcher (desktop software)")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("check", help="check environment and port").set_defaults(func=command_check)
-    start = sub.add_parser("start", help="run scripts/start_web.sh")
-    start.add_argument("--foreground", action="store_true", help="run in the foreground")
-    start.set_defaults(func=command_start)
-    sub.add_parser("stop", help="run scripts/stop_web.sh").set_defaults(func=command_stop)
-    sub.add_parser("status", help="query /api/status").set_defaults(func=command_status)
+    sub.add_parser("check", help="check the environment").set_defaults(func=command_check)
     desk = sub.add_parser("desk", help="run scripts/start_desk.sh (the desktop software); other arguments pass on")
     desk.add_argument("desk_args", nargs=argparse.REMAINDER)
     desk.set_defaults(func=command_desk)
-    logs = sub.add_parser("logs", help="tail work/logs/web_8094.log")
+    logs = sub.add_parser("logs", help="tail work/logs/desk.log")
     logs.add_argument("-n", "--lines", type=int, default=80)
     logs.set_defaults(func=command_logs)
     return parser

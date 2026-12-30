@@ -26,11 +26,13 @@
 
 | 目录 | 由谁写入 |
 | --- | --- |
-| `web_runs/<jobId>/` | 8094 页面虚拟仿真（`src/sim/simulate.py`） |
-| `kinematics_results/<实验名>_<jobId>_<时间戳>/` | 8094 页面理论计算 |
-| `kinematics_job_logs/`、`sync_job_logs/` | 8094 后端任务日志 |
-| `logs/` | 网页服务日志和 PID（`scripts/start_web.sh`、启动器） |
-| `fr5_web_input_trajectories/` | 前端风格输入生成的轨迹 `.txt` 与元数据 |
+| `desk/sessions/<日期>/<时刻>_<工位>_<组号或学号>_e1\|e2\|e3/` | 桌面软件的实验记录和报告；在软件的「教师维护 → 历史数据」里查看、导出、删除 |
+| `desk/calibration/`、`desk/calibration_push/` | 教师的传感器标定（开孔板、推板） |
+| `desk/export/` | 导出历史数据时暂存的 zip，退出教师维护时删除 |
+| `desk_demo/` | 演示版的记录、设置和标定 |
+| `logs/desk.log` | 桌面软件的日志 |
+| `web_runs/`、`kinematics_results/`、`kinematics_job_logs/`、`sync_job_logs/`、`logs/web_8094.*` | 旧 8094 网页留下的（2026-12-30 停用，不再写入）；确认不需要后可以删除 |
+| `fr5_web_input_trajectories/` | `web_input` 命令行生成的轨迹 `.txt` 与元数据 |
 | `运动学实验结果/`、`运动学计算结果/`、`运动学实际结果/`、`运动学对比结果/`、`理想运动状况/`、`实际运动状况/`、`力矩数据与图像/` `fr5lab.experiments.kinematics`（原 `src/kinematics/`）与 `src/robot/` 的命令行脚本 |
 | `robot_probe/`、`robot_motion/` | `src/robot/probe_robot_readonly.py`、`motion_smoke_test.py` |
 | `sjtu01_runs/` | 从 sjtu01 拷回的实机运行输出 |

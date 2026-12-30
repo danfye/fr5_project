@@ -1,7 +1,4 @@
-"""Move the FR5 to a joint pose with one MoveJ. This MOVES THE REAL ARM.
-
-The 8094 page calls it before a synchronized run (``--target ... --skip-tool-config``).
-"""
+"""Move the FR5 to a joint pose with one MoveJ. This MOVES THE REAL ARM."""
 import argparse
 from typing import List
 

@@ -45,7 +45,7 @@ CHRONO_SUMMARY_PREFIX = "Chrono 求解"
 CHRONO_TIMEOUT_S = 600.0
 RATES_FILE = "trajectory_rates.csv"
 MEASURED_CSV = "actual_joint_centers_and_velocities.csv"
-COLLISION_CLEARANCE_M = 0.0015      # the 8094 default
+COLLISION_CLEARANCE_M = 0.0015      # parts closer than this count as touching
 COLLISION_STRIDE = 5                # screen every 5th sample (40 ms)
 # child5 and child7 sit on either side of the short J6 link (child6), like child4/child6 which the
 # checker already ignores. Their boxes come within the clearance whenever J5 is near ±90° (every

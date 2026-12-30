@@ -79,11 +79,11 @@ CHRONO_SUMMARY_PREFIX = "Chrono 求解"  # first word of chrono_solve's summary 
 
 
 class Terminated(Exception):
-    """SIGTERM (the 8094 Stop button), raised as an exception so cleanup and metadata still run."""
+    """SIGTERM, raised as an exception so cleanup and metadata still run."""
 
 
 def _raise_terminated(signum, frame) -> None:
-    # Ignore further SIGTERMs so they cannot cut the cleanup short; 8094 sends SIGKILL after 3 s.
+    # Ignore further SIGTERMs so they cannot cut the cleanup short.
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     raise Terminated("收到 SIGTERM，实验被停止")
 
@@ -164,7 +164,7 @@ class MotionResult:
     final_joint_angles: Optional[List[float]] = None
     endpoint_errors: Optional[List[float]] = None
     error_message: Optional[str] = None
-    # Stopped by SIGTERM (8094 Stop) or Ctrl+C: the outputs are kept to what is quick to write.
+    # Stopped by SIGTERM or Ctrl+C: the outputs are kept to what is quick to write.
     terminated: bool = False
     cleanup_errors: List[str] = field(default_factory=list)
 
@@ -732,7 +732,7 @@ def _clean_up_motion(config, trajectory, result, arm, servo_started, live_writer
 
 
 def save_actual_results_if_possible(config: ExperimentConfig, motion_result: MotionResult) -> Optional[Path]:
-    """Measured CSVs and, unless the run was stopped (8094 kills it 3 s after SIGTERM), the plots."""
+    """Measured CSVs and, unless the run was stopped, the plots."""
     from fr5lab.experiments.kinematics.measured import write_measured_outputs
 
     if not motion_result.frames:
@@ -968,7 +968,7 @@ def run(argv: Optional[List[str]] = None) -> int:
             return 0
 
         motion_result = execute_motion_and_collect(config, trajectory)
-        # Record the motion before the slower outputs; 8094 kills a stopped job 3 s after SIGTERM.
+        # Record the motion before the slower outputs, in case the job is killed there.
         record("motion_failed" if motion_result.error_message else "motion_recorded")
         actual_csv = save_actual_results_if_possible(config, motion_result)
 

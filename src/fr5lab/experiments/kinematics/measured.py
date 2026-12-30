@@ -164,7 +164,7 @@ def write_measured_outputs(
 
     Returns the measured kinematics CSV, or None if no ServoJ was sent. With ``plots`` (a run
     that was not stopped) the fitted CSV and the plots are written next to it; a stopped run
-    keeps only the plain tables, since 8094 kills it 3 s after SIGTERM.
+    keeps only the plain tables, which are quick to write.
     """
     if not frames:
         return None
