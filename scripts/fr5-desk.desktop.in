@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=@NAME@
+Comment=@COMMENT@
+Exec=@EXEC@
+Icon=@ICON@
+Terminal=false
+Categories=Education;Physics;
+StartupNotify=true
+StartupWMClass=@WMCLASS@

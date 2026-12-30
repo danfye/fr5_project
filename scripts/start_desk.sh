@@ -1,22 +1,50 @@
 #!/usr/bin/env bash
 # Start the desktop software 机械臂理论力学实验平台 (src/desk/app.py) in the foreground; arguments pass through
 # (see --help). The window starts its own backend; stderr is also appended to work/logs/desk.log.
-# Env: FR5_PYTHON (an interpreter with PySide6, aiohttp and tomli-w, e.g. the fr5-local conda env),
+# The icon on the desktop (scripts/install_desktop_entry.sh) runs this script too.
+# With --demo first: the same software with a simulated arm, sensor, weights and sand (tests/desk_demo.py), which
+# never reaches a real arm; its sessions are in work/desk_demo.
+# Env: FR5_PYTHON (an interpreter with PySide6, aiohttp and tomli-w, e.g. the fr5-local conda env; without it
+#      the one the install script wrote to ~/.config/fr5/fr5-desk.env, else python3),
 #      FR5_STATION_CONFIG (station file, default ~/.config/fr5/station.toml), FR5_ROBOT_IP.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 LOG_DIR="${REPO_ROOT}/work/logs"
-PYTHON_BIN="${FR5_PYTHON:-python3}"
+ENV_FILE="${HOME}/.config/fr5/fr5-desk.env"
+
+fail() {    # started from the icon nobody sees a terminal
+  echo "$1" >&2
+  if [[ ! -t 2 && -n "${DISPLAY:-}" ]] && command -v zenity >/dev/null 2>&1; then
+    zenity --error --no-markup --width=420 --title="机械臂理论力学实验平台" --text="$2" >/dev/null 2>&1 || true
+  fi
+  exit 1
+}
+
+PYTHON_BIN="${FR5_PYTHON:-}"
+if [[ -z "${PYTHON_BIN}" && -f "${ENV_FILE}" ]]; then
+  PYTHON_BIN="$(sed -n 's/^FR5_PYTHON=//p' "${ENV_FILE}" | tail -n 1)"
+fi
+PYTHON_BIN="${PYTHON_BIN:-python3}"
+
+ENTRY="src/desk/app.py"
+MODULES="PySide6.QtWebEngineWidgets, aiohttp, tomli_w"
+if [[ "${1:-}" == "--demo" ]]; then
+  shift
+  ENTRY="tests/desk_demo.py"
+  MODULES="${MODULES}, akai_fr_xmlrpc"
+fi
 
 if ! command -v "${PYTHON_BIN}" >/dev/null 2>&1; then
-  echo "Python executable not found: ${PYTHON_BIN}" >&2
-  exit 1
+  fail "Python executable not found: ${PYTHON_BIN}" "找不到 Python：${PYTHON_BIN}。请重新运行 scripts/install_desktop_entry.sh。"
 fi
-if ! "${PYTHON_BIN}" -c "import PySide6.QtWebEngineWidgets, aiohttp, tomli_w" 2>/dev/null; then
-  echo "${PYTHON_BIN} lacks PySide6 (QtWebEngine), aiohttp or tomli-w; use the env of src/sim/environment.yml" >&2
-  exit 1
+if ! "${PYTHON_BIN}" -c "import ${MODULES}" 2>/dev/null; then
+  fail "${PYTHON_BIN} cannot import ${MODULES}; use the env of src/sim/environment.yml" \
+       "软件的运行环境不完整，请按《实机控制依赖与配置说明》重新安装。"
 fi
+
+# Under Wayland a program may not put its window in front, which the call for the emergency stop needs.
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"
 mkdir -p "${LOG_DIR}"
-exec "${PYTHON_BIN}" "${REPO_ROOT}/src/desk/app.py" "$@" 2> >(tee -a "${LOG_DIR}/desk.log" >&2)
+exec "${PYTHON_BIN}" "${REPO_ROOT}/${ENTRY}" "$@" 2> >(tee -a "${LOG_DIR}/desk.log" >&2)
