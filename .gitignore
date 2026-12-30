@@ -21,6 +21,9 @@ __pycache__/
 !/work/remote_materials/
 !/work/samples/
 
+# The moving sand of experiment 3 (12 MB per case) is copied to the lab machine by hand; without it the page shows the curves only.
+/work/verified/sph_lib_v1/sand/
+
 # Historical verification log bundled with the recovered archive.
 !/work/verified/web_run/simulation/chrono.log
 

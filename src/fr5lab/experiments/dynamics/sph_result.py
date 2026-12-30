@@ -95,6 +95,13 @@ def frame_files(folder: Path) -> List[Path]:
     return sorted((folder / OUTPUT_DIR / "frames").glob("*.bin"))
 
 
+def read_head(path: Path) -> Tuple[float, float, float]:
+    """Time, tip x and tip z of a frame."""
+    with path.open("rb") as stream:
+        time_s, tip_x, tip_z = np.frombuffer(stream.read(28), np.float64, 3, 4)
+    return float(time_s), float(tip_x), float(tip_z)
+
+
 def read_frame(path: Path) -> Tuple[float, float, float, np.ndarray]:
     """Time, tip x, tip z and the (n, 14) particle table in the order of FRAME_COLUMNS."""
     raw = path.read_bytes()

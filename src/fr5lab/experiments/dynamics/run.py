@@ -4,14 +4,16 @@ theory    wedge theory of the pushes: a table with force, moment, work and inert
 hand      the student's calculation step by step, with the two factors the manual tabulates
 sph-case  input folder of one SPH push (solver settings and plate path)
 compare   finished SPH pushes against the theory: a table and the figures
+library   put finished SPH pushes into the library the desktop software reads
 """
 
 from __future__ import annotations
 
 import argparse
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from fr5lab.experiments.dynamics.presets import CASES
 
@@ -53,18 +55,23 @@ def _sph_case(args: argparse.Namespace) -> None:
     if args.stroke_mm is not None:
         case = replace(case, stroke=args.stroke_mm / 1e3)
     settings = SphSettings(spacing=args.spacing_mm / 1e3, insert_speed=args.insert_speed_mm_s / 1e3)
+    if args.frame_interval_s is not None:
+        settings = replace(settings, frame_interval_s=args.frame_interval_s)
     print(write_case(args.output_dir, case, settings))
+
+
+def _runs(entries: List[str]) -> List[Tuple[str, Path]]:
+    pairs = [entry.partition("=") for entry in entries]
+    for name, sign, folder in pairs:
+        if name not in CASES or not folder:
+            raise SystemExit(f"--run 的写法是 工况=结果目录，收到 {name + sign + folder!r}")
+    return [(name, Path(folder)) for name, _, folder in pairs]
 
 
 def _compare(args: argparse.Namespace) -> None:
     from fr5lab.experiments.dynamics import compare
 
-    items = []
-    for entry in args.run:
-        name, _, folder = entry.partition("=")
-        if name not in CASES or not folder:
-            raise SystemExit(f"--run 的写法是 工况=结果目录，收到 {entry!r}")
-        items.append(compare.compare(Path(folder), CASES[name]))
+    items = [compare.compare(folder, CASES[name]) for name, folder in _runs(args.run)]
     args.output_dir.mkdir(parents=True, exist_ok=True)
     compare.write_table(args.output_dir / compare.TABLE_FILE, items)
     for item in items:
@@ -81,6 +88,18 @@ def _compare(args: argparse.Namespace) -> None:
     if not args.no_figures:
         compare.write_figures(args.output_dir, items)
     print(args.output_dir / compare.TABLE_FILE)
+
+
+def _library(args: argparse.Namespace) -> None:
+    from fr5lab.experiments.dynamics import library
+
+    for name, folder in _runs(args.run):
+        entry = library.add(args.library_dir, folder, CASES[name], date.today().isoformat())
+        sand = entry.get("sand")
+        print(f"{name}: H {entry['H']:.2f} N，V {entry['V']:.2f} N，M {entry['M']:.3f} N·m，W {entry['W']:.3f} J，"
+              + (f"沙粒 {sand['count']} 颗 × {len(sand['strokes_mm'])} 帧" if sand else "没有沙粒"))
+    left = library.missing(library.load(args.library_dir))
+    print("还缺：" + "、".join(left) if left else "八种工况齐全")
 
 
 def main(argv: Optional[List[str]] = None) -> None:
@@ -101,6 +120,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     sph.add_argument("--spacing-mm", type=float, default=5.0, help="粒子间距")
     sph.add_argument("--insert-speed-mm-s", type=float, default=0.0, help="插入速度；0 表示板一开始就在沙中")
     sph.add_argument("--stroke-mm", type=float, help="推进行程；默认用工况的行程，只求稳态阻力时可以缩短")
+    sph.add_argument("--frame-interval-s", type=float, help="每隔多少秒存一帧沙粒；动画用 1.2 mm 一帧，即 30 mm/s 时 0.04 s")
     sph.add_argument("--output-dir", type=Path, required=True)
     sph.set_defaults(run_command=_sph_case)
 
@@ -109,6 +129,11 @@ def main(argv: Optional[List[str]] = None) -> None:
     compare.add_argument("--output-dir", type=Path, required=True)
     compare.add_argument("--no-figures", action="store_true")
     compare.set_defaults(run_command=_compare)
+
+    library = commands.add_parser("library", help="把算完的 SPH 结果放进软件用的结果库")
+    library.add_argument("--run", action="append", required=True, metavar="工况=结果目录")
+    library.add_argument("--library-dir", type=Path, required=True)
+    library.set_defaults(run_command=_library)
 
     args = parser.parse_args(argv)
     args.run_command(args)

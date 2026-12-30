@@ -17,6 +17,7 @@ untouched), or :func:`apply` once at start-up in an application that uses this s
 """
 from __future__ import annotations
 
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
@@ -120,10 +121,13 @@ def apply() -> None:
     matplotlib.rcParams.update(rc_params())
 
 
+_ONE_AT_A_TIME = threading.RLock()      # rcParams belong to the whole process
+
+
 @contextmanager
 def paper_rc() -> Iterator[None]:
-    """The style for the figures created and saved inside the block."""
-    with matplotlib.rc_context(rc_params()):
+    """The style for the figures created and saved inside the block; other threads wait with theirs."""
+    with _ONE_AT_A_TIME, matplotlib.rc_context(rc_params()):
         yield
 
 

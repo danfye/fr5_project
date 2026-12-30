@@ -1,5 +1,6 @@
-"""Figures of experiment 3: one quantity against the stroke, the steady values of several pushes,
-and the moving sand at the middle of the plate with the theoretical rupture plane.
+"""Figures of experiment 3: one quantity against the stroke (theory with simulation, or both with what was
+measured), the steady values of several pushes, and the moving sand at the middle of the plate with the
+theoretical rupture plane.
 
 Theory is black: dashed for the textbook plane wedge, dash-dotted for the extended wedge of the
 manual (swept sand, constant volume, curved rupture surface, finite width). The simulation is blue with
@@ -60,6 +61,48 @@ def stroke_figure(data: StrokeCurves) -> Figure:
     style.set_padded_limits(curves, s, np.concatenate([data.simulation, data.extended, [data.plane]]), y_zero=True,
                             y_headroom=0.5)
     style.set_padded_limits(errors, s, np.concatenate(differences), y_zero=True, y_headroom=0.45)
+    fig.align_ylabels([curves, errors])
+    style.legend_clear_of_data(fig, curves, style.inside_legend(curves))
+    style.legend_clear_of_data(fig, errors, style.inside_legend(errors, handlelength=3.0))
+    return fig
+
+
+def measured_figure(name: str, unit: str, theory: Tuple[np.ndarray, np.ndarray], simulation: Tuple[np.ndarray, np.ndarray],
+                    runs: Sequence[Tuple[np.ndarray, np.ndarray]], steady_mm: Tuple[float, float],
+                    limit_percent: Optional[float] = None) -> Figure:
+    """One quantity of one push, each as (stroke in mm, values): the repeated pushes with their mean above, how far
+    theory and simulation are from that mean, in percent of its average over ``steady_mm``, below.
+    """
+    fig, curves, errors = style.new_curve_error_figure(error_height_in=3.4)
+    s = np.asarray(runs[0][0], dtype=float)
+    measured = np.array([np.interp(s, *run) for run in runs])
+    mean, every = measured.mean(axis=0), style.markevery(len(s), 1)
+    for axes in (curves, errors):
+        axes.axvspan(*steady_mm, color="0.88", zorder=0, linewidth=0)
+    if len(runs) > 1:
+        curves.fill_between(s, measured.min(axis=0), measured.max(axis=0), color=style.MEASUREMENT["color"],
+                            alpha=style.BAND_ALPHA, linewidth=0, zorder=1)
+    curves.plot(*theory, label="理论", zorder=5, **EXTENDED)
+    curves.plot(*simulation, label="仿真", zorder=4, markevery=style.markevery(len(simulation[0]), 1), **style.SIMULATION)
+    curves.plot(s, mean, label="实测" if len(runs) == 1 else f"实测（{len(runs)} 次均值）", zorder=3,
+                markevery=style.markevery(len(s), 2), **style.MEASUREMENT)
+    scale = abs(float(mean[(s >= steady_mm[0]) & (s <= steady_mm[1])].mean()))
+    errors.axhline(0.0, color="black", linewidth=1.2, zorder=1)
+    differences = []
+    for (x, values), look, label in ((theory, EXTENDED, "理论"), (simulation, style.SIMULATION, "仿真")):
+        difference = 100.0 * (np.interp(s, x, values) - mean) / scale
+        marks = {"markevery": every} if "marker" in look else {}
+        errors.plot(s, difference, label=label, zorder=3, **marks, **look)
+        differences.append(difference)
+    if limit_percent is not None:
+        for sign in (-1.0, 1.0):
+            errors.axhline(sign * limit_percent, zorder=2, label=f"仿真允许 ±{limit_percent:.0f}%" if sign > 0 else None,
+                           **style.SIMULATION_THRESHOLD)
+        differences.append(np.array([-limit_percent, limit_percent]))
+    style.label_axes(curves, None, f"{name} ({unit})")
+    style.label_axes(errors, STROKE_LABEL, "与实测之差 (%)")
+    style.set_padded_limits(curves, s, np.concatenate([measured.ravel(), theory[1], simulation[1]]), y_zero=True, y_headroom=0.5)
+    style.set_padded_limits(errors, s, np.concatenate(differences), y_zero=True, y_headroom=0.6)
     fig.align_ylabels([curves, errors])
     style.legend_clear_of_data(fig, curves, style.inside_legend(curves))
     style.legend_clear_of_data(fig, errors, style.inside_legend(errors, handlelength=3.0))

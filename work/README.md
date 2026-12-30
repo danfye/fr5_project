@@ -18,6 +18,7 @@
 | `verified/real_arm_20261220/` | 2026-12-20 实机证据：工况 B 定稿（3 s、2 s 各 3 次及评定）、桌面软件脚本化按住验收（A、B 各 3 次，五种停止）（见目录内 README） |
 | `verified/dynamics_20261224/` | 2026-12-24 实验三推板推沙的 SPH 仿真：板受力的记录和与理论的对照表，砂参数为假设值（见目录内 README） |
 | `verified/dynamics_20261225/` | 2026-12-25 按现在的推板（一块板、推进 100 mm）重算的四个工况和验收结果（见目录内 README） |
+| `verified/sph_lib_v1/` | 实验三的仿真结果库：8 个工况板受力随推进距离的曲线（CSV）和 `index.json`，由 `python3 -m fr5lab.experiments.dynamics.run library` 生成，砂参数为假设值。同目录的 `sand/`（沙粒位置和速度，每个工况约 12 MB）不入库，要显示沙粒的电脑单独复制 |
 | `remote_materials/` | 原开发机远程仿真的视频和截图（2026-11） |
 | `samples/` | 示例轨迹文件 |
 

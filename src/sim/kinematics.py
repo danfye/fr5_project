@@ -58,6 +58,11 @@ def obb_overlaps(first, second, clearance=0.0):
     half_a = half_a + clearance
     half_b = half_b + clearance
     difference = center_b - center_a
+    # The faces of either box separate most pairs; the edges need the slower loop.
+    turned = np.abs(axes_a.T @ axes_b)
+    if (np.abs(axes_a.T @ difference) > half_a + turned @ half_b + 1e-12).any() \
+            or (np.abs(axes_b.T @ difference) > half_b + turned.T @ half_a + 1e-12).any():
+        return False
     directions = [axes_a[:, i] for i in range(3)]
     directions.extend(axes_b[:, i] for i in range(3))
     directions.extend(np.cross(axes_a[:, i], axes_b[:, j]) for i in range(3) for j in range(3))
