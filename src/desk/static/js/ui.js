@@ -309,9 +309,10 @@ export function toast(level, text, { title, timeout } = {}) {
 
 // ---------------------------------------------------------------- modal dialogs
 /**
- * modal({title, body: Node, actions: [{label, kind, value, submit}], dismissable})
+ * modal({title, body: Node, actions: [{label, kind, value, submit, start}], dismissable})
  * Resolves with the value of the chosen action (null when dismissed). An action with
  * `submit` runs it first; if it throws, the dialog stays open and shows the error.
+ * Enter takes the last action, or the one with `start`: 「取消」 where the other cannot be undone.
  */
 export function modal({ title, body, actions = [], dismissable = true, width, onOpen }) {
   const root = document.getElementById("modal-root");
@@ -333,8 +334,10 @@ export function modal({ title, body, actions = [], dismissable = true, width, on
     const onKey = (event) => {
       if (event.key === "Escape" && dismissable) close(null);
     };
+    let start = null;
     for (const action of actions) {
       const btn = button(action.label, { kind: action.kind || "secondary" });
+      if (action.start) start = btn;
       btn.addEventListener("click", async () => {
         if (action.submit) {
           btn.disabled = true;
@@ -357,7 +360,7 @@ export function modal({ title, body, actions = [], dismissable = true, width, on
     document.addEventListener("keydown", onKey);
     root.append(backdrop);
     onOpen?.(close);
-    const first = dialog.querySelector("input, textarea, select") || footer.lastChild;
+    const first = dialog.querySelector("input, textarea, select") || start || footer.lastChild;
     if (first) setTimeout(() => first.focus(), 30);
   });
 }

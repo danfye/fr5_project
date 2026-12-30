@@ -19,8 +19,16 @@ log = logging.getLogger(__name__)
 
 
 def zip_dir(desk: DeskApp) -> Path:
-    """Where a zip waits to be saved."""
-    return desk.sessions_root.parent / "export"
+    """Where a zip waits to be saved; hidden, so that nobody chooses it to save the zip in."""
+    return desk.sessions_root.parent / ".export"
+
+
+async def clear_zip(desk: DeskApp) -> None:
+    """No zip of student data stays behind. A disk that does not let go of it must not stop the software."""
+    try:
+        await asyncio.to_thread(history.clear, zip_dir(desk))
+    except OSError:
+        log.exception("暂存的 zip 没有删掉")
 
 
 @contextlib.contextmanager
@@ -84,9 +92,11 @@ async def delete(request: web.Request) -> web.Response:
     if desk.session is not None and desk.session.id in keys:
         raise ValueError("正在做的实验不能删除")
     async with desk.busy_with("删除实验记录"):
-        if desk.last_session is not None and desk.last_session.id in keys:
-            desk.last_session = None        # no longer there to go on with
-        with _disk("有的文件没有删掉"):
-            count = await asyncio.to_thread(history.delete, desk.sessions_root, keys)
+        try:
+            with _disk("有的文件没有删掉"):
+                count = await asyncio.to_thread(history.delete, desk.sessions_root, keys)
+        finally:
+            if desk.last_session is not None and not desk.last_session.directory.is_dir():
+                desk.last_session = None        # no longer there to go on with
     desk.note(f"已删除 {count} 次实验的记录", "warn")
     return await _overview(desk)

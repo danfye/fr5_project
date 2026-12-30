@@ -132,8 +132,13 @@ export class HistoryPage {
         h("ul.mdelete", picked.slice(0, 6).map((item) => h("li", [item.started, NAMES[item.experiment], item.students.join("、")].filter(Boolean).join("　"))),
           picked.length > 6 ? h("li", `……共 ${picked.length} 次`) : null),
         picked.some((item) => item.experiment === "e3") ? h("p", "删除后，实验三「8 个工况」的平均值不再包括这些结果。") : null),
-      actions: [{ label: "取消", kind: "ghost" }, { label: "删除", kind: "primary", submit: async () => {
-        this.show(await link.post(`${BASE}/delete`, { sessions: picked.map((item) => item.id) }));
+      actions: [{ label: "取消", kind: "ghost", start: true }, { label: "删除", kind: "primary", submit: async () => {
+        try {
+          this.show(await link.post(`${BASE}/delete`, { sessions: picked.map((item) => item.id) }));
+        } catch (error) {
+          await this.load().catch(() => {});      // some may be gone
+          throw error;
+        }
         toast("ok", `已删除 ${picked.length} 次实验`);
         return true;
       } }],

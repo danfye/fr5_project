@@ -25,7 +25,7 @@ from typing import Dict, Tuple
 import numpy as np
 from aiohttp import WSMsgType, web
 
-from fr5desk import (api_dynamics, api_history, api_statics, compare, config, gating, history, kinematics, pushing,
+from fr5desk import (api_dynamics, api_history, api_statics, compare, config, gating, kinematics, pushing,
                      station as station_module, statics, words)
 from fr5desk.calibration import PUSH
 from fr5desk.desk import (DESK_KEY, REAL_IDLE, DeskApp, at_arm_step, body_of, desk_of, json_error, need_session, not_busy,
@@ -458,11 +458,12 @@ async def maintenance_exit(request: web.Request) -> web.Response:
     if not desk.maintenance:
         raise ValueError("不在维护模式")
     not_moving(desk)
+    not_busy(desk)              # an export would lose its zip
     await desk.stop_reading()
     await desk.release_arm()
     await _take_over(desk, station_module.load(desk.station.path))
     desk.maintenance, desk.procedure = False, None
-    await asyncio.to_thread(history.clear, api_history.zip_dir(desk))
+    await api_history.clear_zip(desk)
     desk.current_step = desk.last_open_step(desk.current_step)
     if desk.session is not None:
         desk.session.event("maintenance_exit")
@@ -614,8 +615,8 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
 
 
 async def _clear_zip(app: web.Application) -> None:
-    """A zip of student data does not stay behind when the software ended before the teacher left the page."""
-    await asyncio.to_thread(history.clear, api_history.zip_dir(app[DESK_KEY]))
+    """The software may have ended before the teacher left the page."""
+    await api_history.clear_zip(app[DESK_KEY])
 
 
 def create_app(desk: DeskApp) -> web.Application:

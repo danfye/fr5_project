@@ -68,11 +68,12 @@ install_entry() {   # id, name, comment, arguments
   fi
   if [[ -d "${DESKTOP_DIR}" && "${DESKTOP_DIR}" != "${HOME}" ]]; then
     cp "${target}" "${DESKTOP_DIR}/$1.desktop"
-    chmod 755 "${DESKTOP_DIR}/$1.desktop"
-    # GNOME starts an icon on the desktop only when the user trusts it.
+    # GNOME starts an icon on the desktop only when the user trusts it. It reads the mark again when the
+    # attributes of the file change, so chmod comes last.
     if ! gio set "${DESKTOP_DIR}/$1.desktop" metadata::trusted true 2>/dev/null; then
       echo "Right-click the icon on the desktop and choose 「允许启动」 once."
     fi
+    chmod 755 "${DESKTOP_DIR}/$1.desktop"
   fi
   echo "Installed $2: ${target}"
 }

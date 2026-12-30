@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
+import os
 import re
 import shutil
 import zipfile
@@ -18,11 +20,14 @@ from typing import Dict, List, Optional, Sequence
 from fr5desk import config
 from fr5desk.records import Session
 
+log = logging.getLogger(__name__)
+
 DAY = re.compile(r"\d{8}")
 SPARE_BYTES = 200 * 1024 * 1024     # left free on the disk beside a zip
 EXPORTED = "已导出报告"
 UNREADABLE = "记录读不出来"
 WHAT = {"reports": "实验报告", "data": "实验数据"}
+ZIP = re.compile(rf"({'|'.join(WHAT.values())})_\d{{8}}_\d{{6}}\.zip")
 
 
 def folders(sessions_root: Path) -> Dict[str, Path]:
@@ -57,6 +62,18 @@ def _reports(folder: Path, session: Optional[Session]) -> List[Path]:
     return current or sorted(exported.glob("*.html"), key=lambda path: path.stat().st_mtime)[-1:]
 
 
+def _files(folder: Path) -> List[Path]:
+    """Everything recorded in a session; OSError when a part of it cannot be read.
+
+    A link is left out: what it points to is not part of the session.
+    """
+    def stop(error: OSError) -> None:
+        raise error
+
+    found = [Path(base) / name for base, _, names in os.walk(folder, onerror=stop) for name in names]
+    return sorted(path for path in found if not path.is_symlink() and path.is_file())
+
+
 def _started(folder: Path, session: Optional[Session]) -> str:
     if session is not None:
         return str(session.data["started_at"])[:16].replace("T", " ")
@@ -67,8 +84,13 @@ def _started(folder: Path, session: Optional[Session]) -> str:
 
 def _entry(key: str, folder: Path) -> Dict[str, object]:
     session = _load(folder)
-    reports = _reports(folder, session)
-    if session is None:
+    whole = True
+    try:
+        reports, size = _reports(folder, session), sum(path.stat().st_size for path in _files(folder))
+    except OSError as error:            # the others are listed all the same
+        log.warning("%s 不能全部读出：%s", key, error)
+        whole, reports, size = False, [], 0
+    if session is None or not whole:
         state = UNREADABLE
     elif reports:
         state = EXPORTED
@@ -76,8 +98,7 @@ def _entry(key: str, folder: Path) -> Dict[str, object]:
         state = f"做到「{dict(config.STEPS[session.experiment])[session.last_step()]}」"
     return {"id": key, "started": _started(folder, session), "experiment": session.experiment if session else None,
             "students": [str(item) for item in session.data["students"]] if session else [], "state": state,
-            "reports": [path.name for path in reports],
-            "bytes": sum(path.stat().st_size for path in folder.rglob("*") if path.is_file())}
+            "reports": [path.name for path in reports], "bytes": size}
 
 
 def overview(sessions_root: Path) -> Dict[str, object]:
@@ -122,7 +143,7 @@ def _list(chosen: Dict[str, Path]) -> bytes:
 
 
 def pack(sessions_root: Path, keys: Sequence[str], what: str, target_dir: Path) -> Path:
-    """Write a zip of the chosen sessions into ``target_dir``, which holds nothing else afterwards.
+    """Write a zip of the chosen sessions into ``target_dir``, instead of the one made before.
 
     ``reports``: the reports only, as PDF where there is one, a folder per day. ``data``: everything recorded.
     """
@@ -137,12 +158,11 @@ def pack(sessions_root: Path, keys: Sequence[str], what: str, target_dir: Path) 
                 path = pdf if pdf.is_file() else path
                 files.append((path, f"{folder.parent.name}/{path.name}"))
         else:
-            files += [(path, f"{key}/{path.relative_to(folder).as_posix()}")
-                      for path in sorted(folder.rglob("*")) if path.is_file()]
+            files += [(path, f"{key}/{path.relative_to(folder).as_posix()}") for path in _files(folder)]
     if not files:
         raise ValueError("选中的实验还没有导出过报告")
     clear(target_dir)
-    target_dir.mkdir(parents=True)
+    target_dir.mkdir(parents=True, exist_ok=True)
     if sum(path.stat().st_size for path, _ in files) + SPARE_BYTES > _free(target_dir):
         raise ValueError("磁盘空间不够，请少选一些")
     target = target_dir / f"{WHAT[what]}_{datetime.now():%Y%m%d_%H%M%S}.zip"
@@ -155,20 +175,27 @@ def pack(sessions_root: Path, keys: Sequence[str], what: str, target_dir: Path) 
 
 
 def clear(target_dir: Path) -> None:
-    """Remove the zip made last; one that is being saved is still read to its end."""
-    if target_dir.is_dir():
-        shutil.rmtree(target_dir)
+    """Remove the zips made here, nothing else; one that is being saved is still read to its end."""
+    if not target_dir.is_dir():
+        return
+    for path in list(target_dir.iterdir()):
+        if ZIP.fullmatch(path.name):
+            path.unlink()
+    if not any(target_dir.iterdir()):
+        target_dir.rmdir()
 
 
 def delete(sessions_root: Path, keys: Sequence[str]) -> int:
     """Delete the chosen sessions for good; how many.
 
     Each is moved out of the sessions folder first: one that cannot be removed completely, or the power going
-    off, leaves no half session in the list. What was left over last time goes with the next deletion.
+    off, leaves no half session in the list. What was left over goes with a later deletion, if it can; OSError
+    when something of the chosen ones is still on the disk.
     """
     chosen = _chosen(sessions_root, keys)
-    leaving = Path(sessions_root).parent / "deleted"
+    leaving = Path(sessions_root).resolve().parent / ".deleted"      # beside the real folder: a move, not a copy
     leaving.mkdir(exist_ok=True)
+    earlier = set(leaving.iterdir())
     for key, folder in chosen.items():
         target, number = leaving / key.replace("/", "_"), 1
         while target.exists():
@@ -179,5 +206,15 @@ def delete(sessions_root: Path, keys: Sequence[str]) -> int:
             folder.parent.rmdir()       # the day, when this was its last session
         except OSError:
             pass
-    shutil.rmtree(leaving)
+    failed = None
+    for folder in list(leaving.iterdir()):
+        try:
+            shutil.rmtree(folder)
+        except OSError as error:
+            log.warning("%s 没有删掉：%s", folder, error)
+            failed = failed if folder in earlier else error
+    if failed is not None:
+        raise failed
+    if not any(leaving.iterdir()):
+        leaving.rmdir()
     return len(chosen)

@@ -19,7 +19,7 @@ fail() {    # started from the icon nobody sees a terminal
   if [[ ! -t 2 && -n "${DISPLAY:-}" ]] && command -v zenity >/dev/null 2>&1; then
     zenity --error --no-markup --width=420 --title="机械臂理论力学实验平台" --text="$2" >/dev/null 2>&1 || true
   fi
-  exit 1
+  exit "${3:-1}"
 }
 
 PYTHON_BIN="${FR5_PYTHON:-}"
@@ -46,5 +46,22 @@ fi
 
 # Under Wayland a program may not put its window in front, which the call for the emergency stop needs.
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"
-mkdir -p "${LOG_DIR}"
-exec "${PYTHON_BIN}" "${REPO_ROOT}/${ENTRY}" "$@" 2> >(tee -a "${LOG_DIR}/desk.log" >&2)
+if ! mkdir -p "${LOG_DIR}" || ! touch "${LOG_DIR}/desk.log"; then
+  fail "cannot write to ${LOG_DIR}" "软件不能在 ${REPO_ROOT}/work 里保存数据，请检查磁盘空间和文件夹权限。"
+fi
+
+# The script stays while the software runs, to say so when the software ends before its window is there.
+"${PYTHON_BIN}" "${REPO_ROOT}/${ENTRY}" "$@" 2> >(tee -a "${LOG_DIR}/desk.log" >&2) &
+CHILD=$!
+STOPPED=""
+trap 'STOPPED=1; kill -TERM "${CHILD}" 2>/dev/null || true' INT TERM HUP
+CODE=0
+wait "${CHILD}" || CODE=$?
+if [[ -n "${STOPPED}" ]]; then
+  CODE=0
+  wait "${CHILD}" || CODE=$?      # the first one ended with the signal, not with the software
+fi
+if [[ "${CODE}" -ne 0 && -z "${STOPPED}" && "${SECONDS}" -lt 30 ]]; then
+  fail "the software ended with code ${CODE}" "软件没有正常打开。请把 ${LOG_DIR}/desk.log 发给负责维护的老师。" "${CODE}"
+fi
+exit "${CODE}"

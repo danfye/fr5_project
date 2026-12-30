@@ -28,7 +28,7 @@
 | --- | --- |
 | `desk/sessions/<日期>/<时刻>_<工位>_<组号或学号>_e1\|e2\|e3/` | 桌面软件的实验记录和报告；在软件的「教师维护 → 历史数据」里查看、导出、删除 |
 | `desk/calibration/`、`desk/calibration_push/` | 教师的传感器标定（开孔板、推板） |
-| `desk/export/` | 导出历史数据时暂存的 zip，退出教师维护时删除 |
+| `desk/.export/`、`desk/.deleted/` | 导出历史数据时暂存的 zip，退出教师维护时删除；正在删除的记录，删完后不留 |
 | `desk_demo/` | 演示版的记录、设置和标定 |
 | `logs/desk.log` | 桌面软件的日志 |
 | `web_runs/`、`kinematics_results/`、`kinematics_job_logs/`、`sync_job_logs/`、`logs/web_8094.*` | 旧 8094 网页留下的（2026-12-30 停用，不再写入）；确认不需要后可以删除 |

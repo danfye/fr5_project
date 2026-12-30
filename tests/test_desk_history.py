@@ -62,7 +62,7 @@ class HistoryTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="fr5desk_history_")
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "sessions"
-        self.zips = Path(tmp.name) / "export"
+        self.zips = Path(tmp.name) / ".export"
         self.old = record(self.root, "20261227", "090000", reports=("实验二_A_1", "实验二_A_2"))
         self.new = record(self.root, "20261228", "101500", "e1", ("2026102", "2026103"), step="handcalc")
 
@@ -109,8 +109,52 @@ class HistoryTest(unittest.TestCase):
             rows = list(csv.reader(io.StringIO(archive.read("清单.csv").decode("utf-8-sig"))))
         self.assertEqual(rows[1:], [["2026-12-28 10:15", "实验一", "2026102、2026103", "做到「手算录入」", self.new.id],
                                     ["2026-12-27 09:00", "实验二", "2026101", "已导出报告", self.old.id]])
+        for name in ("实验报告_张老师.zip", "成绩.xlsx"):               # somebody saved something there
+            (self.zips / name).write_bytes(b"x")
+        history.clear(self.zips)
+        self.assertEqual(sorted(path.name for path in self.zips.iterdir()), ["实验报告_张老师.zip", "成绩.xlsx"])
+        history.pack(self.root, both, "reports", self.zips)
+        for path in self.zips.iterdir():
+            path.unlink()
         history.clear(self.zips)
         self.assertFalse(self.zips.exists())
+
+    def test_a_link_is_not_followed(self):
+        outside = self.root.parent / "outside"
+        outside.mkdir()
+        (outside / "secret.txt").write_text("x", encoding="utf-8")
+        (self.old.directory / "file.txt").symlink_to(outside / "secret.txt")
+        (self.old.directory / "folder").symlink_to(outside, target_is_directory=True)
+        names = self.names(history.pack(self.root, [self.old.id], "data", self.zips))
+        self.assertIn(f"{self.old.id}/session.json", names)
+        self.assertFalse([name for name in names if "file.txt" in name or "folder" in name or "secret" in name])
+        history.delete(self.root, [self.old.id])
+        self.assertTrue((outside / "secret.txt").is_file())
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_a_folder_that_cannot_be_read_is_not_passed_over(self):
+        for mode in (0o000, 0o444):
+            locked = self.old.condition_dir()
+            locked.chmod(mode)
+            try:
+                new, old = history.overview(self.root)["sessions"]
+                self.assertEqual((new["state"], old["state"], old["bytes"]), ("做到「手算录入」", "记录读不出来", 0))
+                with self.assertRaises(OSError):
+                    history.pack(self.root, [self.old.id], "data", self.zips)
+            finally:
+                locked.chmod(0o755)
+
+    def test_the_sessions_on_another_disk(self):
+        real = self.root.parent / "disk" / "sessions"
+        real.parent.mkdir()
+        self.root.rename(real)
+        self.root.symlink_to(real, target_is_directory=True)
+        moved = []
+        rename = Path.rename
+        with mock.patch.object(Path, "rename", lambda path, target: (moved.append(Path(target)), rename(path, target))[1]):
+            self.assertEqual(history.delete(self.root, [self.old.id]), 1)
+        self.assertEqual(moved[0].parent, real.parent / ".deleted")
+        self.assertEqual(list(history.folders(self.root)), [self.new.id])
 
     def test_a_report_without_pdf_goes_as_html(self):
         session = record(self.root, "20261229", "080000", reports=("实验二_B_3",), pdf=False)
@@ -133,7 +177,7 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(list(history.folders(self.root)), [self.new.id, beside.id])
         self.assertEqual(history.delete(self.root, [beside.id, self.new.id]), 2)
         self.assertEqual(list(self.root.iterdir()), [])                 # the empty days went too
-        self.assertFalse((self.root.parent / "deleted").exists())
+        self.assertFalse((self.root.parent / ".deleted").exists())
 
     def test_nothing_outside_the_list_can_be_named(self):
         outside = self.root.parent / "20261201" / "kept"
@@ -158,7 +202,21 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(list(history.folders(self.root)), [self.new.id])
         again = record(self.root, "20261227", "090000")                 # the same name once more
         history.delete(self.root, [again.id])
-        self.assertFalse((self.root.parent / "deleted").exists())       # with what was left over
+        self.assertFalse((self.root.parent / ".deleted").exists())       # with what was left over
+
+    def test_what_was_left_over_does_not_spoil_the_next_deletion(self):
+        stuck = self.root.parent / ".deleted" / "20261201_stuck"
+        stuck.mkdir(parents=True)
+        remove = history.shutil.rmtree
+
+        def rmtree(path):
+            if Path(path).name.endswith("stuck") or Path(path) == stuck.parent:
+                raise OSError("busy")
+            remove(path)
+
+        with mock.patch.object(history.shutil, "rmtree", rmtree):
+            self.assertEqual(history.delete(self.root, [self.old.id, self.new.id]), 2)
+        self.assertEqual(list(stuck.parent.iterdir()), [stuck])
 
 
 @unittest.skipUnless(SERVED, "needs aiohttp and the vendor SDK (fr5-local)")
@@ -173,8 +231,8 @@ class HistoryRoutesTest(unittest.TestCase):
         self.new = record(self.root / "sessions", "20261228", "101500", "e1", ("2026102",), step="handcalc")
         self.new.data["quiz"] = {"passed": True}
         self.new.save()
-        (self.root / "export").mkdir()
-        (self.root / "export" / "left.zip").write_bytes(b"PK")
+        (self.root / ".export").mkdir()
+        (self.root / ".export" / "实验数据_20261227_100000.zip").write_bytes(b"PK")
         self.harness = DeskHarness(self.root)
         self.addCleanup(self.harness.close)
 
@@ -193,7 +251,7 @@ class HistoryRoutesTest(unittest.TestCase):
 
     def test_the_teacher_exports_and_deletes(self):
         harness = self.harness
-        self.assertFalse((self.root / "export").exists())               # of a run that ended before it was saved
+        self.assertFalse((self.root / ".export").exists())              # of a run that ended before it was saved
         self.assertEqual(self.status(BASE), 400)                        # students do not see the others
         self.assertEqual(self.status(f"{BASE}/report/{self.old.id}/实验二_A_1.html"), 400)
         for action in ("pack", "delete"):
@@ -209,16 +267,32 @@ class HistoryRoutesTest(unittest.TestCase):
             self.assertEqual(archive.namelist(), ["20261227/实验二_A_1.pdf"])
         self.assertEqual(self.status(f"{BASE}/zip/..%2Fsession.json"), 404)
 
+        self.assertIn("不在了", self.refused(f"{BASE}/delete", {"sessions": [self.new.id, "20261228/none"]}))
+        self.assertIsNotNone(harness.desk.last_session)                 # nothing was deleted
         left = harness.post(f"{BASE}/delete", {"sessions": [self.new.id]})
         self.assertEqual([item["id"] for item in left["sessions"]], [self.old.id])
         self.assertIsNone(harness.desk.last_session)
         self.assertFalse(self.new.directory.exists())
-        with mock.patch.object(history.shutil, "rmtree", side_effect=OSError("busy")):
+        with mock.patch.object(history.zipfile, "ZipFile", side_effect=OSError("full")):
             self.assertIn("请检查磁盘", self.refused(f"{BASE}/pack", {"sessions": [self.old.id], "what": "data"}))
         self.assertIsNone(harness.get("/api/state")["busy"])
+        made = harness.post(f"{BASE}/pack", {"sessions": [self.old.id], "what": "data"})
+        harness.desk.busy = "导出实验记录"
+        self.assertIn("正在导出实验记录", self.refused("/api/maintenance/exit"))
+        harness.desk.busy = None
+        self.assertEqual(self.fetch(made["url"])[:2], b"PK")            # still there to be saved
         harness.post("/api/maintenance/exit")
-        self.assertFalse((self.root / "export").exists())
+        self.assertFalse((self.root / ".export").exists())
         self.assertEqual(self.status(made["url"]), 404)
+
+    def test_a_disk_that_fails_does_not_keep_the_software_from_starting_or_leaving(self):
+        from _desk_harness import DeskHarness
+
+        with mock.patch.object(history, "clear", side_effect=OSError("read-only")), self.assertLogs("fr5desk.api_history", "ERROR"):
+            other = DeskHarness(self.root / "other")
+            self.addCleanup(other.close)
+            other.post("/api/maintenance/enter")
+            self.assertFalse(other.post("/api/maintenance/exit")["maintenance"])
 
     def test_the_open_session_stays(self):
         harness = self.harness
@@ -234,6 +308,7 @@ class HistoryRoutesTest(unittest.TestCase):
 class HistoryPageTest(unittest.TestCase):
     def test_choose_look_save_delete(self):
         import test_desk_statics_page as pages
+        from PySide6.QtCore import Qt
 
         case = pages.PageCase()
         case.setUp()
@@ -279,6 +354,11 @@ class HistoryPageTest(unittest.TestCase):
         case.click("删除")
         self.assertIn("删除 1 次实验", case.text(".modal"))
         self.assertIn("2026102", case.text(".modal"))
+        page.wait("document.activeElement.closest('.modal') !== null")
+        page.key(Qt.Key_Return)                               # in haste: nothing is deleted
+        page.wait("!document.querySelector('.modal')")
+        self.assertEqual(len(harness.get(BASE)["sessions"]), 4)
+        case.click("删除")
         case.click("删除", last=True)
         page.wait("!document.querySelector('.modal') && document.querySelector('.mpage-head').textContent.includes('共 3 次实验')")
         left = [tuple(item["students"]) for item in harness.get(BASE)["sessions"]]

@@ -2,6 +2,7 @@
 
 import configparser
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -91,6 +92,25 @@ class DesktopEntryTest(unittest.TestCase):
                                     (["--demo", "--size", "10x10"], "tests/desk_demo.py --size 10x10")):
             done = self.run_script(START, *arguments, FR5_PYTHON=str(stub))
             self.assertEqual(done.stdout.strip(), f"xcb {ROOT}/{expected}", done.stderr)
+
+    def test_the_end_of_the_software_reaches_whoever_started_it(self):
+        stub = self.home / "python"
+        stub.write_text('#!/bin/sh\n[ "$1" = "-c" ] && exit 0\nexit 7\n', encoding="utf-8")
+        stub.chmod(0o755)
+        done = self.run_script(START, FR5_PYTHON=str(stub))
+        self.assertEqual(done.returncode, 7)
+        self.assertIn("the software ended with code 7", done.stderr)
+
+        stub.write_text('#!/bin/sh\n[ "$1" = "-c" ] && exit 0\necho $$\nexec sleep 60\n', encoding="utf-8")
+        with subprocess.Popen([str(START)], env={**self.env, "FR5_PYTHON": str(stub)}, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as script:
+            child = int(script.stdout.readline())
+            script.terminate()
+            _, errors = script.communicate(timeout=20)
+        self.assertEqual(script.returncode, 128 + signal.SIGTERM)
+        self.assertNotIn("the software ended", errors)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child, 0)
 
 
 if __name__ == "__main__":

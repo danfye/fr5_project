@@ -149,6 +149,11 @@ class Page:
         QTest.mouseClick(self._target(), Qt.LeftButton, Qt.NoModifier, self.centre(selector))
         pump(0.3)
 
+    def key(self, key) -> None:
+        """One stroke on the keyboard, for whatever has the focus in the page."""
+        QTest.keyClick(self._target(), key)
+        pump(0.3)
+
     def screenshot(self, path) -> None:
         pump(0.3)
         self.view.grab().save(str(path))

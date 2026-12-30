@@ -118,7 +118,7 @@ export class SensorPage {
     modal({
       title, body: h("div", text ? h("p", text) : null, h("p", `标定时${name}会倾斜，挂着的砝码会掉落。请确认装在传感器上的是${name}，砝码已全部取下。`),
         plate === "push" ? h("p", "沙箱要放在设定的位置，还没有设定时先移开。") : null),
-      actions: [{ label: "取消", kind: "ghost" }, { label: "已取下砝码，开始", kind: "primary", submit: async () => { await this.post("/begin", { plate }); return true; } }],
+      actions: [{ label: "取消", kind: "ghost", start: true }, { label: "已取下砝码，开始", kind: "primary", submit: async () => { await this.post("/begin", { plate }); return true; } }],
     });
   }
 

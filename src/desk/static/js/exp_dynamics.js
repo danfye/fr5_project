@@ -839,7 +839,7 @@ class RealView extends PushStep {
   async askDiscard(found, run) {
     await modal({
       title: `第 ${run.number} 次推沙作废`, body: h("p", "沙面没有刮平或有人碰过沙箱时，这一次作废，另做一次。作废后不能恢复。"),
-      actions: [{ label: "取消", kind: "ghost", value: false }, { label: "作废", kind: "primary", submit: async () => {
+      actions: [{ label: "取消", kind: "ghost", value: false, start: true }, { label: "作废", kind: "primary", submit: async () => {
         await this.post("/runs/discard", { case: found.key, number: run.number });
         return true;
       } }],
