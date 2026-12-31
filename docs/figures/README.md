@@ -39,7 +39,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen ~/miniconda3/envs/fr
 | 图 | 内容 |
 |---|---|
 | `e1_setup.png`、`e1_hole_grid.png`、`e1_reduction.png` | 实验一：装置侧视、孔位网格（也作记录图）、平行力系的简化 |
-| `e2_base_point.png` | 实验二：J4 的位置矢量、速度贡献和切向、法向加速度 |
+| `e2_base_point.png` | 实验二：从基点到 J4 的矢量、各关节产生的速度和切向、向心加速度 |
 | `e3_setup.png`、`e3_wedge.png`、`e3_push_curve.png` | 实验三：推沙过程、楔体与推板受力、算例的阻力曲线（曲线图用论文风格） |
 | `e1_condition.png`、`e1_handcalc.png`、`e1_calibration.png` | 软件截图，由 `make_manual_screenshots.py e1` 截取；标定图中的读数来自模拟的传感器，图题已注明，装置到位后换成实测 |
 | `e2_*.png`（其余） | 软件截图，由 `make_manual_screenshots.py e2` 截取：在虚拟控制器上走完工况 A；三方对照和实验结果汇总用 2026-12-19 的实机记录 `work/verified/real_arm_20261219/accel_j1_cycloid_r4`，工况因此是当时的 J1 +15°、2 s，图题已注明。改了界面后要重截 |

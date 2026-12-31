@@ -152,6 +152,8 @@ class _Latex:
             self.fail("多余的 }")
         if char == "\\":
             return self.control(font)
+        if char == "|":                         # |v|: a pair of bars, not two characters of text
+            return ("node", [self.fenced("|", "|", *self.elements(self.sequence(font, "|")))], None, False)
         char = {"-": "\u2212", "'": "′"}.get(char, char)
         return ("text", char, self.style(char, font), False)
 
@@ -198,6 +200,9 @@ class _Latex:
         """The bracket after \\left or \\right; "." is none."""
         while self.peek().isspace():
             self.at += 1
+        if self.peek() == "|":
+            self.at += 1
+            return "|"
         kind, char, _, _ = self.atom(None)
         if kind != "text":
             self.fail("\\left 或 \\right 后面要跟括号")
@@ -234,8 +239,8 @@ class _Latex:
             mark = self.peek()
             self.at += 1
             script = self.argument(font)
-            if len(script) == 1 and script[0][1] in ("+", "\u2212"):       # e^{+}: a sign on its own is text
-                script = [("text", script[0][1], "text", False)]
+            if script[-1][1] in ("+", "\u2212", "*") and all(atom[1] == "\u2009" for atom in script[:-1]):
+                script = [("text", script[-1][1], "text", False)]           # e^{+}, F^{\,*}: a sign on its own is text
             if mark == "^" and len(script) == 1 and script[0][0] == "text" and script[0][1] in SCRIPT_SIGNS:
                 sign += SCRIPT_SIGNS[script[0][1]]
             elif mark == "_":

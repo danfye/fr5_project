@@ -245,7 +245,7 @@ def figure_statics(path):
     side.add_patch(Rectangle((-41, 42), 82, 28, fc="#c0392b", ec="black"))
     side.text(48, 56, "六维力传感器（厚 28 mm）", fontsize=10, va="center", color=RED)
     side.add_patch(Rectangle((-PLATE_HALF_MM, 34), 2 * PLATE_HALF_MM, 8, fc="#cfe8f7", ec=BLUE))
-    side.text(-PLATE_HALF_MM, 22, "开孔载荷板（透明）", fontsize=10, color=BLUE)
+    side.text(-130, 22, "开孔载荷板（透明）", fontsize=10, color=BLUE)
     side.plot(0, 42, "s", color=BLUE, ms=7)
     arrow(side, (0, 42), (0, 0), BLUE, "$z_s$", offset=(4, -2), size=11)
     arrow(side, (0, 42), (45, 42), BLUE, "$x_s$", offset=(2, 4), size=11)
@@ -256,8 +256,8 @@ def figure_statics(path):
         side.text(x, -55, mass, ha="center", va="center", color="white", fontsize=11, weight="bold")
         arrow(side, (x, -72), (x, -110), "black", f"{mass}g", offset=(3, 0), size=10)
         side.annotate("", (x, 38), (0, 42), arrowprops=dict(arrowstyle="-|>", color=GREY, lw=1, ls="--"))
-    side.text(-28, 30, "$r_1$", color=GREY, fontsize=11)
-    side.text(14, 30, "$r_2$", color=GREY, fontsize=11)
+    side.text(-34, 22, r"$\vec{r}_1$", color=GREY, fontsize=11)
+    side.text(18, 22, r"$\vec{r}_2$", color=GREY, fontsize=11)
     side.text(-PLATE_HALF_MM, -128, "挂钩挂在孔下，力始终竖直、互相平行", fontsize=10)
     side.set_xlim(-130, 150)
     side.set_ylim(-140, 140)
@@ -293,8 +293,8 @@ def figure_statics(path):
     top.plot(60, 60, "D", color=GREY, ms=7)
     top.text(18, 76, "另选简化中心 $O'$（孔位）", fontsize=10, color=GREY)
     top.text(-PLATE_HALF_MM - 20, PLATE_HALF_MM + 22,
-             "主矢 $F_R=\\sum F_i$；主矩 $M_{O_s}=\\sum r_i\\times F_i$；\n"
-             "换简化中心：$M_{O'}=M_{O_s}+\\overrightarrow{O'O_s}\\times F_R$", fontsize=10.5, va="top")
+             "主矢 $\\vec{F}_{\\mathrm{R}}=\\sum\\vec{F}_i$；主矩 $\\vec{M}_{O_s}=\\sum\\vec{r}_i\\times\\vec{F}_i$；\n"
+             "换简化中心：$\\vec{M}_{O'}=\\vec{M}_{O_s}+\\vec{r}_{O'O_s}\\times\\vec{F}_{\\mathrm{R}}$", fontsize=10.5, va="top")
     top.set_xlim(-105, 110)
     top.set_ylim(PLATE_HALF_MM + 80, -PLATE_HALF_MM - 20)
     top.set_aspect("equal")
@@ -368,9 +368,9 @@ def figure_sand(path):
     point = tip + up * result.point_height * 1e3 / np.sin(np.radians(alpha))
     force = -np.array([np.sin(np.radians(alpha + delta)), np.cos(np.radians(alpha + delta))])
     arrow(side, point - 85 * force, point, BLUE)
-    side.text(*(point - 45 * force + np.array([-8, 5])), "F", color=BLUE, fontsize=13, weight="bold")
-    side.text(-60, -140, "沙对板的分布力系可简化为合力 F（与板面法线夹角 δ，作用点在板尖以上 h），\n"
-              "其水平分量 H 即推进阻力；再向传感器原点 $O_s$ 简化，得到传感器测得的主矢与主矩。", fontsize=10, va="top")
+    side.text(*(point - 45 * force + np.array([-8, 5])), r"$\vec{F}$", color=BLUE, fontsize=14)
+    side.text(-60, -140, "沙对板的分布力系可简化为合力 $\\vec{F}$（与板面法线夹角 δ，作用点在板尖以上 h），\n"
+              "其水平分量 H 即推进阻力；传感器测出的是这个力系的主矢和对传感器原点 $O_s$ 的主矩。", fontsize=10, va="top")
     side.set_xlim(-120, 510)
     side.set_ylim(-190, 200)
     side.set_aspect("equal")

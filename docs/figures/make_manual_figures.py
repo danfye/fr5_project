@@ -117,19 +117,19 @@ def figure_base_point():
         side.plot([x, x - 18], [0, -18], "k", lw=0.7)
     arrow(side, j2, j4, BLUE, text=None)
     arrow(side, j3, j4, BLUE)
-    side.text(*(j2 + 0.55 * (j4 - j2) + [-62, -34]), r"$\mathbf{r}_2$", color=BLUE, fontsize=12)
-    side.text(*(j3 + 0.42 * (j4 - j3) + [0, 34]), r"$\mathbf{r}_3$", color=BLUE, fontsize=12)
+    side.text(*(j2 + 0.55 * (j4 - j2) + [-62, -34]), r"$\vec{\rho}_2$", color=BLUE, fontsize=12)
+    side.text(*(j3 + 0.42 * (j4 - j3) + [0, 34]), r"$\vec{\rho}_3$", color=BLUE, fontsize=12)
     scale = 1.9
-    arrow(side, j4, j4 + scale * v2, ORANGE, text=r"$\mathbf{v}_2$", at=(-62, -2))
-    arrow(side, j4, j4 + scale * v3, ORANGE, text=r"$\mathbf{v}_3$", at=(6, -30))
-    arrow(side, j4, j4 + scale * (v2 + v3), "black", lw=2.0, text=r"$\mathbf{v}$", at=(30, -14))
+    arrow(side, j4, j4 + scale * v2, ORANGE, text=r"$\vec{v}_2$", at=(-78, -2))
+    arrow(side, j4, j4 + scale * v3, ORANGE, text=r"$\vec{v}_3$", at=(4, -42))
+    arrow(side, j4, j4 + scale * (v2 + v3), "black", lw=2.0, text=r"$\vec{v}$", at=(30, -14))
     for vector in (v2, v3):
         side.plot(*zip(j4 + scale * vector, j4 + scale * (v2 + v3)), color=GREY, lw=0.8, ls="--")
     symbol = out_of_page if toward_viewer else into_page
     for centre in (j2, j3):
         symbol(side, centre, 13)
-    side.text(j2[0] + 30, j2[1] - 2, r"$J_2$（$\mathbf{k}_2$）", fontsize=11, va="center")
-    side.text(j3[0] + 30, j3[1] + 14, r"$J_3$（$\mathbf{k}_3$）", fontsize=11, va="center")
+    side.text(j2[0] + 30, j2[1] - 2, r"$J_2$（$\vec{k}_2$）", fontsize=11, va="center")
+    side.text(j3[0] + 30, j3[1] + 14, r"$J_3$（$\vec{k}_3$）", fontsize=11, va="center")
     point(side, j4, r"$J_4$", (-48, 10), fill="black")
     side.set_xlim(min(j4[0] - 200, -760), base[0] + 190)
     side.set_ylim(-150, 900)
@@ -146,14 +146,14 @@ def figure_base_point():
     angle = np.degrees(np.arctan2(target[1], target[0]))
     top.add_patch(Arc(origin, 2 * radius, 2 * radius, theta1=angle - 20, theta2=angle + 26, color=GREY, lw=0.9, ls="--"))
     arrow(top, origin, target, BLUE)
-    top.text(*(0.45 * target + [0, 34]), r"$d_1$", color=BLUE, fontsize=12, ha="center")
-    aside = 24 * target / radius             # v and a_t share a direction: draw v a little further out
-    arrow(top, target + aside, target + aside + 2.0 * velocity[:2], ORANGE, text=r"$\mathbf{v}$", at=(-30, 10))
+    top.text(*(0.45 * target + [0, 34]), r"$h_1$", color=BLUE, fontsize=12, ha="center")
+    aside = 24 * target / radius             # v and the tangential acceleration share a direction: draw v a little further out
+    arrow(top, target + aside, target + aside + 2.0 * velocity[:2], ORANGE, text=r"$\vec{v}$", at=(-32, 34))
     tangential, normal = np.asarray(terms.tangential)[:2], np.asarray(terms.normal)[:2]
-    arrow(top, target, target + 0.75 * tangential, "black", text=r"$\mathbf{a}_{\mathrm{t}}$", at=(34, 6), lw=1.8)
-    arrow(top, target, target + 5.0 * normal, "black", text=r"$\mathbf{a}_{\mathrm{n}}$", at=(8, -36), lw=1.8)
+    arrow(top, target, target + 0.75 * tangential, "black", text=r"$\vec{a}_{\alpha 1}$", at=(68, 14), lw=1.8)
+    arrow(top, target, target + 5.0 * normal, "black", text=r"$\vec{a}_{\omega 1}$", at=(34, -46), lw=1.8)
     out_of_page(top, origin, 14)
-    top.text(26, -58, r"$J_1$（$\mathbf{k}_1$）", fontsize=11, ha="center")
+    top.text(26, -58, r"$J_1$（$\vec{k}_1$）", fontsize=11, ha="center")
     point(top, target, r"$J_4$", (-46, 14), fill="black")
     arrow(top, origin, (165, 0), GREY, lw=1.0, text=r"$x_0$", at=(22, 0), size=10)
     arrow(top, origin, (0, 165), GREY, lw=1.0, text=r"$y_0$", at=(0, 20), size=10)
@@ -219,20 +219,20 @@ def figure_reduction():
         ax.text(5, -134, title, ha="center", fontsize=10.5)
     a, b, c = axes
     for index, (x, size) in enumerate(loads, 1):
-        arrow(a, (x, -5), (x, -5 - 1.05 * size), BLUE, text=rf"$\mathbf{{F}}_{index}$", at=(3, -10))
+        arrow(a, (x, -5), (x, -5 - 1.05 * size), BLUE, text=rf"$\vec{{F}}_{index}$", at=(3, -14))
     a.plot(0, 0, "ks", ms=4)
     a.text(-19, 11, "$O_s$", fontsize=11, ha="center", va="center")
     arrow(a, (0, 0), (100, 0), GREY, lw=0.9, text="$x_s$", at=(6, 9), size=10)
     arrow(a, (0, 0), (0, -58), GREY, lw=0.9, text="$z_s$", at=(-12, 5), size=10)
     length = 0.8 * total
-    arrow(b, (0, 0), (0, -length), ORANGE, lw=2.0, text=r"$\mathbf{F}_R$", at=(18, 6))
+    arrow(b, (0, 0), (0, -length), ORANGE, lw=2.0, text=r"$\vec{F}_{\mathrm{R}}$", at=(18, 6))
     b.plot(0, 0, "ks", ms=4)
     b.text(-19, 11, "$O_s$", fontsize=11, ha="center", va="center")
     # The weights right of O_s turn the plate clockwise in this view.
     b.add_patch(FancyArrowPatch((-24, -34), (24, -34), connectionstyle="arc3,rad=-0.75", arrowstyle="-|>",
                                 mutation_scale=11, lw=1.8, color=ORANGE, zorder=4))
-    b.text(46, -28, r"$\mathbf{M}_{O_s}$", color=ORANGE, fontsize=11, ha="center", va="center")
-    arrow(c, (centre, -5), (centre, -5 - length), ORANGE, lw=2.0, text=r"$\mathbf{F}_R$", at=(18, 6))
+    b.text(46, -28, r"$\vec{M}_{O_s}$", color=ORANGE, fontsize=11, ha="center", va="center")
+    arrow(c, (centre, -5), (centre, -5 - length), ORANGE, lw=2.0, text=r"$\vec{F}_{\mathrm{R}}$", at=(18, 6))
     c.plot(0, 0, "ks", ms=4)
     c.plot(centre, -5, "o", ms=5, color=ORANGE, zorder=6)
     c.text(centre + 13, -15, "$C$", fontsize=11, ha="center", va="center", color=ORANGE)
@@ -382,17 +382,17 @@ def figure_wedge():
     left.text(-74, depth / 2, "$d$", fontsize=11, ha="center", va="center")
     # Weight of wedge and heap, the push of the plate, the reaction of the sand below.
     centroid = np.array([54.0, 53.0])
-    arrow(left, centroid, centroid - [0, 27], BLUE, lw=1.7, text="$G$", at=(9, 9))
+    arrow(left, centroid, centroid - [0, 27], BLUE, lw=1.7, text=r"$\vec{G}$", at=(9, 9))
     contact = along * 25
     push = unit(90 - alpha - delta)
-    arrow(left, contact, contact + 44 * push, ORANGE, lw=1.7, text="$P$", at=(-2, -8))
+    arrow(left, contact, contact + 44 * push, ORANGE, lw=1.7, text=r"$\vec{P}$", at=(-4, -13))
     normal = unit(90 - alpha)
     left.plot(*zip(contact, contact + 40 * normal), color=GREY, lw=0.8, ls="--")
     angle_mark(left, contact, 34, 90 - alpha - delta, 90 - alpha, r"$\delta$", at=42 * unit(90 - alpha - delta / 2), color=GREY)
     foot = 74 * unit(beta)
     reaction = unit(90 + beta + friction)
     arrow(left, foot - 46 * reaction, foot, ORANGE, lw=1.7)
-    left.text(*(foot - 54 * reaction), "$Q$", color=ORANGE, fontsize=11, ha="center", va="center")
+    left.text(*(foot - 54 * reaction), r"$\vec{Q}$", color=ORANGE, fontsize=11, ha="center", va="center")
     left.plot(*zip(foot - 44 * unit(90 + beta), foot), color=GREY, lw=0.8, ls="--")
     angle_mark(left, foot, 36, 270 + beta, 270 + beta + friction, r"$\varphi_r$", at=-44 * unit(90 + beta + friction / 2), color=GREY)
     left.text(80, depth + 25, "堆沙", fontsize=10.5, ha="center")
@@ -414,7 +414,7 @@ def figure_wedge():
     force = np.array([-result.horizontal, result.vertical]) / total
     start = acting - 74 * force
     arrow(right, start, acting, ORANGE, lw=1.9)
-    right.text(*(start + [9, 2]), "$F$", color=ORANGE, fontsize=11, ha="center", va="center")
+    right.text(*(start + [9, 2]), r"$\vec{F}$", color=ORANGE, fontsize=11, ha="center", va="center")
     corner = np.array([acting[0], start[1]])
     arrow(right, start, corner, GREY, lw=0.9, ls="-")
     right.text(start[0] - 24, start[1] + 8, "$H$", fontsize=10.5, color=GREY, ha="center", va="center")
