@@ -49,6 +49,7 @@ PRESS_ESTOP = "如果机械臂还在运动，请立即按下急停按钮"
 NOT_AT_REST = "还没有确认机械臂已经停下，请立即按下急停按钮。"
 STOP_SENT = "已发出停止指令，请查看现场确认"
 ICON = config.STATIC_DIR / "assets" / "icon-256.png"
+BOOT_GROUND, BOOT_TEXT = "#F4F5F7", "#4C5563"      # before the page is there: --bg-app, --text-2 of tokens.css
 MIN_SIZE = (1366, 768)
 # The window the page is laid out for. A larger one shows the page enlarged: a 4K screen without system
 # scaling (sjtu01) would otherwise give text of half the size and empty panes.
@@ -149,7 +150,7 @@ class Window(QMainWindow):
         self._stop_thread: Optional[threading.Thread] = None
         self._prompt: Optional[QMessageBox] = None
         self.stop_sent.connect(self._stop_was_sent, Qt.QueuedConnection)
-        self.setWindowTitle(config.APP_NAME)
+        self.setWindowTitle(config.window_title())
         if ICON.is_file():
             self.setWindowIcon(QIcon(str(ICON)))
         self.setMinimumSize(*MIN_SIZE)
@@ -178,9 +179,9 @@ class Window(QMainWindow):
 
     @staticmethod
     def _boot_html(text: str, error: bool = False) -> str:
-        colour = "#C62828" if error else "#4C5563"     # --danger, --text-2 of tokens.css
+        colour = "#C62828" if error else BOOT_TEXT     # --danger of tokens.css
         return (f"<html><body style='margin:0;display:flex;align-items:center;justify-content:center;height:100vh;"
-                f"background:#F4F5F7;font-family:\"Noto Sans CJK SC\",sans-serif;color:{colour};font-size:16px'>"
+                f"background:{BOOT_GROUND};font-family:\"Noto Sans CJK SC\",sans-serif;color:{colour};font-size:16px'>"
                 f"<div>{config.APP_NAME}<br><br>{text}</div></body></html>")
 
     def _reopen(self) -> None:
@@ -440,9 +441,7 @@ def main(argv: Optional[list] = None) -> int:
     if os.environ.get("QT_QPA_PLATFORM") == "offscreen" and OFFSCREEN_CHROMIUM_FLAGS not in flags:
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = f"{flags} {OFFSCREEN_CHROMIUM_FLAGS}".strip()
     app = QApplication(sys.argv[:1])
-    # The desktop finds the icon of a window by this name (StartupWMClass in scripts/fr5-desk.desktop.in); it reads
-    # the window class as Latin-1, so no Chinese here.
-    name = "fr5-desk-demo" if config.demo() else "fr5-desk"
+    name = config.desktop_id()      # the desktop reads the window class as Latin-1, so no Chinese here
     app.setApplicationName(name)
     app.setDesktopFileName(name)
     app.setQuitOnLastWindowClosed(True)

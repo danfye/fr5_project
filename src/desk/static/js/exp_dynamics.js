@@ -4,6 +4,7 @@
 import {
   h, clear, Region, button, busy, banner, chip, segmented, tabs, table, num, fixed, section, progressBar, mathText, tex, measure, limit, modal, SOURCES,
 } from "./ui.js";
+import { CHART } from "./theme.js";
 import { lineChart, dataList, destroyCharts } from "./charts.js";
 import { StepView, PrepareBase, Dock, Timeline, verdict } from "./step_view.js";
 import { AnswerSheet } from "./answers.js";
@@ -30,7 +31,7 @@ const SHOWN_MM = 40;            // the push distance the theory is worked out at
 const GRID = Array.from({ length: STROKE_MM + 1 }, (_, i) => i);
 const FINE = Array.from({ length: 2 * STROKE_MM + 1 }, (_, i) => i / 2);
 const BAND = { from: 20, to: 60, label: "求平均值的一段" };
-const SECOND = { color: "#7A5A00", dash: [12, 4, 3, 4] };       // the theory of the second push beside that of the first
+const SECOND = { color: CHART.second, dash: [12, 4, 3, 4] };       // the theory of the second push beside that of the first
 const Y_WIDTH = 60;
 
 const about = (item) => `深 ${item.depth_mm}\u00a0mm，倾角 ${item.rake_deg}°，${item.speed_mm_s}\u00a0mm/s`;

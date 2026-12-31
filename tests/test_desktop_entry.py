@@ -2,6 +2,7 @@
 
 import configparser
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -41,15 +42,35 @@ class DesktopEntryTest(unittest.TestCase):
         parser.read(path, encoding="utf-8")
         return dict(parser["Desktop Entry"])
 
+    def config(self, expression, root, **env):
+        """What the software in ``root`` says of itself."""
+        code = f"from fr5desk import config; print(config.{expression})"
+        return subprocess.run([sys.executable, "-c", code], env={**self.env, **env, "PYTHONPATH": str(root / "src/desk")},
+                              capture_output=True, text=True, timeout=60).stdout.strip()
+
+    def checkout(self, variant=None):
+        """What the install script needs of a checkout, with or without a look of its own."""
+        copy = self.home / "软件"
+        for name in ("scripts", "src/desk/fr5desk"):
+            shutil.copytree(ROOT / name, copy / name, ignore=shutil.ignore_patterns("__pycache__"))
+        icon = "src/desk/static/assets/icon-256.png"
+        (copy / icon).parent.mkdir(parents=True)
+        shutil.copy(ROOT / icon, copy / icon)
+        if variant:
+            (copy / "src/desk/variant.json").write_text(variant, encoding="utf-8")
+        return copy
+
     def test_install_and_remove(self):
         if not has_desktop_modules():
             self.skipTest("this interpreter lacks the modules of the desktop software")
-        done = self.run_script(INSTALL, "--demo", "--python", sys.executable)
+        copy = self.checkout()
+        install = copy / "scripts" / INSTALL.name
+        done = self.run_script(install, "--demo", "--python", sys.executable)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.settings.read_text(encoding="utf-8"), f"FR5_PYTHON={sys.executable}\n")
         for name, arguments in (("fr5-desk", ""), ("fr5-desk-demo", " --demo")):
             entry = self.entry(self.menu / f"{name}.desktop")
-            self.assertEqual(entry["Exec"], f'"{START}"{arguments}')
+            self.assertEqual(entry["Exec"], f'"{copy}/scripts/{START.name}"{arguments}')
             self.assertTrue(Path(entry["Icon"]).is_file())
             self.assertEqual(entry["Terminal"], "false")
             self.assertEqual(entry["StartupWMClass"], name)
@@ -57,19 +78,43 @@ class DesktopEntryTest(unittest.TestCase):
             on_desktop = self.home / "Desktop" / f"{name}.desktop"
             self.assertEqual(self.entry(on_desktop), entry)
             self.assertTrue(os.access(on_desktop, os.X_OK))
-        self.assertIn('name = "fr5-desk-demo" if config.demo() else "fr5-desk"',
-                      (ROOT / "src/desk/fr5desk/shell.py").read_text(encoding="utf-8"))
+            demo = {"FR5DESK_DEMO": "1"} if arguments else {}
+            self.assertEqual(self.config("desktop_id()", copy, **demo), name)
 
         # A second run needs no interpreter; removing takes away what was installed and nothing else.
-        self.assertEqual(self.run_script(INSTALL).returncode, 0)
+        self.assertEqual(self.run_script(install).returncode, 0)
         self.assertEqual(self.settings.read_text(encoding="utf-8"), f"FR5_PYTHON={sys.executable}\n")
         station = self.settings.with_name("station.toml")
         station.write_text("x", encoding="utf-8")
         other = self.home / "Desktop" / "报告.txt"
         other.write_text("x", encoding="utf-8")
-        self.assertEqual(self.run_script(INSTALL, "--remove").returncode, 0)
+        self.assertEqual(self.run_script(install, "--remove").returncode, 0)
+        shutil.rmtree(copy)
         self.assertEqual([path for path in self.home.rglob("fr5-desk*")], [])
         self.assertTrue(station.is_file() and other.is_file())
+
+    def test_another_look_has_an_icon_of_its_own(self):
+        """A checkout with src/desk/variant.json: its icon opens the demonstration and leaves the others alone."""
+        if not has_desktop_modules():
+            self.skipTest("this interpreter lacks the modules of the desktop software")
+        copy = self.checkout('{"id": "3", "name": "界面3 朴素"}')
+        install = copy / "scripts" / INSTALL.name
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text("FR5_PYTHON=/somewhere/python\n", encoding="utf-8")
+        software = self.home / "Desktop" / "fr5-desk.desktop"
+        software.write_text("x", encoding="utf-8")
+        done = self.run_script(install, "--python", sys.executable)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        entry = self.entry(self.home / "Desktop" / "fr5-desk-ui3.desktop")
+        self.assertEqual((entry["Name"], entry["StartupWMClass"]), ("界面3 朴素", "fr5-desk-ui3"))
+        self.assertEqual(entry["Exec"], f'"{copy}/scripts/start_desk.sh" --demo --finished --controller 127.0.0.13')
+        self.assertEqual(self.config("desktop_id()", copy), "fr5-desk-ui3")
+        self.assertEqual(self.config("window_title()", copy), "机械臂理论力学实验平台（界面3 朴素）")
+        self.assertEqual([path.name for path in self.menu.glob("*.desktop")], ["fr5-desk-ui3.desktop"])
+        self.assertEqual(self.run_script(install, "--remove").returncode, 0)
+        self.assertEqual(list(self.home.rglob("fr5-desk-ui*")), [])
+        self.assertTrue(software.is_file())
+        self.assertEqual(self.settings.read_text(encoding="utf-8"), "FR5_PYTHON=/somewhere/python\n")
 
     def test_an_interpreter_without_the_modules_is_refused(self):
         poor = self.home / "python"

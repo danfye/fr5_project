@@ -1,9 +1,10 @@
 // The two bar charts of the comparison pages, in plain HTML so that they fill the space they get: errors beside
 // their limits (experiment 1) and the three results of every condition side by side (experiment 3).
 
+import { CHART } from "./theme.js";
 import { h, fixed } from "./ui.js";
 
-const COLORS = { theory: "#4C5563", simulation: "#0072B2", measured: "#D55E00" };
+const COLORS = CHART.bars;
 
 /**
  * One line per quantity: the error from zero to the left or right, the limits as dashed lines.

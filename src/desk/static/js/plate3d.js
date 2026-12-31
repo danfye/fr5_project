@@ -3,6 +3,7 @@
 // (origin O_s on the lower face of the sensor, z_s out of the arm, metres), which moves with the last link.
 
 import * as THREE from "three";
+import { PLATE as COLORS } from "./theme.js";
 import { h, tex } from "./ui.js";
 
 // Heights along z_s and sizes in m. The weights are drawn as brass-like cylinders of the right proportion.
@@ -11,7 +12,6 @@ const PLATE = { from: 0.022, thickness: 0.005, hole: 0.003 };
 const HOOK = 0.036;
 const KILOGRAM = { radius: 0.024, height: 0.062 };
 const ARROW = { force: 0.125, moment: 0.085, axis: 0.115 };
-const COLORS = { plate: 0xb9c3cf, adapter: 0x5b6674, weight: 0xc2a36b, wanted: 0x3d6fa8, system: 0x1f3a5f, resultant: 0x7a1fa2 };
 const FRAME = { reach: 0.08, from: -0.03, to: 0.13 };      // what the close-up shows, about the axis of the sensor
 const AXIS_BESIDE_SYSTEM = 0.55;    // the axes step back when a force system is drawn
 
@@ -77,7 +77,7 @@ export class PlateModel {
     mesh.position.z = PLATE.from;
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 40),
-      new THREE.LineBasicMaterial({ color: 0x4b5563, transparent: true, opacity: 0.55 })));
+      new THREE.LineBasicMaterial({ color: COLORS.edge, transparent: true, opacity: 0.55 })));
     return mesh;
   }
 

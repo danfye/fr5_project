@@ -4,6 +4,7 @@
 // dotted); error panels on a log axis.
 
 import uPlot from "uplot";
+import { CHART } from "./theme.js";
 import { h, clear, num, sci, tex } from "./ui.js";
 
 /** Axis text follows the caption size of the stylesheet (larger on large screens). */
@@ -11,26 +12,22 @@ function axisFont(weight = "") {
   const css = getComputedStyle(document.documentElement);
   return `${weight} ${css.getPropertyValue("--fs-caption").trim() || "12px"} ${css.getPropertyValue("--font").trim() || "sans-serif"}`.trim();
 }
-// Joint hues kept apart from the status colours (navy primary, green ok, amber warning, red
-// danger) and from the theory/simulation/measured encoding; joints that do not move are grey.
-export const JOINT_COLORS = ["#7B3FA0", "#0E7C86", "#B03A7A", "#4E5BB8", "#7A6A1E", "#6D4C41"];
-export const JOINT_IDLE = "#A3ADBA";
+export const JOINT_COLORS = CHART.joints;
+export const JOINT_IDLE = CHART.jointIdle;
 
 /** Colour of joint j given the moving joints (all coloured when none is given). */
 export function jointColor(j, moving) {
   return !moving || !moving.length || moving.includes(j) ? JOINT_COLORS[j] : JOINT_IDLE;
 }
 
-const MARK_COLOR = "#7A1FA2";     // the numbered points of the data list
-
 export const STYLES = {
-  theory: { stroke: "#000000", width: 1.8, dash: [7, 5], marker: null },
-  simulation: { stroke: "#0072B2", width: 2, dash: null, marker: "circle", phase: 0.3 },
-  measured: { stroke: "#D55E00", width: 1.8, dash: [10, 5], marker: "square", phase: 0.75 },
-  live: { stroke: "#D55E00", width: 2, dash: [12, 5], marker: null },
-  raw: { stroke: "rgba(213,94,0,0.35)", width: 1, dash: null, marker: null },
-  other: { stroke: "rgba(213,94,0,0.5)", width: 1.2, dash: [10, 5], marker: null },
-  ghost: { stroke: "#1F3A5F", width: 1.6, dash: [6, 4], marker: null },
+  theory: { stroke: CHART.theory, width: 1.8, dash: [7, 5], marker: null },
+  simulation: { stroke: CHART.simulation, width: 2, dash: null, marker: "circle", phase: 0.3 },
+  measured: { stroke: CHART.measured, width: 1.8, dash: [10, 5], marker: "square", phase: 0.75 },
+  live: { stroke: CHART.measured, width: 2, dash: [12, 5], marker: null },
+  raw: { stroke: CHART.raw, width: 1, dash: null, marker: null },
+  other: { stroke: CHART.other, width: 1.2, dash: [10, 5], marker: null },
+  ghost: { stroke: CHART.ghost, width: 1.6, dash: [6, 4], marker: null },
 };
 
 const registry = new Map();
@@ -109,7 +106,7 @@ function seriesOpts(spec, markers) {
     if (style.marker === "circle") {
       opt.points = { show: false, filter, size: 6.5, width: 1.4, stroke: style.stroke, fill: style.stroke, dash: [] };
     } else {
-      opt.points = { show: false, filter, size: 7, width: 1.5, stroke: style.stroke, fill: "#FFFFFF", dash: [], paths: squarePaths };
+      opt.points = { show: false, filter, size: 7, width: 1.5, stroke: style.stroke, fill: CHART.paper, dash: [], paths: squarePaths };
     }
   }
   return opt;
@@ -150,7 +147,7 @@ export function swatch(styleKey, color, dash, line = true) {
     r.setAttribute("y", "2.5");
     r.setAttribute("width", "7");
     r.setAttribute("height", "7");
-    r.setAttribute("fill", "#fff");
+    r.setAttribute("fill", CHART.paper);
     r.setAttribute("stroke", stroke);
     r.setAttribute("stroke-width", "1.5");
     svg.append(r);
@@ -169,7 +166,7 @@ export function thresholdSwatch(kind) {
   line.setAttribute("x2", "29");
   line.setAttribute("y1", "6");
   line.setAttribute("y2", "6");
-  line.setAttribute("stroke", "#000");
+  line.setAttribute("stroke", CHART.limit);
   line.setAttribute("stroke-width", "1.6");
   line.setAttribute("stroke-dasharray", kind === "sim" ? "1.5 3" : "8 4");
   svg.append(line);
@@ -220,13 +217,13 @@ function axisValues(u, splits) {
 
 function baseAxis(label, extra = {}) {
   return {
-    stroke: "#4A5566",
+    stroke: CHART.text,
     font: axisFont(),
     labelFont: axisFont("500"),
     label,
     labelGap: 2,
-    grid: { stroke: "#E3E8EE", width: 1, dash: [2, 3] },
-    ticks: { stroke: "#C5CDD8", width: 1, size: 4 },
+    grid: { stroke: CHART.grid, width: 1, dash: [2, 3] },
+    ticks: { stroke: CHART.tick, width: 1, size: 4 },
     gap: 4,
     ...extra,
   };
@@ -352,7 +349,7 @@ export function lineChart(id, container, opts) {
     series: [{ label: "t" }, ...series.map((s) => seriesOpts(log ? { ...s, gaps: true } : s, opts.markers))],
     cursor: {
       sync: opts.sync ? { key: opts.sync, setSeries: false } : undefined,
-      points: { size: 7, width: 1.5, fill: "#fff" },
+      points: { size: 7, width: 1.5, fill: CHART.paper },
       drag: { x: true, y: false, setScale: true },
       focus: { prox: 16 },
     },
@@ -408,9 +405,9 @@ function drawBand(u, band) {
   const at = (x) => Math.max(left, Math.min(left + width, u.valToPos(x, "x", true)));
   const [from, to] = [at(band.from), at(band.to)];
   ctx.save();
-  ctx.fillStyle = "#EEF1F5";
+  ctx.fillStyle = CHART.band;
   ctx.fillRect(from, top, to - from, height);
-  ctx.fillStyle = "#5E6775";
+  ctx.fillStyle = CHART.bandText;
   ctx.font = `${11 * uPlot.pxRatio}px ${getComputedStyle(document.body).fontFamily}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
@@ -427,7 +424,7 @@ function drawOverlay(u, handle, thresholds) {
     const y = Math.round(u.valToPos(t.value, "y", true)) + 0.5;
     if (y < top || y > top + height) continue;
     ctx.beginPath();
-    ctx.strokeStyle = "#000000";
+    ctx.strokeStyle = CHART.limit;
     ctx.lineWidth = 1.4 * uPlot.pxRatio;
     ctx.setLineDash(t.kind === "sim" ? [2 * uPlot.pxRatio, 4 * uPlot.pxRatio] : [12 * uPlot.pxRatio, 6 * uPlot.pxRatio]);
     ctx.moveTo(left, y);
@@ -440,13 +437,13 @@ function drawOverlay(u, handle, thresholds) {
     const x = Math.round(u.valToPos(handle.marker, "x", true)) + 0.5;
     if (x >= left && x <= left + width) {
       ctx.setLineDash([]);
-      ctx.strokeStyle = "#1F3A5F";
+      ctx.strokeStyle = CHART.time;
       ctx.lineWidth = 1.5 * uPlot.pxRatio;
       ctx.beginPath();
       ctx.moveTo(x, top);
       ctx.lineTo(x, top + height);
       ctx.stroke();
-      ctx.fillStyle = "#1F3A5F";
+      ctx.fillStyle = CHART.time;
       const s = 5 * uPlot.pxRatio;
       ctx.beginPath();
       ctx.moveTo(x - s, top);
@@ -458,7 +455,7 @@ function drawOverlay(u, handle, thresholds) {
   }
   // Plot frame.
   ctx.setLineDash([]);
-  ctx.strokeStyle = "#AEB8C5";
+  ctx.strokeStyle = CHART.frame;
   ctx.lineWidth = 1 * uPlot.pxRatio;
   ctx.strokeRect(left + 0.5, top + 0.5, width - 1, height - 1);
   ctx.restore();
@@ -469,7 +466,7 @@ function drawMarks(u, handle) {
   const { ctx, bbox } = u;
   const px = uPlot.pxRatio;
   ctx.setLineDash([]);
-  ctx.strokeStyle = ctx.fillStyle = MARK_COLOR;
+  ctx.strokeStyle = ctx.fillStyle = CHART.mark;
   ctx.lineWidth = 1.3 * px;
   ctx.font = `${11 * px}px ${getComputedStyle(document.body).fontFamily}`;
   ctx.textAlign = "center";

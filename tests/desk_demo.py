@@ -1,20 +1,24 @@
 """The desktop software without a robot: a simulated arm, force sensor, weights and sand (a tool, not a unit test).
 
-    scripts/start_desk_demo.sh [--size 1920x1080]
+    scripts/start_desk_demo.sh [--finished] [--size 1920x1080]
 
 Everything is the software itself; only the controller behind it is tests/_virtual_controller.py with the sensor
 of tests/_virtual_sensor.py. The plate of the open experiment is on the sensor and the weights the page asks for
 hang by themselves. Window and reports say that the data are not measured. Sessions, settings and the calibration are in work/desk_demo, apart from the real ones,
 and marked as a demo's; the address of the controller is forced to this computer, so a demo never reaches a
-real arm.
+real arm. ``--finished`` opens with all three experiments done (tests/desk_finished.py), so that every step can be
+looked at; it works on a copy, and nothing of what is done in it is kept.
 """
 
 import argparse
 import json
 import os
+import secrets
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.request
 from pathlib import Path
@@ -27,6 +31,7 @@ from fr5desk import calibration, config, pushing, station as station_module
 from fr5lab.experiments.dynamics.arm_path import Place
 
 WORK = REPO_ROOT / "work" / "desk_demo"
+FINISHED = REPO_ROOT / "work" / "desk_demo_finished"     # made when it is needed first; delete it to have it made again
 MARK = "demo.txt"       # in a work directory that is a demo's
 HOST = "127.0.0.1"
 START = [6.545, -59.43, 35.74, -67.68, -85.87, -136.24]       # near the measuring pose and the starts of the experiments
@@ -59,9 +64,10 @@ def wanted_loads(snapshot):
 class Hands(threading.Thread):
     """Screws on the plate the open experiment needs and hangs what the page asks for."""
 
-    def __init__(self, sensor, url):
+    def __init__(self, sensor, base, resume_token=None):
+        """``resume_token``: go on with the experiments in the work directory before the page is there."""
         super().__init__(name="demo-hands", daemon=True)
-        self.sensor, self.url = sensor, url
+        self.sensor, self.base, self.resume_token = sensor, base, resume_token
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))     # this computer, never a proxy
         self.done, self._hung, self._mounted = threading.Event(), (), None
 
@@ -76,10 +82,18 @@ class Hands(threading.Thread):
         else:
             self.sensor.mount_perforated_plate()
 
+    def resume(self):
+        request = urllib.request.Request(f"{self.base}/api/session/resume", data=b"{}", method="POST",
+                                         headers={"Content-Type": "application/json", "X-FR5-Token": self.resume_token})
+        with self._opener.open(request, timeout=20):
+            self.resume_token = None
+
     def run(self):
         while not self.done.wait(0.2):
             try:
-                with self._opener.open(self.url, timeout=2) as response:
+                if self.resume_token:
+                    self.resume()
+                with self._opener.open(f"{self.base}/api/state", timeout=2) as response:
                     snapshot = json.load(response)
                 self.mount(snapshot["plate"])
                 loads = wanted_loads(snapshot)
@@ -118,6 +132,17 @@ def prepare(work, sensor):
     return station_path
 
 
+def finished():
+    """The directory with all three experiments done."""
+    if not (FINISHED / MARK).exists():
+        with tempfile.TemporaryDirectory(dir=FINISHED.parent, prefix=".desk_demo_") as folder:
+            made = Path(folder) / FINISHED.name
+            subprocess.run([sys.executable, str(Path(__file__).with_name("desk_finished.py")), str(made)], check=True,
+                           env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, stdout=subprocess.DEVNULL)
+            made.rename(FINISHED)
+    return FINISHED
+
+
 def say(text):
     """To the terminal, and in a window when the demo was opened from its icon."""
     print(text, file=sys.stderr)
@@ -132,29 +157,39 @@ def say(text):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--work-dir", type=Path, default=WORK, help="sessions and settings of the demo")
+    parser.add_argument("--finished", action="store_true", help="open with all three experiments done; nothing is kept")
     parser.add_argument("--controller", default=HOST, metavar="ADDRESS",
                         help="address of this computer for the simulated controller (127.x.x.x)")
     args, shell_args = parser.parse_known_args()
     if not args.controller.startswith("127."):
         parser.error("the simulated controller is on this computer: 127.x.x.x")
+    if args.finished:
+        with tempfile.TemporaryDirectory(prefix="fr5_desk_demo_") as folder:
+            shutil.copytree(finished(), folder, dirs_exist_ok=True)
+            return run(args.controller, Path(folder), shell_args, resume=True)
     if args.work_dir != WORK and args.work_dir.exists() and any(args.work_dir.iterdir()) and not (args.work_dir / MARK).exists():
         parser.error(f"{args.work_dir} holds something else than a demo")
+    return run(args.controller, args.work_dir, shell_args)
+
+
+def run(address, work, shell_args, resume=False) -> int:
     os.environ[config.DEMO_ENV] = "1"
     try:
-        controller = VirtualController(q=START, address=(args.controller, 20004))
+        controller = VirtualController(q=START, address=(address, 20004))
     except OSError:
         say("演示已经打开了，请使用已打开的窗口。")
         return 2
     controller.sensor = VirtualSensor()
-    server = CommandServer(VirtualArm(controller), address=(args.controller, 20003))
-    station_path = prepare(args.work_dir, controller.sensor)
+    server = CommandServer(VirtualArm(controller), address=(address, 20003))
+    station_path = prepare(work, controller.sensor)
     port = free_port()
-    hands = Hands(controller.sensor, f"http://{HOST}:{port}/api/state")
+    token = secrets.token_urlsafe(24)
+    hands = Hands(controller.sensor, f"http://{HOST}:{port}", token if resume else None)
     hands.start()
-    env = {**os.environ, "FR5_ROBOT_IP": args.controller}
+    env = {**os.environ, "FR5_ROBOT_IP": address, config.TOKEN_ENV: token}
     try:
         return subprocess.run([sys.executable, str(REPO_ROOT / "src" / "desk" / "app.py"), "--port", str(port), "--station",
-                               str(station_path), "--work-dir", str(args.work_dir), *shell_args], env=env).returncode
+                               str(station_path), "--work-dir", str(work), *shell_args], env=env).returncode
     finally:
         hands.done.set()
         server.stop()

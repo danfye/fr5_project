@@ -32,7 +32,7 @@ class HandsTest(unittest.TestCase):
         taught(desk.station, sensor, PUSH).store(desk.calibration_root(PUSH))
         sensor.mount_perforated_plate()
         desk.use_calibration()
-        hands = Hands(self.harness.sensor, self.harness.base + "/api/state")
+        hands = Hands(self.harness.sensor, self.harness.base)
         self.addCleanup(hands.join, 5)
         self.addCleanup(hands.done.set)
         hands.start()
@@ -97,6 +97,18 @@ class DemoTest(unittest.TestCase):
             self.assertEqual(json.loads(Path(tmp, "demo.json").read_text(encoding="utf-8")), [True, True, "在线", True])
             stored, = Path(tmp, "calibration").glob("*/calibration.json")       # ready for the students
             self.assertTrue(json.loads(stored.read_text(encoding="utf-8"))["demo"])
+
+    def test_everything_done_at_once(self):
+        """--finished: every step of every experiment is open from the start."""
+        address = "127.{}.{}.{}".format(*(random.randint(2, 250) for _ in range(3)))
+        probe = ("JSON.stringify([window.fr5desk.snapshot.begun, window.fr5desk.snapshot.current_step,"
+                 " window.fr5desk.snapshot.steps.filter((step) => step.state === 'locked').length, window.fr5desk.snapshot.resume])")
+        with tempfile.TemporaryDirectory(prefix="fr5desk_demo_") as tmp:
+            command = [sys.executable, str(REPO_ROOT / "tests" / "desk_demo.py"), "--finished", "--controller", address,
+                       "--size", "1366x768", "--screenshot", f"{tmp}/demo.png", "--eval", probe]
+            completed = subprocess.run(command, env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, capture_output=True, text=True, timeout=150)
+            self.assertEqual(completed.returncode, 0, completed.stderr[-3000:])
+            self.assertEqual(json.loads(Path(tmp, "demo.json").read_text(encoding="utf-8")), [["e1", "e2", "e3"], "simulation", 0, None])
 
     def test_a_real_address_is_refused(self):
         command = [sys.executable, str(REPO_ROOT / "tests" / "desk_demo.py"), "--controller", "192.0.2.1"]

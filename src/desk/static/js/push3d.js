@@ -5,17 +5,16 @@
 // above the tip where the push begins). Metres.
 
 import * as THREE from "three";
+import { PLATE as COLORS } from "./theme.js";
 import { h, tex } from "./ui.js";
 import { disposeAll } from "./plate3d.js";
 
-const COLORS = { plate: 0xaab6c4, weight: 0xc2a36b, wanted: 0x3d6fa8, sand: 0xd9c49e, wall: 0x8fa3b8, wallEdge: 0x64748b, force: 0x1f3a5f };
 const LOWER = 0.006;                    // the bent end sits this far below the face of the sensor
 const WEIGHT = { radius: 0.024, height: 0.062, below: 0.012 };      // it hangs on a cord, clear of the tip
 const ARROW = { longest: 0.115, shortest: 0.045, push: 0.075 };
 const CLOSE_UP = { ahead: 0.04, above: 0.27 };      // what is framed beyond the box
 
-/** Speed colours of the particles, from sand at rest to the fastest: [share, r, g, b]. Also the bar of the legend. */
-const RAMP = [[0, 217, 196, 158], [0.12, 176, 203, 187], [0.42, 62, 152, 186], [0.8, 27, 78, 140], [1, 19, 45, 96]];
+const RAMP = COLORS.speed;
 export const SPEED_GRADIENT = `linear-gradient(90deg, ${RAMP.map(([at, ...rgb]) => `rgb(${rgb.join(",")}) ${100 * at}%`).join(", ")})`;
 
 export class PushModel {
@@ -93,7 +92,7 @@ export class PushModel {
     return material;
   }
 
-  block(size, centre, material, edge = 0x4b5563, opacity = 0.6) {
+  block(size, centre, material, edge = COLORS.edge, opacity = 0.6) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
     mesh.position.set(...centre);
     const line = new THREE.LineBasicMaterial({ color: edge, transparent: true, opacity });
@@ -106,15 +105,15 @@ export class PushModel {
   /** One strip, its upper end bent back and screwed to the sensor. */
   buildPlate({ width, length, thickness, fold }) {
     const group = new THREE.Group();
-    const material = this.metal(COLORS.plate);
+    const material = this.metal(COLORS.pushPlate);
     group.add(this.block([thickness, width, length - LOWER], [-thickness / 2, 0, (length + LOWER) / 2], material),
       this.block([fold, width, thickness], [-fold / 2, 0, LOWER + thickness / 2], material),
-      this.block([fold, width * 0.6, LOWER], [-fold / 2, 0, LOWER / 2], this.metal(0x5b6674)));
+      this.block([fold, width * 0.6, LOWER], [-fold / 2, 0, LOWER / 2], this.metal(COLORS.adapter)));
     return group;
   }
 
   buildBox({ length, width, height, sand_depth: depth, start, wall }) {
-    const glass = new THREE.MeshStandardMaterial({ color: COLORS.wall, transparent: true, opacity: 0.2, depthWrite: false, roughness: 0.4, side: THREE.DoubleSide });
+    const glass = new THREE.MeshStandardMaterial({ color: COLORS.wall, transparent: true, opacity: COLORS.wallOpacity, depthWrite: false, roughness: 0.4, side: THREE.DoubleSide });
     this.clipped.push(glass);
     const middle = length / 2 - start;
     const z = height / 2 - depth;
@@ -139,7 +138,7 @@ export class PushModel {
 
   buildAxes({ length, start, width }) {
     const at = new THREE.Vector3(length - start - 0.13, this.side * (width / 2 + 0.05), 0.03);
-    this.axes.add(this.scene.arrow(at, new THREE.Vector3(1, 0, 0), ARROW.push, COLORS.force));
+    this.axes.add(this.scene.arrow(at, new THREE.Vector3(1, 0, 0), ARROW.push, COLORS.system));
     this.points.push = at.clone().add(new THREE.Vector3(ARROW.push / 2, 0, 0.045));
     this.label("推进方向", "push", "lbl-push", () => true, { priority: 1 }, this.axes);
   }
@@ -190,7 +189,7 @@ export class PushModel {
         if (share < 0.02) continue;
         const size = ARROW.shortest + (ARROW.longest - ARROW.shortest) * share;
         const d = new THREE.Vector3(x, 0, z);
-        this.forces.add(this.scene.arrow(point, d, size, COLORS.force));
+        this.forces.add(this.scene.arrow(point, d, size, COLORS.system));
         this.points[key] = point.clone().addScaledVector(d, size + 0.014);
       }
     }

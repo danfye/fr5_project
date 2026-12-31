@@ -1,15 +1,18 @@
 """Paths, ports and names shared by the backend and the shell."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
+from typing import Dict, Optional
 
 DESK_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = DESK_DIR.parents[1]
 STATIC_DIR = DESK_DIR / "static"
 STL_DIR = REPO_ROOT / "src" / "sim" / "assets"
 SIM_DIR = REPO_ROOT / "src" / "sim"
+VARIANT_FILE = DESK_DIR / "variant.json"        # {"id": "1", "name": …} in a checkout of another look of the software
 
 APP_NAME = "机械臂理论力学实验平台"
 APP_SUBTITLE = "FR5 · 静力学 · 运动学 · 动力学"
@@ -48,6 +51,25 @@ def station_path() -> Path:
 def demo() -> bool:
     """The arm and the sensor are not real: page and report say so."""
     return os.environ.get(DEMO_ENV) == "1"
+
+
+def variant() -> Optional[Dict[str, str]]:
+    """Which of several looks this checkout is; None for the software itself. Their windows and icons keep apart."""
+    try:
+        return json.loads(VARIANT_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
+def window_title() -> str:
+    look = variant()
+    return f"{APP_NAME}（{look['name']}）" if look else APP_NAME
+
+
+def desktop_id() -> str:
+    """The name by which the desktop finds the icon of a window (StartupWMClass in scripts/fr5-desk.desktop.in)."""
+    look = variant()
+    return f"fr5-desk-ui{look['id']}" if look else "fr5-desk-demo" if demo() else "fr5-desk"
 
 
 def software_commit() -> str:

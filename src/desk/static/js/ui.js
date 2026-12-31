@@ -1,6 +1,7 @@
 // Small DOM helpers, inline SVG icons, formulas, toasts, modal dialogs and number formatting.
 
 import katex from "katex";
+import { MARK } from "./theme.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -114,14 +115,14 @@ export function mark(size = 28) {
   svg.setAttribute("height", size);
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("class", "mark");
-  svg.innerHTML = `<rect width="64" height="64" rx="14" fill="#1F3A5F"/>
+  svg.innerHTML = `<rect width="64" height="64" rx="14" fill="${MARK.ground}"/>
     <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <g stroke="#8DB0D9" stroke-width="2.2"><path d="M43 50.5H54.5"/><path d="M43 50.5V39.5"/><path d="M43 50.5L37.5 55.5"/>
+      <g stroke="${MARK.axes}" stroke-width="2.2"><path d="M43 50.5H54.5"/><path d="M43 50.5V39.5"/><path d="M43 50.5L37.5 55.5"/>
         <path d="M52 48L54.5 50.5L52 53"/><path d="M40.5 42L43 39.5L45.5 42"/></g>
-      <path d="M11 51.5H29" stroke="#fff" stroke-width="3.4"/>
-      <path d="M14.5 51.5V46.5H25.5V51.5" stroke="#fff" stroke-width="2.6"/>
-      <path d="M20 46.5V32L35.5 19L47.5 28.5V34" stroke="#fff" stroke-width="3.4"/>
-      <g stroke="#fff" stroke-width="2.6" fill="#1F3A5F"><circle cx="20" cy="32" r="4.2"/>
+      <path d="M11 51.5H29" stroke="${MARK.line}" stroke-width="3.4"/>
+      <path d="M14.5 51.5V46.5H25.5V51.5" stroke="${MARK.line}" stroke-width="2.6"/>
+      <path d="M20 46.5V32L35.5 19L47.5 28.5V34" stroke="${MARK.line}" stroke-width="3.4"/>
+      <g stroke="${MARK.line}" stroke-width="2.6" fill="${MARK.ground}"><circle cx="20" cy="32" r="4.2"/>
         <circle cx="35.5" cy="19" r="4.2"/><circle cx="47.5" cy="28.5" r="3.6"/></g>
     </g>`;
   return svg;

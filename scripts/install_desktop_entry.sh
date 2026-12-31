@@ -6,6 +6,8 @@
 #   scripts/install_desktop_entry.sh --remove
 #
 # --demo adds a second icon for the demonstration without a robot (scripts/start_desk_demo.sh).
+# In a checkout of another look of the software (src/desk/variant.json) only the icon of that look is put there or
+# taken away: it opens the demonstration with all experiments done, so that every page can be seen at once.
 # --python: an interpreter with the dependencies of src/sim/environment.yml; default FR5_PYTHON, else the one
 #   remembered last, else python3.
 set -euo pipefail
@@ -18,6 +20,8 @@ MENU_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/applications"
 DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
 DESKTOP_DIR="${DESKTOP_DIR:-${HOME}/Desktop}"
 NAME="机械臂理论力学实验平台"
+VARIANT="${REPO_ROOT}/src/desk/variant.json"
+variant() { sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "${VARIANT}"; }
 
 DEMO=0
 REMOVE=0
@@ -27,18 +31,27 @@ while [[ $# -gt 0 ]]; do
     --demo) DEMO=1 ;;
     --remove) REMOVE=1 ;;
     --python) PYTHON_BIN="${2:?--python needs a path}"; shift ;;
-    -h|--help) sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
 done
 
+IDS=(fr5-desk fr5-desk-demo)
+if [[ -f "${VARIANT}" ]]; then
+  IDS=("fr5-desk-ui$(variant id)")
+fi
+
 if [[ ${REMOVE} -eq 1 ]]; then
-  for id in fr5-desk fr5-desk-demo; do
+  for id in "${IDS[@]}"; do
     rm -f "${MENU_DIR}/${id}.desktop"
     # On a desktop that is the home folder itself nothing else is touched either.
     rm -f "${DESKTOP_DIR}/${id}.desktop"
   done
+  if [[ -f "${VARIANT}" ]]; then
+    echo "Removed the icon of this look."
+    exit 0
+  fi
   rm -f "${ENV_FILE}"
   echo "Removed the icons and ${ENV_FILE}; experiments, station settings and the repository stay."
   exit 0
@@ -55,7 +68,9 @@ if ! "${PYTHON_BIN}" -c "import PySide6.QtWebEngineWidgets, aiohttp, tomli_w, op
 fi
 
 mkdir -p "${CONFIG_DIR}" "${MENU_DIR}"
-printf 'FR5_PYTHON=%s\n' "${PYTHON_BIN}" > "${ENV_FILE}"
+if [[ ! -f "${VARIANT}" || ! -f "${ENV_FILE}" ]]; then
+  printf 'FR5_PYTHON=%s\n' "${PYTHON_BIN}" > "${ENV_FILE}"
+fi
 
 install_entry() {   # id, name, comment, arguments
   local target="${MENU_DIR}/$1.desktop"
@@ -90,11 +105,17 @@ Path(sys.argv[2]).write_text(text, encoding="utf-8")
 PY
 }
 
-install_entry fr5-desk "${NAME}" "静力学、运动学、动力学实验" ""
-if [[ ${DEMO} -eq 1 ]]; then
+if [[ -f "${VARIANT}" ]]; then
+  # An address of its own for the simulated controller: two looks can be open side by side.
+  install_entry "${IDS[0]}" "$(variant name)" "机械臂、传感器和沙都是模拟的，每一步都可以打开" \
+    " --demo --finished --controller 127.0.0.1$(variant id)"
+else
+  install_entry fr5-desk "${NAME}" "静力学、运动学、动力学实验" ""
+fi
+if [[ ${DEMO} -eq 1 && ! -f "${VARIANT}" ]]; then
   install_entry fr5-desk-demo "实验平台演示（不接机械臂）" "机械臂、传感器和沙都是模拟的" " --demo"
 fi
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${MENU_DIR}" 2>/dev/null || true
-if [[ ! -f "${CONFIG_DIR}/station.toml" ]]; then
+if [[ ! -f "${CONFIG_DIR}/station.toml" && ! -f "${VARIANT}" ]]; then
   echo "No ${CONFIG_DIR}/station.toml yet: open the software, 帮助 → 教师维护 → 参数设置, and enter the address of the controller."
 fi

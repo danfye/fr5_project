@@ -11,20 +11,21 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
+import { SCENE } from "./theme.js";
 import { h, icon, clear, segmented, SOURCES } from "./ui.js";
 import { PlateModel } from "./plate3d.js";
 import { PushModel } from "./push3d.js";
 
 const J6_TO_FLANGE_M = 0.100; // fr5lab.model.J6_TO_FLANGE_MM
 const TRACE_STYLE = {
-  theory: { color: 0x18212f, width: 2.2, dashed: true, dash: 0.010, gap: 0.007, label: SOURCES.theory },
-  simulation: { color: 0x0072b2, width: 3.0, dashed: false, label: SOURCES.simulation },
-  measured: { color: 0xd55e00, width: 3.0, dashed: true, dash: 0.018, gap: 0.008, label: SOURCES.measured },
-  ghost: { color: 0x1f3a5f, width: 2.4, dashed: true, dash: 0.012, gap: 0.008, label: "J4 路径" },
+  theory: { color: SCENE.traces.theory, width: 2.2, dashed: true, dash: 0.010, gap: 0.007, label: SOURCES.theory },
+  simulation: { color: SCENE.traces.simulation, width: 3.0, dashed: false, label: SOURCES.simulation },
+  measured: { color: SCENE.traces.measured, width: 3.0, dashed: true, dash: 0.018, gap: 0.008, label: SOURCES.measured },
+  ghost: { color: SCENE.traces.ghost, width: 2.4, dashed: true, dash: 0.012, gap: 0.008, label: "J4 路径" },
 };
-const AXIS_COLORS = { x: 0xc8483e, y: 0x2e8b57, z: 0x2f62b3 };
-const JOINT_AXIS = 0x5b6b82;
-const JOINT_AXIS_ACTIVE = 0x1f3a5f;
+const AXIS_COLORS = SCENE.axes;
+const JOINT_AXIS = SCENE.jointAxis;
+const JOINT_AXIS_ACTIVE = SCENE.jointAxisActive;
 
 const VIEWS = [
   { value: "iso", label: "等轴" },
@@ -283,8 +284,8 @@ export class Scene3D {
     });
 
     // Lights: soft sky/ground fill, a key light with soft shadow, a cool rim from behind.
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xaeb8c6, 1.35));
-    const key = new THREE.DirectionalLight(0xffffff, 1.9);
+    this.scene.add(new THREE.HemisphereLight(SCENE.sky, SCENE.ground, SCENE.fill));
+    const key = new THREE.DirectionalLight(SCENE.key, SCENE.keyLight);
     key.position.set(1.6, 3.2, 1.4);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -298,7 +299,7 @@ export class Scene3D {
     key.shadow.bias = -0.0004;
     this.keyLight = key;
     this.scene.add(key, key.target);
-    const rim = new THREE.DirectionalLight(0xdfe8f5, 0.8);
+    const rim = new THREE.DirectionalLight(SCENE.rim, SCENE.rimLight);
     rim.position.set(-2.2, 1.8, -1.6);
     this.scene.add(rim);
 
@@ -403,7 +404,7 @@ export class Scene3D {
       const { spec, geometry } = result.value;
       const isBase = spec.name === "base";
       const material = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(spec.color || (isBase ? "#7a8591" : "#d5dae0")),
+        color: new THREE.Color(SCENE.arm[spec.name] ?? SCENE.arm.link ?? spec.color),
         metalness: isBase ? 0.25 : 0.08,
         roughness: isBase ? 0.6 : 0.42,
       });
@@ -412,7 +413,7 @@ export class Scene3D {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 32),
-        new THREE.LineBasicMaterial({ color: isBase ? 0x4b5563 : 0x6b7684, transparent: true, opacity: isBase ? 0.28 : 0.32 }));
+        new THREE.LineBasicMaterial({ color: isBase ? SCENE.baseEdge : SCENE.armEdge, transparent: true, opacity: isBase ? SCENE.baseEdgeOpacity : SCENE.armEdgeOpacity }));
       if (isBase) {
         this.baseGroup.add(mesh, edges);
       } else {
@@ -498,9 +499,9 @@ export class Scene3D {
       const local = j4.origin.clone().applyMatrix4(this.zeroLinks[3].clone().invert());
       const marker = new THREE.Group();
       const core = new THREE.Mesh(new THREE.SphereGeometry(0.011, 24, 16),
-        new THREE.MeshBasicMaterial({ color: 0x1f3a5f, depthTest: false, transparent: true }));
+        new THREE.MeshBasicMaterial({ color: SCENE.point, depthTest: false, transparent: true }));
       const halo = new THREE.Mesh(new THREE.SphereGeometry(0.019, 24, 16),
-        new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.85 }));
+        new THREE.MeshBasicMaterial({ color: SCENE.pointHalo, depthTest: false, transparent: true, opacity: 0.85 }));
       core.renderOrder = 21;
       halo.renderOrder = 20;
       marker.add(halo, core);
@@ -520,7 +521,7 @@ export class Scene3D {
       const thickness = sensor.thickness_m ?? 0.028;
       const radius = (sensor.diameter_m ?? 0.082) / 2;
       const body = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, thickness, 48),
-        new THREE.MeshStandardMaterial({ color: 0x3a4250, metalness: 0.35, roughness: 0.45 }));
+        new THREE.MeshStandardMaterial({ color: SCENE.sensor, metalness: 0.35, roughness: 0.45 }));
       body.castShadow = true;
       const world = new THREE.Matrix4().compose(
         flange.clone().addScaledVector(dir, thickness / 2),
@@ -529,7 +530,7 @@ export class Scene3D {
       body.matrixAutoUpdate = false;
       body.matrix.copy(this.zeroLinks[6].clone().invert().multiply(world));
       const ring = new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry, 30),
-        new THREE.LineBasicMaterial({ color: 0x1f2630, transparent: true, opacity: 0.5 }));
+        new THREE.LineBasicMaterial({ color: SCENE.sensorEdge, transparent: true, opacity: 0.5 }));
       body.add(ring);
       this.links[6].add(body);
     }
@@ -571,7 +572,7 @@ export class Scene3D {
     const floorY = box.min.y;
     const centre = box.getCenter(new THREE.Vector3());
 
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.ShadowMaterial({ opacity: 0.16 }));
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.ShadowMaterial({ opacity: SCENE.shadow }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(centre.x, floorY, centre.z);
     ground.receiveShadow = true;
@@ -581,9 +582,9 @@ export class Scene3D {
     canvas.width = canvas.height = 128;
     const ctx = canvas.getContext("2d");
     const gradient = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
-    gradient.addColorStop(0, "rgba(30,40,55,0.30)");
-    gradient.addColorStop(0.55, "rgba(30,40,55,0.10)");
-    gradient.addColorStop(1, "rgba(30,40,55,0)");
+    gradient.addColorStop(0, `rgba(${SCENE.contact},${SCENE.contactOpacity})`);
+    gradient.addColorStop(0.55, `rgba(${SCENE.contact},${SCENE.contactOpacity / 3})`);
+    gradient.addColorStop(1, `rgba(${SCENE.contact},0)`);
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 128, 128);
     const blob = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9),
@@ -600,8 +601,8 @@ export class Scene3D {
     for (let i = -20; i <= 20; i++) {
       (i ? lines : cross).push(i / 10, 0, -2, i / 10, 0, 2, -2, 0, i / 10, 2, 0, i / 10);
     }
-    const gridMaterials = [0xb7c1cd, 0xd3d9e1].map((color) => {
-      const material = this.lineMaterial({ color, width: 1, opacity: 0.55 });
+    const gridMaterials = [SCENE.gridCross, SCENE.gridLine].map((color) => {
+      const material = this.lineMaterial({ color, width: 1, opacity: SCENE.gridOpacity });
       material.depthWrite = false;
       return material;
     });
@@ -835,8 +836,8 @@ export class Scene3D {
       const group = new THREE.Group();
       group.add(this.fatLine(points, { ...style, onTop: true, opacity: kind === "ghost" ? 0.85 : 0.95 }));
       if (kind === "ghost") {
-        group.add(this.dot(points[0], 0xffffff, 0.009, 0x1f3a5f));
-        group.add(this.dot(points[points.length - 1], 0x1f3a5f, 0.009));
+        group.add(this.dot(points[0], SCENE.traceEnd, 0.009, SCENE.traces.ghost));
+        group.add(this.dot(points[points.length - 1], SCENE.traces.ghost, 0.009));
       }
       group.visible = this.traceVisible[kind] !== false;
       this.traceRoot.add(group);
