@@ -1,73 +1,89 @@
-/* Design tokens of the FR5 desktop software (light engineering look).
+/* Design tokens of the FR5 desktop software, look 5: an open textbook. Warm paper, ink, one ink green;
+   serif for titles, captions and the lesson, sans for controls and values.
    Red (--danger*) is reserved for safety signals: fault, e-stop, stop events, status level "error". */
 :root {
-  /* Surfaces: white panes on one light grey, separated by hairlines */
-  --bg-app: #F4F5F7;
-  --surface: #FFFFFF;
-  --surface-2: #F6F7F9;
-  --surface-3: #ECEEF2;
-  --border: #D9DDE3;
-  --border-strong: #B9C0CA;
-  --divider: #E7E9ED;
+  /* Paper: both pages are the same sheet; fields and menus are a little lighter */
+  --bg-app: #FAF7F0;
+  --surface: #FAF7F0;
+  --surface-2: #F3EFE4;
+  --surface-3: #E9E4D6;
+  --field: #FFFDF8;
+  --border: #D8D1C0;
+  --border-strong: #A59D8B;
+  --divider: #E6E0D1;
+  --rule: #2A2722;
 
-  /* Text */
-  --text: #1C222B;
-  --text-2: #4C5563;
-  --text-3: #6B7482;
+  /* Ink */
+  --text: #211F1B;
+  --text-2: #514C43;
+  --text-3: #69635A;
 
-  /* Primary blue, and the light orange that marks the step the student is at */
-  --primary: #2B579A;
-  --primary-hover: #3767AF;
-  --primary-pressed: #224881;
-  --primary-weak: #E8EEF7;
-  --focus: #3D6FA8;
-  --here: #FFD795;
-  --here-text: #1B3B6E;
+  /* The accent, a deep ink green; "passed" is a lighter leaf green */
+  --primary: #1F5049;
+  --primary-hover: #2B655D;
+  --primary-pressed: #163C37;
+  --primary-weak: #E4EBE2;
+  --primary-line: #9DB5AB;
+  --focus: #2A6F66;
 
   /* Semantic */
-  --success: #2B7553;
-  --warning: #96590A;
-  --warning-weak: #FCF4E3;
-  --warning-line: #E9CF9C;
+  --success: #42701A;
+  --warning: #8F5200;
+  --warning-weak: #FAEECD;
+  --warning-line: #DEBF7E;
   --danger: #C62828;
-  --danger-weak: #FCECEC;
-  --danger-line: #EFBDBD;
-  /* Disabled controls: dark grey on light grey, 4.9:1. */
-  --disabled-bg: #ECEEF2;
-  --disabled-text: #5E6775;
-  --motion: #0A74B5;
-  --motion-2: #08639B;
+  --danger-weak: #FBE9E4;
+  --danger-line: #E9B5AB;
+  --disabled-bg: #E9E4D6;
+  --disabled-text: #625C51;
+  --motion: #12618C;
+  --motion-2: #0D4F74;
 
-  /* Type */
+  /* The three results, as in the curves (theme.js) */
+  --theory: #211F1B;
+  --simulation: #0E67A3;
+  --measured: #C4550A;
+  --mark: #7A2A6E;
+
+  /* Coordinate axes, as in the 3D view */
+  --axis-x: #A8362E;
+  --axis-y: #24734A;
+  --axis-z: #2856A0;
+
+  /* Type: 400 for text, 500 for labels, 700 for titles */
   --font: "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-serif: "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
   --font-mono: "JetBrains Mono", "Noto Sans Mono CJK SC", "DejaVu Sans Mono", monospace;
   --fs-caption: 14px;
   --fs-small: 15px;
   --fs-body: 16px;
-  --fs-h3: 17px;
-  --fs-h2: 19px;
-  --fs-h1: 22px;
+  --fs-h3: 18px;
+  --fs-h2: 20px;
+  --fs-h1: 28px;
+  --fs-chapter: 60px;
   --lh: 1.6;
+  --lh-prose: 1.8;
   --fw-medium: 500;
-  --fw-semibold: 600;
+  --fw-bold: 700;
 
   /* Space */
-  --pad: 24px;
-  --pad-pane: 20px;
+  --pad: 40px;
+  --pad-pane: 28px;
 
   /* Shape */
-  --r: 4px;
-  --shadow-pop: 0 6px 24px rgba(20, 28, 40, .16);
+  --r: 3px;
+  --shadow-pop: 0 4px 20px rgba(52, 44, 30, .18);
 
   /* Frame, laid out for 1760 × 990; the window enlarges the page beyond that (shell.py, page_zoom).
-     The dividers change two of the sizes (layout.js): the width of the step panel and the height of the 3D view. */
-  --w-panel: 440px;
-  --split: 56%;
-  --h-header: 58px;
+     The dividers change two of the sizes (layout.js): the width of the text page and the height of the 3D view. */
+  --w-panel: 560px;
+  --split: 54%;
+  --h-header: 60px;
   --h-status: 40px;
   --h-control: 36px;
-  --h-row: 37px;
-  --h-tabs: 46px;
+  --h-row: 36px;
+  --h-tabs: 44px;
+  --h-caption: 36px;
 
   --ease: cubic-bezier(.2, .7, .2, 1);
   --t-fast: 120ms;
@@ -77,41 +93,41 @@
 /* 1366 × 768 and other short or narrow windows. */
 @media (max-width: 1600px), (max-height: 900px) {
   :root {
-    --fs-caption: 12px;
+    --fs-caption: 13px;
     --fs-small: 13px;
     --fs-body: 14px;
-    --fs-h3: 15px;
-    --fs-h2: 16px;
-    --fs-h1: 18px;
-    --pad: 16px;
-    --pad-pane: 14px;
+    --fs-h3: 16px;
+    --fs-h2: 17px;
+    --fs-h1: 22px;
+    --fs-chapter: 44px;
+    --pad: 28px;
+    --pad-pane: 20px;
     --h-header: 48px;
     --h-status: 32px;
-    --w-panel: 360px;
+    --w-panel: 440px;
     --h-control: 32px;
-    --h-row: 30px;
-    --h-tabs: 38px;
+    --h-row: 27px;
+    --h-tabs: 34px;
+    --h-caption: 26px;
   }
 }
 
-/* The step panel is what the student reads and types in: one size larger than the rest. */
+/* The text page is what the student reads and types in: one size larger than the rest. */
 .panel {
   --fs-caption: 15px;
   --fs-small: 16px;
   --fs-body: 17px;
-  --fs-h3: 18px;
-  --fs-h1: 24px;
+  --fs-h3: 19px;
   --h-control: 40px;
-  --h-row: 44px;
+  --h-row: 40px;
 }
 @media (max-width: 1600px), (max-height: 900px) {
   .panel {
     --fs-caption: 13px;
     --fs-small: 14px;
     --fs-body: 15px;
-    --fs-h3: 16px;
-    --fs-h1: 19px;
+    --fs-h3: 17px;
     --h-control: 34px;
-    --h-row: 34px;
+    --h-row: 32px;
   }
 }

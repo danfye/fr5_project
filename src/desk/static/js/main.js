@@ -49,7 +49,7 @@ class App {
       panel: $("panel"), boot: $("boot"),
     };
     this.dom.mnav = h("nav.mnav", { "aria-label": "维护页面" });
-    this.dom.workspace.insertBefore(this.dom.mnav, this.dom.center);
+    this.dom.workspace.prepend(this.dom.mnav);
     this.snapshot = null;
     this.view = null;
     this.viewKey = null;

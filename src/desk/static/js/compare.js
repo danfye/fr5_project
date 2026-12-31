@@ -2,7 +2,7 @@
 // the values with their data list above, the errors (log axis, black limit lines) with theirs below; the largest
 // errors are at the side, with what the report has to say about them.
 
-import { h, clear, Region, banner, segmented, tabs, table, measure, limit, num, section, toast, SOURCES } from "./ui.js";
+import { h, clear, Region, banner, caption, segmented, tabs, table, measure, limit, num, section, toast, SOURCES } from "./ui.js";
 import { lineChart, dataList, destroyCharts } from "./charts.js";
 import { StepView } from "./step_view.js";
 
@@ -15,7 +15,7 @@ const QUANTITIES = [
 const Y_WIDTH = 60;     // both panels, so that their time axes line up
 
 /**
- * The page of the comparison: what is compared at the left, the errors at the side. An experiment draws the page
+ * The page of the comparison: the figures on the page, the errors in the text beside them. An experiment draws the page
  * (load, renderHead) and the errors (renderSide, once per sideKey), and names what the report should discuss.
  */
 export class CompareBase extends StepView {
@@ -48,10 +48,11 @@ export class CompareBase extends StepView {
     clear(this.f.foot).append(this.nextButton("下一步：实验结果汇总", "report"));
   }
 
-  /** Two charts under each other, each with its data list at the right; returns the hosts of the charts. */
-  grid(upper, lower) {
+  /** Two charts under each other, each with its caption and its data list at the right; returns the hosts of the charts. */
+  grid(upper, lower, names, first) {
     const [top, bottom] = [h("div.cmp-top"), h("div.cmp-bottom")];
-    this.plots.append(h("div.cmp-grid", top, upper.node, bottom, lower.node));
+    const [above, below] = names.map((name, i) => caption("图", this.figNo(first + i), name));
+    this.plots.append(h("div.cmp-grid", top, upper.node, above, bottom, lower.node, below));
     return [top, bottom];
   }
 }
@@ -123,7 +124,7 @@ export class CompareView extends CompareBase {
       curve.error_meas ? { label: "实验测量误差", values: curve.error_meas, style: "measured", unit } : null,
     ].filter(Boolean);
     const errors = dataList(s.time_s, errSeries, { unit, digits: q.digits + 1, onPick, title: "误差列表" });
-    const [top, bottom] = this.grid(list, errors);
+    const [top, bottom] = this.grid(list, errors, [`J4 的${q.tab}`, `${q.tab}的误差`], 1 + 2 * QUANTITIES.indexOf(q));
     const rms = curve.statistic_meas === "rms";
     const thresholds = [
       curve.threshold_sim != null ? { value: curve.threshold_sim, kind: "sim", label: `仿真计算允许 ${limit(curve.threshold_sim, unit)}` } : null,

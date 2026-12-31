@@ -92,7 +92,8 @@ export class Scene3D {
     this.note = h("div.vp-note", { hidden: true });
     this.emblem = h("img.vp-emblem", { src: "/static/assets/sjtu.png", alt: "上海交通大学", draggable: "false" });
     this.stage.append(this.canvasHost, this.labelLayer, this.emblem, h("div.vp-tools", this.toolbar, this.layers), this.note);
-    c.append(this.stage, this.foot);
+    this.caption = h("div");
+    c.append(this.stage, this.foot, this.caption);
     this.renderToolbar();
     this.renderLayers();
   }
@@ -208,6 +209,11 @@ export class Scene3D {
     if (node) this.foot.append(node);
     this.foot.hidden = !node;
     // The stage changes height; the resize observer refits the projection.
+  }
+
+  /** The line under the picture with its number and name. */
+  setCaption(node) {
+    clear(this.caption).append(node);
   }
 
   /** Free area of the stage in px: the toolbar row on top, a small margin at the bottom. */

@@ -2,7 +2,7 @@
 // Every view only shows what the backend says; gating and judgements come from the snapshot.
 
 import {
-  h, clear, Region, button, busy, banner, segmented, tabs, table, num, fixed, section, progressBar,
+  h, clear, Region, button, busy, banner, figure, segmented, tabs, table, num, fixed, section, progressBar,
   mathText, tex, measure, limit, judged, toast, SOURCES,
 } from "./ui.js";
 import { lineChart } from "./charts.js";
@@ -86,7 +86,7 @@ class PrepareView extends PrepareBase {
 
   dockItems() {
     return this.roomy ? [{ key: "plate", label: "开孔板与传感器坐标系" }]
-      : [{ key: "plate", label: "开孔板" }, { key: "notes", label: "坐标系与单位" }];
+      : [{ key: "plate", label: "开孔板" }, { key: "notes", label: "坐标系与单位", plain: true }];
   }
 
   renderDock(key, body) {
@@ -130,7 +130,7 @@ class ConditionView extends PlateStep {
     this.region = new Region(h("div"));
     this.result = new Region(h("div"));
     this.f.body.append(this.region.node, this.result.node);
-    this.dock = new Dock(this.app, this.prefix, [{ key: "cases", label: "已选的工况" }], "cases", (key, body) => this.renderCases(body));
+    this.dock = new Dock(this.app, this.prefix, [{ key: "cases", label: "已选的工况", table: true }], "cases", (key, body) => this.renderCases(body));
   }
 
   initial({ single_g, single_holes, several, centre }) {
@@ -289,7 +289,7 @@ class HandcalcView extends PlateStep {
   }
 
   dockItems() {
-    return this.roomy ? [{ key: "given", label: "已知量与公式" }] : [{ key: "given", label: "已知量" }, { key: "formula", label: "公式" }];
+    return this.roomy ? [{ key: "given", label: "已知量与公式", table: true }] : [{ key: "given", label: "已知量", table: true }, { key: "formula", label: "公式", plain: true }];
   }
 
   update(snap) {
@@ -405,7 +405,7 @@ class TheoryView extends CaseStep {
 
   dockItems() {
     const disabled = !this.snap.theory;
-    return [{ key: "cases", label: "主矢和主矩", disabled }, { key: "centres", label: "改变简化中心", disabled }];
+    return [{ key: "cases", label: "主矢和主矩" }, { key: "centres", label: "改变简化中心" }].map((item) => ({ ...item, disabled, table: true }));
   }
 
   update(snap) {
@@ -656,7 +656,7 @@ class CalibrationView extends ReadingView {
   }
 
   dockItems() {
-    return [{ key: "check", label: "自检" }, { key: "force", label: "力 $F_z$" }, { key: "mx", label: "力矩 $M_x$" }, { key: "my", label: "力矩 $M_y$" }];
+    return [{ key: "check", label: "自检", table: true }, { key: "force", label: "力 $F_z$" }, { key: "mx", label: "力矩 $M_x$" }, { key: "my", label: "力矩 $M_y$" }];
   }
 
   step(data) {
@@ -843,7 +843,7 @@ class MeasureView extends ReadingView {
     super.mount();
     this.watchDock(1000, () => this.dock.refresh());
     this.drawn = null;
-    this.dock = new Dock(this.app, this.prefix, [{ key: "readings", label: "测量的主矢和主矩" }], "readings", (key, body) => this.renderReadings(body));
+    this.dock = new Dock(this.app, this.prefix, [{ key: "readings", label: "测量的主矢和主矩", table: true }], "readings", (key, body) => this.renderReadings(body));
   }
 
   update(snap) {
@@ -943,21 +943,22 @@ class CompareView extends CompareBase {
     const head = (simulated) => ["", { label: SOURCES.theory, num: true }, ...(simulated ? [{ label: SOURCES.simulation, num: true }] : []), { label: SOURCES.measured, num: true },
       { label: "误差", num: true }, { label: "允许", num: true }, "", "单位"];
     if (this.chosen === "s4") {
-      this.plots.append(h("div.cmp-centres", cmp.centres.map((item) => section(`向 ${item.name} 简化，坐标 (${item.point_mm.map((v) => fixed(v, 1)).join(", ")}) mm`, {},
-        table(head(false), rows(item.rows, false), { cls: "dtable-cmp" })))));
+      this.plots.append(h("div.cmp-centres", cmp.centres.map((item, i) => figure("表", this.figNo(cmp.cases.length + 1 + i), `向 ${item.name} 简化`,
+        { more: `坐标 (${item.point_mm.map((v) => fixed(v, 1)).join(", ")}) mm` }, table(head(false), rows(item.rows, false), { cls: "dtable-cmp" })))));
       return;
     }
-    const item = cmp.cases.find((found) => found.key === this.chosen);
+    const index = cmp.cases.findIndex((found) => found.key === this.chosen);
+    const item = cmp.cases[index];
     const at = item.point;
     this.plots.append(h("div.cmp-case",
-      section("主矢和主矩", { aside: loadsText(item.loads) }, table(head(true), rows(item.rows, true), { cls: "dtable-cmp" })),
-      section("合力作用点", { cls: "cmp-plan" }, planView({
+      figure("表", this.figNo(index + 1), "主矢和主矩", { more: loadsText(item.loads) }, table(head(true), rows(item.rows, true), { cls: "dtable-cmp" })),
+      h("div.cmp-plan", figure("图", this.figNo(2 * index + 2), "合力作用点", {}, planView({
         form: this.snap.form, loads: item.loads.map((load) => ({ ...load, label: grams(load) })),
         points: [{ at: at.theory, kind: "theory", radius: at.threshold_mm }, { at: at.measured, kind: "measured" }],
-      }), pointLegend(at.threshold_mm),
+      }), pointLegend(at.threshold_mm)),
       table(["", SOURCES.theory, SOURCES.measured, { label: "相距", num: true }, ""],
         [["坐标 (mm)", point(at.theory), point(at.measured), `${num(at.distance_mm, 1)} mm`, verdict(at.passed)]])),
-      section("误差与允许值", {}, errorBars(item.rows.map((row) => ({
+      figure("图", this.figNo(2 * index + 1), "误差与允许值", {}, errorBars(item.rows.map((row) => ({
         name: symbolOf(row), ratio: row.error / row.threshold, over: !row.passed, text: `${fixed(row.error, DIGITS[row.unit] + 1)} ${row.unit}`,
       }))))));
   }

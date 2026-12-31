@@ -1,4 +1,4 @@
-// The steps of the experiment as arrows in the head of the window. Gating is decided by the backend:
+// The steps of the experiment in the head of the window, like the contents of a chapter in one line. Gating is decided by the backend:
 // this only shows the state (locked / available / active / done / redo) and asks to switch on click;
 // a locked step says why when it is clicked or hovered.
 

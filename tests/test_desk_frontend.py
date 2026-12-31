@@ -145,7 +145,7 @@ class DeskHoldButtonTest(unittest.TestCase):
             page.load(harness.page_url)
             page.wait("!!document.querySelector('.hc-item')")
             panel, view = page.json(sizes)
-            page.drag(".divider-panel", -60, 0)
+            page.drag(".divider-panel", 60, 0)
             page.drag(".divider-split", 0, -50)
             dragged = page.json(sizes)
             for value, wanted in zip(dragged, (panel + 60, view - 50)):
@@ -153,7 +153,7 @@ class DeskHoldButtonTest(unittest.TestCase):
             page.load(harness.page_url + "&again")           # the software opened the next time
             for value, wanted in zip(page.json(sizes), dragged):
                 self.assertAlmostEqual(value, wanted, delta=1)
-            page.drag(".divider-panel", -3000, 0)
+            page.drag(".divider-panel", 3000, 0)
             self.assertGreaterEqual(page.json("document.getElementById('viewport').clientWidth"), 640)
             for name in ("panel", "split"):
                 page.js(f"document.querySelector('.divider-{name}').dispatchEvent(new MouseEvent('dblclick'))")

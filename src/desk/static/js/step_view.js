@@ -1,15 +1,20 @@
 // What every step of both experiments is built from: the frame of a step with its way on (StepView), the pane
 // under the 3D view (Dock), the time slider (Timeline), the reading page with its questions (PrepareView).
 
-import { h, icon, clear, Region, button, busy, chip, tabs, panelFrame, section, mathText, tex } from "./ui.js";
+import { h, icon, clear, Region, button, busy, chip, tabs, caption, panelFrame, section, mathText, tex } from "./ui.js";
 import { destroyCharts } from "./charts.js";
 
 const DOCK_TWO_COLUMNS = 340;      // height in px from which the pane under the 3D view shows two columns
+/** What the 3D view shows; it is the first figure of every step. */
+const VIEW_NAMES = { e1: "机械臂与开孔板", e2: "机械臂与给定点 J4", e3: "推板与沙箱" };
 
 /** Path of a route of the experiment on show. */
 export function route(app, path) {
   return `/api/${app.snapshot.experiment}${path}`;
 }
+
+/** Number of the step on show, as the students see it. */
+const stepNumber = ({ steps, current_step: key }) => (steps || []).find((step) => step.key === key)?.index ?? 0;
 
 export class StepView {
   constructor(app, key) {
@@ -30,9 +35,16 @@ export class StepView {
     return (this.snap.steps || []).find((s) => s.key === this.key) || { index: 0, title: "" };
   }
 
+  /** Number of a figure or a table of this step, `order` counting from 1. */
+  figNo(order) {
+    return `${this.stepInfo().index}-${order}`;
+  }
+
   frame(desc) {
-    const f = panelFrame({ title: this.stepInfo().title, desc });
+    const { index, title } = this.stepInfo();
+    const f = panelFrame({ number: index, title, desc });
     clear(this.app.dom.panel).append(f.node);
+    this.app.scene.setCaption(caption("图", this.figNo(1), VIEW_NAMES[this.snap.experiment]));
     return f;
   }
 
@@ -93,7 +105,10 @@ export class StepView {
   }
 }
 
-/** Charts and tables under the 3D view: tabs, or a plain heading when there is one item. */
+/**
+ * Figures and tables under the 3D view: tabs when there are several. Each has its number and caption, a figure beneath
+ * and a table (`table: true` of its item) above; an item with `plain: true` is neither.
+ */
 export class Dock {
   constructor(app, prefix, items, active, render) {
     this.app = app;
@@ -104,7 +119,6 @@ export class Dock {
     this.node = clear(app.dom.dock);
     this.head = h("div.dock-head");
     this.body = h("div.dock-body");
-    this.node.append(this.head, this.body);
     this.draw();
   }
 
@@ -120,13 +134,22 @@ export class Dock {
   }
 
   draw() {
-    clear(this.head);
-    this.head.append(this.items.length > 1
-      ? tabs(this.items, this.active, (key) => this.setActive(key))
-      : h("h3.dock-title", mathText(this.items[0].label)));
+    const several = this.items.length > 1;
+    if (several) clear(this.head).append(tabs(this.items, this.active, (key) => this.setActive(key)));
+    const item = this.items.find(({ key }) => key === this.active) || this.items[0];
+    const line = item.plain ? null : this.caption(item);
+    this.node.classList.toggle("is-table", !!item.table);
     destroyCharts(this.prefix);
     clear(this.body);
+    clear(this.node).append(...[several ? this.head : null, ...(item.table ? [line, this.body] : [this.body, line])].filter(Boolean));
     this.renderBody(this.active, this.body);
+  }
+
+  /** Figures and tables are numbered separately in the order of the tabs; figure 1 is the 3D view. */
+  caption(item) {
+    const same = this.items.filter(({ table, plain }) => !plain && !!table === !!item.table);
+    const order = same.indexOf(item) + (item.table ? 1 : 2);
+    return caption(item.table ? "表" : "图", `${stepNumber(this.app.snapshot)}-${order}`, item.label);
   }
 
   refresh() {

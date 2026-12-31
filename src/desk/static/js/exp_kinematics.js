@@ -98,8 +98,8 @@ class PrepareView extends PrepareBase {
 
   dockItems() {
     return this.roomy
-      ? [{ key: "joints", label: "关节与坐标系" }]
-      : [{ key: "joints", label: "关节" }, { key: "frames", label: "坐标系与单位" }];
+      ? [{ key: "joints", label: "关节与坐标系", table: true }]
+      : [{ key: "joints", label: "关节", table: true }, { key: "frames", label: "坐标系与单位", plain: true }];
   }
 
   renderDock(key, body) {
@@ -371,8 +371,8 @@ class HandcalcView extends StepView {
   }
 
   dockItems() {
-    const items = [{ key: "given", label: "已知量" }];
-    if (!this.roomy) items.push({ key: "formula", label: "公式" });
+    const items = [{ key: "given", label: "已知量", table: true }];
+    if (!this.roomy) items.push({ key: "formula", label: "公式", plain: true });
     items.push({ key: "q", label: "关节转角" });
     return items;
   }
@@ -475,7 +475,8 @@ class HandcalcView extends StepView {
   /** Where J4 is, and the formulas of the manual for the joints that move. A is given as a formula only: its numbers are the student's. */
   formulas() {
     const link = (this.snap.handcalc?.link_zero_mm || []).map((v) => num(v, 0).replace("−", "-")).join(",\\ ");
-    return h("div.formulas",
+    const moving = movingJoints(this.snap);
+    return h(moving.length === 3 ? "div.formulas.is-long" : "div.formulas",
       tex(`\\boldsymbol r_{J_4}=\\boldsymbol r_{J_3}+\\boldsymbol A\\boldsymbol\\rho^\\prime,\\quad \\boldsymbol\\rho^\\prime=(${link})^{\\mathrm T}\\ \\mathrm{mm}`),
       tex("\\boldsymbol A=\\begin{pmatrix}c_1c_{23}&-s_1&-c_1s_{23}\\\\ s_1c_{23}&c_1&-s_1s_{23}\\\\ s_{23}&0&c_{23}\\end{pmatrix}"),
       h("p", mathText("$\\boldsymbol A$ 是小臂的方向余弦阵，$s_1=\\sin q_1$，$c_{23}=\\cos(q_2+q_3)$，其余类推；$\\boldsymbol\\rho^\\prime$ 是从 J3 指向 J4 的矢量在小臂连体基中的坐标阵。")),
@@ -483,7 +484,7 @@ class HandcalcView extends StepView {
       tex("\\vec v=\\textstyle\\sum_i\\vec v_i"),
       tex("\\vec a_{\\alpha i}=\\ddot q_i\\,\\vec k_i\\times\\vec\\rho_i"),
       tex("\\vec a_{\\omega i}=\\dot q_i^{\\,2}\\,\\vec k_i\\times(\\vec k_i\\times\\vec\\rho_i)"),
-      this.acceleration(movingJoints(this.snap)),
+      this.acceleration(moving),
       h("p", "角速度和角加速度先换成弧度。"));
   }
 
@@ -535,7 +536,7 @@ class TheoryView extends StepView {
     return [
       ...QUANTITIES.map((q) => ({ key: q.key, label: q.tab, disabled: !done })),
       { key: "joints", label: "关节转角", disabled: !done },
-      { key: "tables", label: "计算表", disabled: !done },
+      { key: "tables", label: "计算表", disabled: !done, plain: true },        // the tables of the handout, with their own numbers
     ];
   }
 

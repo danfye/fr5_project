@@ -1,5 +1,5 @@
 // uPlot wrappers with the encoding of fr5lab.plotting (the group's paper style):
-// theory black dashed; simulation #0072B2 solid with filled circles; measured #D55E00 dashed
+// theory black dashed; simulation blue solid with filled circles; measured orange dashed
 // with open squares; raw measured pale; thresholds black (measured long-dash, simulation
 // dotted); error panels on a log axis.
 

@@ -1,7 +1,7 @@
 // 历史数据 in maintenance mode, for the teacher: the experiments recorded on this computer, their results, a zip of
 // the results or of all data to take away, and deletion.
 
-import { h, clear, button, busy, chip, modal, section, segmented, table, toast } from "./ui.js";
+import { h, clear, button, busy, chip, modal, paperFrame, section, segmented, table, toast } from "./ui.js";
 import * as link from "./link.js";
 
 const BASE = "/api/maintenance/history";
@@ -150,6 +150,6 @@ export class HistoryPage {
     clear(this.root).append(h("div.mpage-head", h("div", h("h2", "实验结果"), h("p.note", `${NAMES[item.experiment] || ""}　${item.students.join("、")}　${item.started}`)),
       h("div.mpage-actions", item.results.length > 1 ? segmented(item.results.map((name, i) => ({ value: i, label: `第 ${i + 1} 份` })), index, (i) => this.view(item, i)) : "",
         button("返回", { kind: "secondary", onClick: () => this.render() }))),
-      h("iframe.mreport", { src, title: "实验结果" }));
+      paperFrame("mreport", src, "实验结果"));
   }
 }

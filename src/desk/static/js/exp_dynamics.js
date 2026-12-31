@@ -2,7 +2,7 @@
 // factor go through all steps. Every view only shows what the backend says; gating and judgements come from the snapshot.
 
 import {
-  h, clear, Region, button, busy, banner, chip, segmented, tabs, table, num, fixed, section, progressBar, mathText, tex, measure, limit, modal, SOURCES,
+  h, clear, Region, button, busy, banner, chip, figure, segmented, tabs, table, num, fixed, section, progressBar, mathText, tex, measure, limit, modal, SOURCES,
 } from "./ui.js";
 import { CHART } from "./theme.js";
 import { lineChart, dataList, destroyCharts } from "./charts.js";
@@ -159,7 +159,7 @@ class PrepareView extends Box3D(PrepareBase) {
   }
 
   dockItems() {
-    return this.roomy ? [{ key: "wedge", label: "推板与楔体" }] : [{ key: "wedge", label: "推板与楔体" }, { key: "notes", label: "符号与单位" }];
+    return this.roomy ? [{ key: "wedge", label: "推板与楔体" }] : [{ key: "wedge", label: "推板与楔体" }, { key: "notes", label: "符号与单位", plain: true }];
   }
 
   renderDock(key, body) {
@@ -302,7 +302,8 @@ class HandcalcView extends Box3D(StepView) {
 
   dockItems() {
     const sketch = { key: "wedge", label: "示意图" };
-    return this.roomy ? [{ key: "given", label: "已知量与公式" }, sketch] : [{ key: "given", label: "已知量" }, { key: "formula", label: "公式" }, sketch];
+    return this.roomy ? [{ key: "given", label: "已知量与公式", table: true }, sketch]
+      : [{ key: "given", label: "已知量", table: true }, { key: "formula", label: "公式", plain: true }, sketch];
   }
 
   draw() {
@@ -397,7 +398,7 @@ class TheoryView extends PushStep {
 
   dockItems() {
     const disabled = !this.snap.theory;
-    return [...TABS, { key: "wedge", label: "楔体" }, { key: "all", label: "8 个工况" }].map((item) => ({ ...item, disabled }));
+    return [...TABS, { key: "wedge", label: "楔体" }, { key: "all", label: "8 个工况", table: true }].map((item) => ({ ...item, disabled }));
   }
 
   draw() {
@@ -664,7 +665,7 @@ class RealView extends PushStep {
     this.nextRow = h("div");
     this.f.foot.append(this.control.node, this.extra, this.nextRow);
     this.watchDock(1000, () => this.dock.refresh(), 200);
-    this.dock = new Dock(this.app, this.prefix, [...TABS.slice(0, 2), { key: "check", label: "自检" }], "H", (key, body) => this.renderDock(key, body));
+    this.dock = new Dock(this.app, this.prefix, [...TABS.slice(0, 2), { key: "check", label: "自检", table: true }], "H", (key, body) => this.renderDock(key, body));
     this.load();
   }
 
@@ -1027,7 +1028,8 @@ class CompareView extends CompareBase {
     const onPick = (s) => parts.forEach((part) => part.setMarker(s));
     const list = dataList(GRID, main, { ...item, ...strokeAxis, onPick });
     const differences = dataList(GRID, apart, { ...item, ...strokeAxis, onPick, title: "与测量值之差" });
-    const [top, bottom] = this.grid(list, differences);
+    const order = this.chosen * CURVES.length + CURVES.findIndex((found) => found.key === key);
+    const [top, bottom] = this.grid(list, differences, [`工况 ${this.chosen + 1} 的${item.name}`, `${item.name}与测量值之差`], 1 + 2 * order);
     parts.push(list, differences, lineChart(`${this.prefix}main`, top, {
       x: GRID, series: [...main, ...each.map((values, i) => ({ label: `第 ${runs[i].number} 次`, values, style: "other", unit }))],
       yLabel: `${item.name} ${key} (${unit})`, ...item, ...strokeAxis, xLabel: "", sync: "cmp", yWidth: Y_WIDTH, marks: list.marks,
@@ -1041,9 +1043,10 @@ class CompareView extends CompareBase {
   renderClass() {
     const mine = this.cases.map((item) => item.key);
     const rows = this.series.class;
-    this.plots.append(h("div.cmp-class", section("水平阻力的平均值", {},
+    this.plots.append(h("div.cmp-class", figure("图", this.figNo(1 + 2 * this.cases.length * CURVES.length), "水平阻力的平均值", {},
       groupBars(rows.map((row) => ({ label: [`深 ${row.depth_mm}，${row.rake_deg}°`, `${row.speed_mm_s} mm/s`], on: mine.includes(row.key), values: row })),
-        { names: SOURCES, yLabel: "水平阻力 H 的平均值 (N)" }),
+        { names: SOURCES, yLabel: "水平阻力 H 的平均值 (N)" })),
+    figure("表", this.figNo(1), "8 个工况", {},
       table(["深度 (mm)", "倾角 (°)", "速度 (mm/s)", { label: "理论计算值 (N)", num: true }, { label: "仿真计算值 (N)", num: true }, { label: "实验测量值 (N)", num: true }, { label: "已测的组数", num: true }, ""],
         rows.map((row) => [String(row.depth_mm), String(row.rake_deg), String(row.speed_mm_s), fixed(row.theory, 2), fixed(row.simulation, 2), fixed(row.measured, 2),
           String(row.groups || "—"), mine.includes(row.key) ? "本组" : ""]), { rowClass: (row, i) => (mine.includes(rows[i].key) ? "is-hl" : "") }),

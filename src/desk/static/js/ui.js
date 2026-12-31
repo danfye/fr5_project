@@ -1,7 +1,7 @@
 // Small DOM helpers, inline SVG icons, formulas, toasts, modal dialogs and number formatting.
 
 import katex from "katex";
-import { MARK } from "./theme.js";
+import { MARK, PAPER } from "./theme.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -107,7 +107,7 @@ export function icon(name, size = 16, cls = "") {
   return svg;
 }
 
-/** The product mark: navy tile with a minimal arm wireframe and an axes triad. */
+/** The product mark: a tile in the colour of the look with a minimal arm wireframe and an axes triad. */
 export function mark(size = 28) {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 64 64");
@@ -463,22 +463,50 @@ export const JOINTS = ["J1", "J2", "J3", "J4", "J5", "J6"];
 /** The three results as every legend and table head names them (`fr5lab.plotting.style` has the same names). */
 export const SOURCES = { theory: "理论计算值", simulation: "仿真计算值", measured: "实验测量值" };
 
+// ---------------------------------------------------------------- figures and tables
+/** 图 5-1 …, 表 5-1 …: `number` is that of the step and the order on it; `more` follows in plain type. */
+export function caption(kind, number, name, more) {
+  return h(`figcaption.caption${kind === "表" ? ".is-table" : ""}`, h("span.caption-no", `${kind} ${number}`), h("span", mathText(name)), more ? h("span.caption-more", more) : null);
+}
+
+/** A figure with its caption beneath, or a table with its caption above. */
+export function figure(kind, number, name, { more, cls } = {}, ...children) {
+  const body = h("div.fig-body", children);
+  const line = caption(kind, number, name, more);
+  return h(`figure.fig${cls ? "." + cls : ""}`, kind === "表" ? [line, body] : [body, line]);
+}
+
 // ---------------------------------------------------------------- panel scaffolding
-/** Right panel frame: title, one line on what to do, scrolling body and a fixed footer. */
-export function panelFrame({ title, desc }) {
+/** The text page: number and title of the step, one line on what to do, scrolling body and a fixed footer. */
+export function panelFrame({ number, title, desc }) {
   const body = h("div.panel-body");
   const foot = h("div.panel-foot");
-  const head = h("div.panel-head", h("h2.panel-title", title), desc ? h("p.panel-desc", mathText(desc)) : null);
+  const head = h("div.panel-head", h("div.chapter", h("span.chapter-no", { "aria-hidden": "true" }, String(number)), h("h2.panel-title", title)),
+    desc ? h("p.panel-desc", mathText(desc)) : null);
   const node = h("div.panel-frame", head, body, foot);
   return { node, head, body, foot };
 }
 
-/** A titled section of the right panel or a page. */
+/** A titled section of the text page or of a page of the maintenance. */
 export function section(title, { aside, cls } = {}, ...children) {
   const head = title
     ? h("div.psec-head", h("h3.psec-title", mathText(title)), aside ? h("div.psec-aside", aside) : null)
     : null;
   return h(`section.psec${cls ? "." + cls : ""}`, head, h("div.psec-body", children));
+}
+
+/**
+ * A page of results in a frame. The page, which is also exported and printed, has a cold ground of its own; inside the
+ * software it lies on the paper of the book. It shows once that is done, so the cold ground never flashes.
+ */
+export function paperFrame(cls, src, title) {
+  const frame = h(`iframe.${cls}`, { src, title });
+  frame.addEventListener("load", () => {
+    frame.contentDocument?.head.append(h("style", `html { background: ${PAPER.ground}; } body { border-color: ${PAPER.edge}; }
+      ::-webkit-scrollbar-thumb { background-color: ${PAPER.scroll}; } ::-webkit-scrollbar-thumb:hover { background-color: ${PAPER.scrollHover}; }`));
+    frame.classList.add("is-ready");
+  });
+  return frame;
 }
 
 export function progressBar(fraction) {
