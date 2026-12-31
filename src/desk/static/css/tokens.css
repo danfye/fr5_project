@@ -1,40 +1,45 @@
-/* Design tokens of the FR5 desktop software (light engineering look).
+/* Design tokens of the FR5 desktop software: a mechanical drawing.
+   The lines carry the ranks: thick ink for the frame, headings and what is current, thin ink for panes, tables and
+   controls, hairlines inside them. Square corners, no shadows.
    Red (--danger*) is reserved for safety signals: fault, e-stop, stop events, status level "error". */
 :root {
-  /* Surfaces: white panes on one light grey, separated by hairlines */
-  --bg-app: #F4F5F7;
-  --surface: #FFFFFF;
-  --surface-2: #F6F7F9;
-  --surface-3: #ECEEF2;
-  --border: #D9DDE3;
-  --border-strong: #B9C0CA;
-  --divider: #E7E9ED;
+  /* The paper: the sheet, and the margin around it */
+  --bg-app: #EDF2F5;
+  --surface: #FCFDFE;
+  --surface-2: #F3F7F9;
+  --surface-3: #E6EDF1;
+  --grid: #E3EBF0;
+
+  /* Lines */
+  --ink: #17242F;
+  --border-strong: #71828F;
+  --border: #B4C1CA;
+  --divider: #D3DCE2;
+  --thick: 2px solid var(--ink);
 
   /* Text */
-  --text: #1C222B;
-  --text-2: #4C5563;
-  --text-3: #6B7482;
+  --text: #17242F;
+  --text-2: #41525F;
+  --text-3: #596A76;
 
-  /* Primary blue, and the light orange that marks the step the student is at */
-  --primary: #2B579A;
-  --primary-hover: #3767AF;
-  --primary-pressed: #224881;
-  --primary-weak: #E8EEF7;
-  --focus: #3D6FA8;
-  --here: #FFD795;
-  --here-text: #1B3B6E;
+  /* The one accent: drawing ink */
+  --primary: #104E8B;
+  --primary-hover: #1A61A6;
+  --primary-pressed: #0B3D6E;
+  --primary-weak: #E4EDF5;
+  --focus: #1A61A6;
 
   /* Semantic */
-  --success: #2B7553;
-  --warning: #96590A;
-  --warning-weak: #FCF4E3;
-  --warning-line: #E9CF9C;
+  --success: #22704B;
+  --warning: #8F5307;
+  --warning-weak: #FBF3E2;
+  --warning-line: #D9B064;
   --danger: #C62828;
   --danger-weak: #FCECEC;
   --danger-line: #EFBDBD;
-  /* Disabled controls: dark grey on light grey, 4.9:1. */
-  --disabled-bg: #ECEEF2;
-  --disabled-text: #5E6775;
+  /* Disabled controls: dark grey on light grey. */
+  --disabled-bg: #E6EBEF;
+  --disabled-text: #566570;
   --motion: #0A74B5;
   --motion-2: #08639B;
 
@@ -55,9 +60,14 @@
   --pad: 24px;
   --pad-pane: 20px;
 
-  /* Shape */
-  --r: 4px;
-  --shadow-pop: 0 6px 24px rgba(20, 28, 40, .16);
+  /* A dimension line 9 px high: end lines, slim heads, thin line between them */
+  --dim-arrows:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9'%3E%3Cpath d='M.5 0v9' stroke='%23104E8B'/%3E%3Cpath d='M1 4.5l8-1.6v3.2z' fill='%23104E8B'/%3E%3C/svg%3E") 0 0 / 9px 9px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9'%3E%3Cpath d='M8.5 0v9' stroke='%23104E8B'/%3E%3Cpath d='M8 4.5l-8-1.6v3.2z' fill='%23104E8B'/%3E%3C/svg%3E") 100% 0 / 9px 9px no-repeat,
+    linear-gradient(var(--primary), var(--primary)) 0 4px / 100% 1px no-repeat;
+
+  /* The margin of the sheet */
+  --margin: 10px;
 
   /* Frame, laid out for 1760 × 990; the window enlarges the page beyond that (shell.py, page_zoom).
      The dividers change two of the sizes (layout.js): the width of the step panel and the height of the 3D view. */
@@ -83,11 +93,12 @@
     --fs-h3: 15px;
     --fs-h2: 16px;
     --fs-h1: 18px;
+    --margin: 6px;
     --pad: 16px;
     --pad-pane: 14px;
     --h-header: 48px;
     --h-status: 32px;
-    --w-panel: 360px;
+    --w-panel: 370px;
     --h-control: 32px;
     --h-row: 30px;
     --h-tabs: 38px;

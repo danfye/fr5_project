@@ -33,7 +33,7 @@ export function planView({ form, loads = [], wanted = [], picks = [], centre = n
   const size = half + MARGIN;
   const svg = s("svg", { viewBox: `${-size} ${-size} ${2 * size} ${2 * size}`, class: `plan${onPick ? " is-active" : ""}`, role: onPick ? "group" : "img",
     "aria-label": "开孔板俯视图" });
-  svg.append(s("rect", { x: -half, y: -half, width: 2 * half, height: 2 * half, rx: 3, class: "plan-plate" }));
+  svg.append(s("rect", { x: -half, y: -half, width: 2 * half, height: 2 * half, class: "plan-plate" }));
 
   // Numbers of the grid along the upper and the left edge.
   for (let v = -reach; v <= reach; v += form.pitch_mm) {

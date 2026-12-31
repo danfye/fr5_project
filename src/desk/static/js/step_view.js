@@ -1,7 +1,7 @@
 // What every step of both experiments is built from: the frame of a step with its way on (StepView), the pane
 // under the 3D view (Dock), the time slider (Timeline), the reading page with its questions (PrepareView).
 
-import { h, icon, clear, Region, button, busy, chip, tabs, panelFrame, section, mathText, tex } from "./ui.js";
+import { h, icon, clear, Region, button, busy, chip, tabs, panelFrame, titleBlock, section, mathText, tex } from "./ui.js";
 import { destroyCharts } from "./charts.js";
 
 const DOCK_TWO_COLUMNS = 340;      // height in px from which the pane under the 3D view shows two columns
@@ -31,9 +31,24 @@ export class StepView {
   }
 
   frame(desc) {
-    const f = panelFrame({ title: this.stepInfo().title, desc });
+    const f = panelFrame({ desc });
+    this.fillTitleBlock(f);
     clear(this.app.dom.panel).append(f.node);
     return f;
+  }
+
+  /** The title block says which sheet this is; the condition changes while the step is on show. */
+  fillTitleBlock(f = this.f) {
+    const { app, experiment, steps, condition, session } = this.snap;
+    const { name, subject } = app.experiments.find((item) => item.key === experiment);
+    const { index, title } = this.stepInfo();
+    const cases = condition?.cases?.length;
+    titleBlock(f, { title, software: app.name, entries: [
+      ["实验", `${name} ${subject}`],
+      ["步骤", `${index}/${steps.length}`],
+      ["日期", (session?.started_at || localDate()).slice(0, 10)],
+      ["工况", condition?.preset || (cases ? `${cases} 个` : "未选")],
+    ] });
   }
 
   /** The way to the next step; while it is closed the line above the button says what is missing. */
@@ -92,6 +107,9 @@ export class StepView {
     this.app.scene.setFoot(null);
   }
 }
+
+/** Today as 2026-12-31. */
+const localDate = () => new Date().toLocaleDateString("sv-SE");
 
 /** Charts and tables under the 3D view: tabs, or a plain heading when there is one item. */
 export class Dock {

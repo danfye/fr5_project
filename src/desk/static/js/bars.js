@@ -4,7 +4,7 @@
 import { CHART } from "./theme.js";
 import { h, fixed } from "./ui.js";
 
-const COLORS = CHART.bars;
+const face = (key, style = {}) => ({ style: { background: CHART.bars[key].fill, border: `1px solid ${CHART.bars[key].line}`, ...style } });
 
 /**
  * One line per quantity: the error from zero to the left or right, the limits as dashed lines.
@@ -18,9 +18,10 @@ export function errorBars(rows) {
     rows.map(({ name, ratio, text, over }) => h(`div.ebar${over ? ".is-over" : ""}`,
       h("span.ebar-name", name),
       h("div.ebar-track", line(-1, "is-limit"), line(0, "is-zero"), line(1, "is-limit"),
-        h("span.ebar-fill", { style: { left: at(Math.min(ratio, 0)), width: `${(50 * Math.abs(ratio)) / reach}%` } })),
+        h("span.ebar-fill", face("measured", { left: at(Math.min(ratio, 0)), width: `${(50 * Math.abs(ratio)) / reach}%` }))),
       h("span.ebar-text", text))),
     h("div.ebar.is-axis", h("span"), h("div.ebar-track",
+      h("span.ebar-span", { style: { left: at(-1), width: `${100 / reach}%` } }),
       [[-1, "−允许值"], [0, "0"], [1, "允许值"]].map(([ratio, label]) => h("span.ebar-tick", { style: { left: at(ratio) } }, label))), h("span")));
 }
 
@@ -43,12 +44,12 @@ export function groupBars(groups, { names, yLabel, digits = 1 }) {
   const top = marks[marks.length - 1];
   const share = (value) => `${(100 * value) / top}%`;
   return h("div.gbars",
-    h("div.lg-items", keys.map((key) => h("span.lg-item.lg-static", h("span.gbar-key", { style: { background: COLORS[key] } }), names[key]))),
+    h("div.lg-items", keys.map((key) => h("span.lg-item.lg-static", h("span.gbar-key", face(key)), names[key]))),
     h("div.gbars-y", yLabel),
     h("div.gbars-plot",
       marks.map((value) => h("div.gbars-grid", { style: { bottom: share(value) } }, h("span", String(Number(value.toPrecision(3)))))),
       h("div.gbars-groups", groups.map(({ values, on }) => h(`div.gbars-group${on ? ".is-on" : ""}`,
-        keys.map((key) => (values[key] == null ? h("div.gbar") : h("div.gbar", { style: { height: share(values[key]), background: COLORS[key] } },
+        keys.map((key) => (values[key] == null ? h("div.gbar") : h("div.gbar", face(key, { height: share(values[key]) }),
           h("span", fixed(values[key], digits))))))))),
     h("div.gbars-names", groups.map(({ label, on }) => h(`div${on ? ".is-on" : ""}`, label.map((line) => h("div", line))))));
 }

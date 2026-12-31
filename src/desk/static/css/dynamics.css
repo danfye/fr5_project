@@ -9,24 +9,24 @@
 .wd-heap { fill: #D3B676; stroke: #7C6A45; stroke-width: .7; }
 .wd-swept { fill: #fff; opacity: .82; }
 .wd-surface { fill: none; stroke: #7C6A45; stroke-width: .9; }
-.wd-slip { fill: none; stroke: #18212F; stroke-width: 1.4; stroke-dasharray: 5 3; }
-.wd-plate { fill: #AAB4C1; stroke: #2B3442; stroke-width: .9; }
-.wd-start { fill: none; stroke: #7A8492; stroke-width: .9; stroke-dasharray: 3 2.4; }
-.wd-level { fill: none; stroke: #6B7482; stroke-width: .6; stroke-dasharray: 1.4 1.8; }
-.wd-arc { fill: none; stroke: #18212F; stroke-width: .8; }
-.wd-shaft { fill: none; stroke-width: 1.1; stroke: #18212F; }
-.wd-head { stroke: none; fill: #18212F; }
+.wd-slip { fill: none; stroke: var(--ink); stroke-width: 1.4; stroke-dasharray: 5 3; }
+.wd-plate { fill: #DDE5EA; stroke: var(--ink); stroke-width: .9; }
+.wd-start { fill: none; stroke: var(--border-strong); stroke-width: .9; stroke-dasharray: 3 2.4; }
+.wd-level { fill: none; stroke: var(--border-strong); stroke-width: .6; stroke-dasharray: 1.4 1.8; }
+.wd-arc { fill: none; stroke: var(--ink); stroke-width: .8; }
+.wd-shaft { fill: none; stroke-width: 1.1; stroke: var(--ink); }
+.wd-head { stroke: none; fill: var(--ink); }
 .wd-dim .wd-shaft { stroke-width: .7; }
 .wd-push .wd-shaft { stroke-width: 1.8; }
-.wd-force .wd-shaft { stroke: #1F3A5F; stroke-width: 2; }
-.wd-force .wd-head { fill: #1F3A5F; }
-.wd-axis .wd-shaft { stroke: #2B579A; stroke-width: 1.4; }
-.wd-axis .wd-head { fill: #2B579A; }
-.wd-sensor { fill: #3A4250; }
+.wd-force .wd-shaft { stroke: var(--primary); stroke-width: 2; }
+.wd-force .wd-head { fill: var(--primary); }
+.wd-axis .wd-shaft { stroke: var(--text-2); stroke-width: 1.4; }
+.wd-axis .wd-head { fill: var(--text-2); }
+.wd-sensor { fill: #B4C0C9; stroke: var(--ink); stroke-width: .8; }
 .wd-text { font-size: 7.5px; fill: var(--text); }
-.wd-sym { font-size: 10px; fill: #18212F; }
-.wd-sym.wd-force { fill: #1F3A5F; }
-.wd-sym.wd-axis { fill: #2B579A; }
+.wd-sym { font-size: 10px; fill: var(--ink); }
+.wd-sym.wd-force { fill: var(--primary); }
+.wd-sym.wd-axis { fill: var(--text-2); }
 
 .wd-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; height: 100%; min-height: 0; }
 .wd-one { display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
@@ -45,7 +45,7 @@
 .pick-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 12px; }
 .pick-row .segmented { width: 100%; }
 .pick-row .seg { flex: 1; }
-.pick-sum { padding: 8px 12px; background: var(--primary-weak); border-radius: var(--r); }
+.pick-sum { padding: 8px 12px; border: 1px solid var(--border-strong); background: var(--surface-2); }
 
 /* The symbols in two columns, one after the other. */
 dl.notes.is-wide { display: block; columns: 2; column-gap: 28px; }
@@ -60,7 +60,7 @@ dl.notes.is-wide > div { display: grid; grid-template-columns: 4.6em minmax(0, 1
 
 /* ============================================================ the 3D view */
 .vp-speed { position: absolute; left: 14px; bottom: 12px; z-index: 2; display: grid; gap: 3px; width: 172px; font-size: var(--fs-caption); color: var(--text-2); pointer-events: none; }
-.vp-speed-bar { height: 9px; border-radius: 2px; }
+.vp-speed-bar { height: 9px; border: 1px solid var(--ink); }
 .vp-speed-ends { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
 .lbl-push { font-size: var(--fs-small); color: var(--text-2); }
 
@@ -91,6 +91,7 @@ dl.notes.is-wide > div { display: grid; grid-template-columns: 4.6em minmax(0, 1
   .given-list { gap: 4px 12px; }
   .formulas.is-push { gap: 8px 22px; }
   .push-far b { font-size: 20px; }
+  .cmp-class .dtable :is(th, td) { height: 27px; }
   .vp-speed { width: 140px; bottom: 8px; }
 }
 

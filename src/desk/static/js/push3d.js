@@ -8,6 +8,7 @@ import * as THREE from "three";
 import { PLATE as COLORS } from "./theme.js";
 import { h, tex } from "./ui.js";
 import { disposeAll } from "./plate3d.js";
+import { draw } from "./drawing.js";
 
 const LOWER = 0.006;                    // the bent end sits this far below the face of the sensor
 const WEIGHT = { radius: 0.024, height: 0.062, below: 0.012 };      // it hangs on a cord, clear of the tip
@@ -87,18 +88,17 @@ export class PushModel {
 
   // ---------------------------------------------------------------- plate and box
   metal(color) {
-    const material = new THREE.MeshStandardMaterial({ color, metalness: 0.3, roughness: 0.45, side: THREE.DoubleSide });
+    const material = new THREE.MeshStandardMaterial({ color, metalness: 0, roughness: 0.9, side: THREE.DoubleSide });
     this.clipped.push(material);
     return material;
   }
 
-  block(size, centre, material, edge = COLORS.edge, opacity = 0.6) {
+  block(size, centre, material, edge = COLORS.edge, opacity = 0.9) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
     mesh.position.set(...centre);
     const line = new THREE.LineBasicMaterial({ color: edge, transparent: true, opacity });
     this.clipped.push(line);
     mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), line));
-    mesh.castShadow = mesh.receiveShadow = true;
     return mesh;
   }
 
@@ -122,16 +122,12 @@ export class PushModel {
       [[length, wall, height], [middle, -(width + wall) / 2, z]], [[length, wall, height], [middle, (width + wall) / 2, z]],
       [[length + 2 * wall, width + 2 * wall, wall], [middle, 0, -depth - wall / 2]],
     ].map(([size, centre]) => this.block(size, centre, glass, COLORS.wallEdge, 0.75));
-    for (const mesh of walls) {
-      mesh.castShadow = false;
-      mesh.renderOrder = 2;
-    }
+    for (const mesh of walls) mesh.renderOrder = 2;
     this.box.add(...walls);
     // The sand as one block, halved when the box is cut open.
     const sand = new THREE.MeshStandardMaterial({ color: COLORS.sand, roughness: 1, emissive: COLORS.sand, emissiveIntensity: 0.18 });
     this.bed = new THREE.Mesh(new THREE.BoxGeometry(length - 0.001, 1, depth), sand);
     this.bed.position.set(middle, 0, -depth / 2);
-    this.bed.receiveShadow = true;
     this.width = width - 0.001;
     this.box.add(this.bed);
   }
@@ -202,12 +198,12 @@ export class PushModel {
     if (mass) {
       const size = Math.cbrt(Math.min(1, mass));
       const material = new THREE.MeshStandardMaterial(wanted
-        ? { color: COLORS.wanted, transparent: true, opacity: 0.55, depthWrite: false } : { color: COLORS.weight, metalness: 0.45, roughness: 0.4 });
+        ? { color: COLORS.wanted, transparent: true, opacity: 0.55, depthWrite: false } : { color: COLORS.weight, metalness: 0, roughness: 0.9 });
       const hang = new THREE.Group();
       const part = (radius, from, to) => {
-        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, to - from, 36), material);
+        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, to - from, 36).toNonIndexed(), material);
         mesh.position.y = -(from + to) / 2;
-        mesh.castShadow = !wanted;
+        if (!wanted) draw(mesh);
         return mesh;
       };
       const angle = (rake * Math.PI) / 180;         // straight down, seen from the plate

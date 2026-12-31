@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { PLATE as COLORS } from "./theme.js";
 import { h, tex } from "./ui.js";
+import { draw, EDGES_IN_FRONT } from "./drawing.js";
 
 // Heights along z_s and sizes in m. The weights are drawn as brass-like cylinders of the right proportion.
 const ADAPTER = { radius: 0.024, to: 0.022 };
@@ -54,13 +55,13 @@ export class PlateModel {
     this.group.visible = on;
   }
 
-  /** A cylinder about an axis along z_s. */
-  disc(radius, from, to, color, metalness = 0.3) {
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, to - from, 40),
-      new THREE.MeshStandardMaterial({ color, metalness, roughness: 0.45 }));
+  /** A cylinder about an axis along z_s; `ghost`: it still has to be put there. */
+  disc(radius, from, to, color, ghost = false) {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, to - from, 40).toNonIndexed(),
+      new THREE.MeshStandardMaterial({ color, metalness: 0, roughness: 0.9, transparent: ghost, opacity: ghost ? 0.3 : 1, depthWrite: !ghost }));
+    if (!ghost) draw(mesh);
     mesh.rotation.x = Math.PI / 2;
     mesh.position.z = (from + to) / 2;
-    mesh.castShadow = mesh.receiveShadow = true;
     return mesh;
   }
 
@@ -71,13 +72,9 @@ export class PlateModel {
       shape.holes.push(new THREE.Path().absarc(x / 1000, y / 1000, PLATE.hole, 0, 2 * Math.PI, true));
     }
     const geometry = new THREE.ExtrudeGeometry(shape, { depth: PLATE.thickness, bevelEnabled: false, curveSegments: 10 });
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
-      color: COLORS.plate, metalness: 0.25, roughness: 0.5, transparent: true, opacity: 0.88,
-    }));
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: COLORS.plate, metalness: 0, roughness: 0.9, ...EDGES_IN_FRONT }));
     mesh.position.z = PLATE.from;
-    mesh.castShadow = mesh.receiveShadow = true;
-    mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 40),
-      new THREE.LineBasicMaterial({ color: COLORS.edge, transparent: true, opacity: 0.55 })));
+    draw(mesh, { detail: 0 });          // the holes are what it is about
     return mesh;
   }
 
@@ -117,13 +114,9 @@ export class PlateModel {
       const height = KILOGRAM.height * size * Math.max(1, mass);     // several weights on one hook
       const top = PLATE.from + PLATE.thickness + HOOK;
       const weight = new THREE.Group();
-      weight.add(this.disc(0.0015, PLATE.from - 0.004, top, COLORS.adapter), this.disc(radius, top, top + height, COLORS.weight, 0.45));
+      weight.add(this.disc(0.0015, PLATE.from - 0.004, top, wanted ? COLORS.wanted : COLORS.adapter, wanted),
+        this.disc(radius, top, top + height, wanted ? COLORS.wanted : COLORS.weight, wanted));
       if (wanted) {
-        for (const mesh of weight.children) {
-          mesh.castShadow = false;
-          Object.assign(mesh.material, { transparent: true, opacity: 0.3, depthWrite: false });
-          mesh.material.color.setHex(COLORS.wanted);
-        }
         const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0075, 0.0016, 10, 28), new THREE.MeshBasicMaterial({ color: COLORS.wanted }));
         ring.position.z = PLATE.from - 0.001;
         weight.add(ring);
@@ -186,7 +179,7 @@ function dot(position, color) {
 export function disposeAll(group) {
   group.traverse((item) => {
     item.geometry?.dispose();
-    item.material?.dispose();
+    if (!item.material?.userData.shared) item.material?.dispose();
   });
   group.clear();
 }

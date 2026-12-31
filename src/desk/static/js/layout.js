@@ -36,7 +36,7 @@ export class Layout {
         style.removeProperty(css);
         continue;
       }
-      const room = key === "split" ? max : Math.min(max, window.innerWidth - CENTER_MIN);
+      const room = key === "split" ? max : Math.min(max, this.workspace.clientWidth - CENTER_MIN);
       style.setProperty(css, `${Math.round(Math.max(min, Math.min(room, size)) * 10) / 10}${unit}`);
     }
   }

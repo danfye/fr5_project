@@ -15,8 +15,11 @@ import { SCENE } from "./theme.js";
 import { h, icon, clear, segmented, SOURCES } from "./ui.js";
 import { PlateModel } from "./plate3d.js";
 import { PushModel } from "./push3d.js";
+import { draw, setOutlineSize, EDGES_IN_FRONT } from "./drawing.js";
+import { Dimensions } from "./dimensions.js";
 
 const J6_TO_FLANGE_M = 0.100; // fr5lab.model.J6_TO_FLANGE_MM
+const CHAIN = { dash: 0.034, gap: 0.006, dot: 0.004 };
 const TRACE_STYLE = {
   theory: { color: SCENE.traces.theory, width: 2.2, dashed: true, dash: 0.010, gap: 0.007, label: SOURCES.theory },
   simulation: { color: SCENE.traces.simulation, width: 3.0, dashed: false, label: SOURCES.simulation },
@@ -58,7 +61,7 @@ export class Scene3D {
     this.labels = [];
     this.traces = {};
     this.traceVisible = { theory: true, simulation: true, measured: true, ghost: true };
-    this.layerVisible = { frame: true, axes: true };
+    this.layerVisible = { frame: true, axes: true, dims: true };
     this.activeJoints = new Set();
     this.view = "iso";
     this.follow = false;
@@ -85,7 +88,8 @@ export class Scene3D {
     // so nothing of the model is drawn behind or under the scrubber.
     this.stage = h("div.vp-stage");
     this.canvasHost = h("div.vp-canvas");
-    this.labelLayer = h("div.vp-labels");
+    this.dimensions = new Dimensions();
+    this.labelLayer = h("div.vp-labels", this.dimensions.node);
     this.toolbar = h("div.vp-toolbar");
     this.layers = h("div.vp-layers");
     this.foot = h("div.vp-foot", { hidden: true });
@@ -158,6 +162,11 @@ export class Scene3D {
     return this.experiment === "e2" || this.experiment === null || this.layerVisible.axes;
   }
 
+  /** The coordinates of J4 are dimensioned once they have been worked out: before that they are the task. */
+  get dimensioned() {
+    return this.experiment === "e2" && ["theory", "simulation", "measured"].some((key) => this.traces[key]);
+  }
+
   setCloseUp(on) {
     if (on === this.closeUp) return;
     this.closeUp = on;
@@ -188,6 +197,7 @@ export class Scene3D {
     const parts = [
       toggle("frame", "坐标系", h("span.sw.sw-frame", icon("axes", 13)), "layer"),
       toggle("axes", "关节轴", line("sw-axis"), "layer"),
+      ...(this.dimensioned ? [toggle("dims", "尺寸", line("sw-dims"), "layer")] : []),
     ];
     for (const key of ["ghost", "theory", "simulation", "measured"]) {
       if (this.traces[key]) parts.push(toggle(key, TRACE_STYLE[key].label, line(`sw-${key}`), "trace"));
@@ -233,8 +243,9 @@ export class Scene3D {
     this.world = new THREE.Group();
     this.scene.add(this.world);
 
-    this.camera = new THREE.PerspectiveCamera(32, 1, 0.01, 50);
-    this.camera.position.set(2, 1.6, 2);
+    this.camera = new THREE.PerspectiveCamera(14, 1, 0.1, 50);
+    // From far away with a long lens: parallel edges stay parallel, as in an axonometric drawing.
+    this.camera.position.set(4, 3.2, 4);
     this.target = new THREE.Vector3(0, 0.8, 0.3);
 
     if (hasWebGL2()) {
@@ -242,8 +253,6 @@ export class Scene3D {
         this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
         this.renderer.setClearColor(0x000000, 0);
         this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-        this.renderer.shadowMap.enabled = true;
-        this.renderer.shadowMap.type = THREE.PCFShadowMap;
         this.renderer.localClippingEnabled = true;
         this.canvasHost.append(this.renderer.domElement);
         this.renderer.domElement.addEventListener("webglcontextrestored", () => {
@@ -270,8 +279,8 @@ export class Scene3D {
     this.controls.rotateSpeed = 0.8;
     this.controls.zoomSpeed = 0.9;
     this.controls.screenSpacePanning = true;
-    this.controls.minDistance = 0.3;
-    this.controls.maxDistance = 8;
+    this.controls.minDistance = 0.7;
+    this.controls.maxDistance = 18;
     this.controls.target.copy(this.target);
     this.controls.addEventListener("change", () => {
       this.dirty = true;
@@ -283,33 +292,16 @@ export class Scene3D {
       }
     });
 
-    // Lights: soft sky/ground fill, a key light with soft shadow, a cool rim from behind.
+    // Light all round and a little from above: the parts stay almost white, the outlines carry the form.
     this.scene.add(new THREE.HemisphereLight(SCENE.sky, SCENE.ground, SCENE.fill));
     const key = new THREE.DirectionalLight(SCENE.key, SCENE.keyLight);
-    key.position.set(1.6, 3.2, 1.4);
-    key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
-    key.shadow.camera.near = 0.5;
-    key.shadow.camera.far = 8;
-    key.shadow.camera.left = -1.4;
-    key.shadow.camera.right = 1.4;
-    key.shadow.camera.top = 1.4;
-    key.shadow.camera.bottom = -1.4;
-    key.shadow.radius = 6;
-    key.shadow.bias = -0.0004;
-    this.keyLight = key;
-    this.scene.add(key, key.target);
-    const rim = new THREE.DirectionalLight(SCENE.rim, SCENE.rimLight);
-    rim.position.set(-2.2, 1.8, -1.6);
-    this.scene.add(rim);
+    key.position.set(1.3, 2.6, 1.1);
+    this.scene.add(key);
 
     this.armRoot = new THREE.Group();
     this.overlay = new THREE.Group();
     this.traceRoot = new THREE.Group();
     this.world.add(this.armRoot, this.overlay, this.traceRoot);
-
-    this.groundGroup = new THREE.Group();
-    this.world.add(this.groundGroup);
 
     if (this.renderer) {
       // Deferred to the next frame so resizing the canvas cannot re-trigger the observer
@@ -344,6 +336,7 @@ export class Scene3D {
     this.camera.aspect = width / height;
     this.applyViewOffset();
     for (const material of this.lineMaterials) material.resolution.set(width, height);
+    setOutlineSize(width, height);
     for (const label of this.labels) label.w = 0;
     this.dirty = true;
   }
@@ -364,6 +357,24 @@ export class Scene3D {
     const line = new Line2(geometry, this.lineMaterial(style));
     line.computeLineDistances();
     if (style.onTop) line.renderOrder = 10;
+    return line;
+  }
+
+  /** The axis of a joint as every drawing has it: long dash, gap, dot, gap. */
+  chainLine(a, b, style) {
+    const length = a.distanceTo(b);
+    const { dash, gap, dot } = CHAIN;
+    const period = dash + dot + 2 * gap;
+    const positions = [];
+    // A dash at both ends.
+    const scale = length / (Math.round((length - dash) / period) * period + dash);
+    const piece = (from, size) => positions.push(...a.clone().lerp(b, (from * scale) / length), ...a.clone().lerp(b, Math.min(1, ((from + size) * scale) / length)));
+    for (let at = 0; at * scale < length - 1e-6; at += period) {
+      piece(at, dash);
+      if ((at + dash + gap) * scale < length) piece(at + dash + gap, dot);
+    }
+    const line = new LineSegments2(new LineSegmentsGeometry().setPositions(positions), this.lineMaterial(style));
+    line.renderOrder = 10;
     return line;
   }
 
@@ -402,29 +413,22 @@ export class Scene3D {
         continue;
       }
       const { spec, geometry } = result.value;
-      const isBase = spec.name === "base";
-      const material = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(SCENE.arm[spec.name] ?? SCENE.arm.link ?? spec.color),
-        metalness: isBase ? 0.25 : 0.08,
-        roughness: isBase ? 0.6 : 0.42,
-      });
-      const mesh = new THREE.Mesh(geometry, material);
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: SCENE.arm, metalness: 0, roughness: 0.9, ...EDGES_IN_FRONT }));
       mesh.name = spec.name;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 32),
-        new THREE.LineBasicMaterial({ color: isBase ? SCENE.baseEdge : SCENE.armEdge, transparent: true, opacity: isBase ? SCENE.baseEdgeOpacity : SCENE.armEdgeOpacity }));
-      if (isBase) {
-        this.baseGroup.add(mesh, edges);
+      draw(mesh);
+      if (spec.name === "base") {
+        this.baseGroup.add(mesh);
       } else {
         const index = Number(String(spec.name).replace("child", "")) - 1;
-        (this.links[index] || this.armRoot).add(mesh, edges);
+        (this.links[index] || this.armRoot).add(mesh);
       }
       this.meshCount += 1;
     }
 
     this.buildOverlays(sceneJson);
-    this.buildGround();
+    this.armRoot.updateMatrixWorld(true);
+    this.box = new THREE.Box3().setFromObject(this.armRoot);
+    if (this.box.isEmpty()) this.box.set(new THREE.Vector3(-0.4, 0, -0.4), new THREE.Vector3(0.4, 1.4, 0.4));
     this.frameAll();
     this.setView("iso", false);
     this.loaded = true;
@@ -478,9 +482,9 @@ export class Scene3D {
       const inv = this.zeroLinks[i].clone().invert();
       const o = axis.origin.clone().applyMatrix4(inv);
       const d = axis.direction.clone().transformDirection(inv);
-      const a = o.clone().addScaledVector(d, -0.10);
+      const a = o.clone().addScaledVector(d, -0.13);
       const b = o.clone().addScaledVector(d, 0.13);
-      const line = this.fatLine([a, b], { color: JOINT_AXIS, width: 1.6, dashed: true, dash: 0.012, gap: 0.008, opacity: 0.9, onTop: true });
+      const line = this.chainLine(a, b, { color: JOINT_AXIS, width: 1.2, onTop: true });
       line.userData.joint = i;
       line.userData.ends = [a, b];
       line.visible = this.layerVisible.axes;
@@ -520,18 +524,15 @@ export class Scene3D {
       const flange = sensor.origin ? new THREE.Vector3(...sensor.origin) : j6.origin.clone().addScaledVector(dir, J6_TO_FLANGE_M);
       const thickness = sensor.thickness_m ?? 0.028;
       const radius = (sensor.diameter_m ?? 0.082) / 2;
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, thickness, 48),
-        new THREE.MeshStandardMaterial({ color: SCENE.sensor, metalness: 0.35, roughness: 0.45 }));
-      body.castShadow = true;
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, thickness, 48).toNonIndexed(),
+        new THREE.MeshStandardMaterial({ color: SCENE.sensor, metalness: 0, roughness: 0.9 }));
+      draw(body);
       const world = new THREE.Matrix4().compose(
         flange.clone().addScaledVector(dir, thickness / 2),
         new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir),
         new THREE.Vector3(1, 1, 1));
       body.matrixAutoUpdate = false;
       body.matrix.copy(this.zeroLinks[6].clone().invert().multiply(world));
-      const ring = new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry, 30),
-        new THREE.LineBasicMaterial({ color: SCENE.sensorEdge, transparent: true, opacity: 0.5 }));
-      body.add(ring);
       this.links[6].add(body);
     }
     if (sceneJson.shape) this.placePlate(sceneJson);
@@ -547,9 +548,9 @@ export class Scene3D {
   arrow(origin, direction, length, color, heads = 1) {
     const group = new THREE.Group();
     const material = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.0032, length - 0.03, 12), material);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, length - 0.03, 12), material);
     shaft.position.y = (length - 0.03) / 2;
-    const head = new THREE.Mesh(new THREE.ConeGeometry(0.010, 0.03, 18), material);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.0075, 0.03, 18), material);
     head.position.y = length - 0.015;
     shaft.renderOrder = 15;
     head.renderOrder = 15;
@@ -562,61 +563,6 @@ export class Scene3D {
     group.position.copy(origin);
     group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
     return group;
-  }
-
-  buildGround() {
-    this.armRoot.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(this.armRoot);
-    if (box.isEmpty()) box.set(new THREE.Vector3(-0.4, 0, -0.4), new THREE.Vector3(0.4, 1.4, 0.4));
-    this.box = box;
-    const floorY = box.min.y;
-    const centre = box.getCenter(new THREE.Vector3());
-
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.ShadowMaterial({ opacity: SCENE.shadow }));
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set(centre.x, floorY, centre.z);
-    ground.receiveShadow = true;
-
-    // Soft contact shadow under the pedestal (works without shadow maps too).
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 128;
-    const ctx = canvas.getContext("2d");
-    const gradient = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
-    gradient.addColorStop(0, `rgba(${SCENE.contact},${SCENE.contactOpacity})`);
-    gradient.addColorStop(0.55, `rgba(${SCENE.contact},${SCENE.contactOpacity / 3})`);
-    gradient.addColorStop(1, `rgba(${SCENE.contact},0)`);
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 128, 128);
-    const blob = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9),
-      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false }));
-    blob.rotation.x = -Math.PI / 2;
-    const base = new THREE.Box3().setFromObject(this.baseGroup);
-    const baseCentre = base.isEmpty() ? centre : base.getCenter(new THREE.Vector3());
-    blob.position.set(baseCentre.x, floorY + 0.0008, baseCentre.z);
-
-    // 4 m wide, one line every 0.1 m. Wide lines: drawn as 1 px GL lines the grid stays hairline thin on
-    // an enlarged page, and Mesa's software renderer fills some of its cells on a large canvas.
-    const cross = [];
-    const lines = [];
-    for (let i = -20; i <= 20; i++) {
-      (i ? lines : cross).push(i / 10, 0, -2, i / 10, 0, 2, -2, 0, i / 10, 2, 0, i / 10);
-    }
-    const gridMaterials = [SCENE.gridCross, SCENE.gridLine].map((color) => {
-      const material = this.lineMaterial({ color, width: 1, opacity: SCENE.gridOpacity });
-      material.depthWrite = false;
-      return material;
-    });
-    const grid = new THREE.Group();
-    grid.position.set(baseCentre.x, floorY + 0.0004, baseCentre.z);
-    [cross, lines].forEach((positions, i) => {
-      grid.add(new LineSegments2(new LineSegmentsGeometry().setPositions(positions), gridMaterials[i]));
-    });
-
-    clear3(this.groundGroup);
-    this.groundGroup.add(ground, grid, blob);
-
-    this.keyLight.target.position.copy(centre);
-    this.keyLight.position.copy(centre).add(new THREE.Vector3(1.3, 2.6, 1.1));
   }
 
   /**
@@ -685,6 +631,14 @@ export class Scene3D {
     if (!posed) this.links.forEach((link, k) => addBox(boxes[k], link.matrixWorld));
     for (const trace of Object.values(this.traces)) if (trace) addBox(new THREE.Box3().setFromObject(trace.group));
     const mount = this.sceneJson?.frames?.base?.origin;
+    if (mount && this.experiment === "e2") {
+      // The dimension lines go down to the base plane; also before they are shown, or the arm would change its size.
+      const up = new THREE.Vector3(...this.sceneJson.frames.base.axes[2]).normalize();
+      for (const trace of Object.values(this.traces)) for (const at of [trace.points[0], trace.points[trace.points.length - 1]]) {
+        const p = new THREE.Vector3(...at);
+        points.push(p.addScaledVector(up, -p.clone().sub(new THREE.Vector3(...mount)).dot(up) - 0.06));
+      }
+    }
     if (mount) {
       points.push(new THREE.Vector3(...mount));
       points.push(new THREE.Vector3(mount[0], mount[1] - 0.05, mount[2]));
@@ -805,8 +759,7 @@ export class Scene3D {
     for (const line of this.axisLines || []) {
       const active = this.activeJoints.has(line.userData.joint);
       line.material.color.setHex(active ? JOINT_AXIS_ACTIVE : JOINT_AXIS);
-      line.material.linewidth = active ? 2.6 : 1.5;
-      line.material.opacity = active ? 1 : 0.75;
+      line.material.linewidth = active ? 2 : 1.2;
     }
     for (const label of this.labels) {
       if (label.joint !== undefined) label.el.classList.toggle("is-active", this.activeJoints.has(label.joint));
@@ -981,6 +934,11 @@ export class Scene3D {
       v.copy(p).project(this.camera);
       return [(v.x * 0.5 + 0.5) * width, (-v.y * 0.5 + 0.5) * height, v.z];
     };
+    const frame = this.sceneJson?.frames?.base;
+    const measured = frame && this.dimensioned && this.layerVisible.dims
+      && { origin: new THREE.Vector3(...frame.origin), axes: frame.axes.map((axis) => new THREE.Vector3(...axis).normalize()), point: this.j4World() };
+    const dimensions = this.dimensions.update(measured, toScreen, { sight: this.camera.getWorldDirection(new THREE.Vector3()), height });
+    placed.push(...dimensions.boxes);
     // The frame labels also keep off the dashed joint axes (x₀ tends to land on the J2 axis).
     const lineDots = [];
     if (this.layerVisible.axes) {
@@ -997,11 +955,11 @@ export class Scene3D {
     }
     const overlaps = (r, list) => list.some((q) => r.x < q.x + q.w + 3 && r.x + r.w + 3 > q.x && r.y < q.y + q.h + 2 && r.y + r.h + 2 > q.y);
     const inside = (r) => r.x >= 2 && r.y >= 2 && r.x + r.w <= width - 2 && r.y + r.h <= height - 2;
-    // The visible J4 paths (工况路径, 理论, 仿真, 实测) in screen space, for the leader labels.
+    // The visible J4 paths (工况路径, 理论, 仿真, 实测) and the dimension lines in screen space, for the leader labels.
     let pathSegs = null;
     const paths = () => {
       if (pathSegs) return pathSegs;
-      pathSegs = [];
+      pathSegs = [...dimensions.lines];
       const p = new THREE.Vector3();
       for (const trace of Object.values(this.traces)) {
         if (!trace.group.visible || !trace.points) continue;
@@ -1181,8 +1139,4 @@ function drawLeader(line, sx, sy, r) {
   line.style.display = "";
   line.style.width = `${len.toFixed(1)}px`;
   line.style.transform = `translate(${x0.toFixed(1)}px, ${y0.toFixed(1)}px) rotate(${ang.toFixed(4)}rad)`;
-}
-
-function clear3(group) {
-  while (group.children.length) group.remove(group.children[0]);
 }

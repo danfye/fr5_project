@@ -73,7 +73,7 @@ class App {
     hooks.webgl = this.scene.webgl;
     this.dom.menus = h("div.hdr-menus");
     this.dom.hdr.append(
-      h("div.hdr-brand", mark(34), h("div.hdr-names", h("div.hdr-name", "机械臂理论力学实验平台"), this.dom.exp = h("div.hdr-exp"))),
+      h("div.hdr-brand", mark(34), this.dom.exp = h("div.hdr-exp")),
       this.dom.steps, h("div.hdr-spacer"), this.dom.demo = h("span.link-flag", { hidden: true }, "演示数据"), this.statusbar.flag, this.dom.menus);
     this.renderHeader();
     document.addEventListener("click", (e) => {
@@ -344,6 +344,7 @@ class App {
       this.view.mount();
     }
     this.view.update(snap);
+    this.view.fillTitleBlock?.();
   }
 
   remountView() {

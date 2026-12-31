@@ -5,26 +5,27 @@ import { h, num } from "./ui.js";
 import { s, symbol } from "./plate.js";
 
 const PLATE = 5;                // thickness
-const HEAD = 6;                 // of an arrow
+const HEAD = { length: 6, half: 2.5 };          // of an arrow
+const SLIM = { length: 8, half: 1.2 };          // of a dimension line
 const BELOW = 20;               // sand shown under the tip
 const FORCE = { longest: 52, shortest: 14 };
 
 export const cot = (deg) => 1 / Math.tan((deg * Math.PI) / 180);
 const path = (points, close = true) => `M${points.map(([x, z]) => `${x.toFixed(2)} ${(-z).toFixed(2)}`).join("L")}${close ? "Z" : ""}`;
 
-function arrow(from, to, cls) {
+function arrow(from, to, cls, { length: size, half } = HEAD) {
   const [dx, dz] = [to[0] - from[0], to[1] - from[1]];
   const length = Math.hypot(dx, dz) || 1;
   const [ux, uz] = [dx / length, dz / length];
-  const neck = [to[0] - ux * HEAD, to[1] - uz * HEAD];
+  const neck = [to[0] - ux * size, to[1] - uz * size];
   return s("g", { class: cls }, s("path", { d: path([from, neck], false), class: "wd-shaft" }),
-    s("path", { d: path([to, [neck[0] - uz * HEAD * 0.42, neck[1] + ux * HEAD * 0.42], [neck[0] + uz * HEAD * 0.42, neck[1] - ux * HEAD * 0.42]]), class: "wd-head" }));
+    s("path", { d: path([to, [neck[0] - uz * half, neck[1] + ux * half], [neck[0] + uz * half, neck[1] - ux * half]]), class: "wd-head" }));
 }
 
 /** A length between two points, an arrow head at both ends. */
 const dimension = (from, to) => {
   const middle = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
-  return s("g", {}, arrow(middle, to, "wd-dim"), arrow(middle, from, "wd-dim"));
+  return s("g", {}, arrow(middle, to, "wd-dim", SLIM), arrow(middle, from, "wd-dim", SLIM));
 };
 
 /** An arc about the tip from one angle to another, degrees from the direction of the push. */

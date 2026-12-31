@@ -77,7 +77,7 @@ export class Region {
 // ---------------------------------------------------------------- icons (24 × 24, stroke)
 const ICONS = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
-  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5h.01"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11.5v5"/><path d="M12 7.5h.01"/>',
   warning: '<path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5"/><path d="M12 17.5h.01"/>',
   error: '<path d="M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.8V8.2z"/><path d="M12 7.5v5.5"/><path d="M12 16.5h.01"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
@@ -99,15 +99,14 @@ export function icon(name, size = 16, cls = "") {
   svg.setAttribute("fill", "none");
   svg.setAttribute("stroke", "currentColor");
   svg.setAttribute("stroke-width", "1.8");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("stroke-linecap", "square");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("class", ("ico " + cls).trim());
   svg.innerHTML = ICONS[name] || ICONS.dot;
   return svg;
 }
 
-/** The product mark: navy tile with a minimal arm wireframe and an axes triad. */
+/** The product mark: a small drawing of the arm, with frame and title block. */
 export function mark(size = 28) {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 64 64");
@@ -115,15 +114,16 @@ export function mark(size = 28) {
   svg.setAttribute("height", size);
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("class", "mark");
-  svg.innerHTML = `<rect width="64" height="64" rx="14" fill="${MARK.ground}"/>
-    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <g stroke="${MARK.axes}" stroke-width="2.2"><path d="M43 50.5H54.5"/><path d="M43 50.5V39.5"/><path d="M43 50.5L37.5 55.5"/>
-        <path d="M52 48L54.5 50.5L52 53"/><path d="M40.5 42L43 39.5L45.5 42"/></g>
-      <path d="M11 51.5H29" stroke="${MARK.line}" stroke-width="3.4"/>
-      <path d="M14.5 51.5V46.5H25.5V51.5" stroke="${MARK.line}" stroke-width="2.6"/>
-      <path d="M20 46.5V32L35.5 19L47.5 28.5V34" stroke="${MARK.line}" stroke-width="3.4"/>
-      <g stroke="${MARK.line}" stroke-width="2.6" fill="${MARK.ground}"><circle cx="20" cy="32" r="4.2"/>
-        <circle cx="35.5" cy="19" r="4.2"/><circle cx="47.5" cy="28.5" r="3.6"/></g>
+  svg.innerHTML = `<rect x="1.5" y="1.5" width="61" height="61" fill="${MARK.paper}" stroke="${MARK.ink}" stroke-width="3"/>
+    <path d="M35 62V48.5H62M35 55.2H62M46 55.2V62" fill="none" stroke="${MARK.ink}" stroke-width="2"/>
+    <g fill="none" stroke="${MARK.line}" stroke-width="4">
+      <path d="M8 51.5H28"/>
+      <path d="M18 51.5V32L33 16.5L48 27V38"/>
+      <g stroke-width="3.2" fill="${MARK.paper}">
+        <circle cx="18" cy="32" r="4.6"/>
+        <circle cx="33" cy="16.5" r="4.6"/>
+        <circle cx="48" cy="27" r="4.6"/>
+      </g>
     </g>`;
   return svg;
 }
@@ -464,13 +464,20 @@ export const JOINTS = ["J1", "J2", "J3", "J4", "J5", "J6"];
 export const SOURCES = { theory: "理论计算值", simulation: "仿真计算值", measured: "实验测量值" };
 
 // ---------------------------------------------------------------- panel scaffolding
-/** Right panel frame: title, one line on what to do, scrolling body and a fixed footer. */
-export function panelFrame({ title, desc }) {
+/** Right panel frame: one line on what to do, scrolling body, a fixed footer and the title block of the sheet. */
+export function panelFrame({ desc }) {
   const body = h("div.panel-body");
   const foot = h("div.panel-foot");
-  const head = h("div.panel-head", h("h2.panel-title", title), desc ? h("p.panel-desc", mathText(desc)) : null);
-  const node = h("div.panel-frame", head, body, foot);
-  return { node, head, body, foot };
+  const block = new Region(h("div.tblock"));
+  const node = h("div.panel-frame", desc ? h("p.panel-desc", mathText(desc)) : null, body, foot, block.node);
+  return { node, body, foot, block };
+}
+
+/** The title block at the lower right of the sheet: its name, the software, and `entries` [[name, value], …]. */
+export function titleBlock({ block }, { title, software, entries }) {
+  block.render([title, software, entries], (node) => node.append(
+    h("div.tb-name", h("h2.panel-title", title), h("div.tb-soft", software)),
+    h("dl.tb-cells", entries.map(([name, value]) => [h("dt", name), h("dd", value)]))));
 }
 
 /** A titled section of the right panel or a page. */
