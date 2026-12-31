@@ -161,7 +161,7 @@ class StudentsTest(DynamicsPageCase):
         self.to_the_first_push()
         self.run_the_arm("推沙", lambda: page.wait("parseInt(document.querySelector('.push-far b')?.textContent) > 20", 30))
         page.wait("document.querySelector('.panel').textContent.includes('推板停在沙里')", 20)
-        self.assertIn("第 1 次推沙没有完成", self.text(".panel .banner-warn"))
+        page.wait("document.querySelector('.panel .banner-warn')?.textContent.includes('第 1 次推沙没有完成')", 20)     # a moment later
         self.assertIn("中途松开运行按钮，这一次要重做。", self.text(".panel .banner-warn"))
         self.assertIn("本次", self.text(".dock"))
         self.assertFalse(page.js("[...document.querySelectorAll('.btn-read')].some((b) => b.offsetParent)"))
