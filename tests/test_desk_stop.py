@@ -657,7 +657,7 @@ class TravelRangeTest(StopCase):
 
         _, arm, motion = self.start_motion()
         motion.prepare()
-        for start, delta in ((np.add(START, [60.0, 0, 0, 0, 0, 0]), [3.0, 0, 0, 0, 0, 0]), (START, [52.0, 0, 0, 0, 0, 0])):
+        for start, delta in ((np.add(START, [80.0, 0, 0, 0, 0, 0]), [3.0, 0, 0, 0, 0, 0]), (START, [78.0, 0, 0, 0, 0, 0])):
             with self.assertRaisesRegex(MotionError, "超出了允许的角度范围"):
                 motion.arm("start", cycloidal_trajectory(start, delta, 3.0), self.run_dir, self.on_finished)
         self.assertFalse({"MoveJ", "SetToolCoord"} & set(arm.names()))

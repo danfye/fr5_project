@@ -1,9 +1,9 @@
 """Screenshots of the desk pages with real data, for visual QA and the docs (a tool, not a unit test).
 
-    QT_QPA_PLATFORM=offscreen python tests/desk_screenshots.py OUT_DIR [--preset B]
+    QT_QPA_PLATFORM=offscreen python tests/desk_screenshots.py OUT_DIR [--preset A|B|C]
 
 Runs the backend in-process on the virtual controller (tests/_desk_harness.py), walks experiment 2
-and grabs every step at 3840×2160, 1920×1080 and 1366×768 (⑥ 实机 also while the trajectory runs under a held
+and grabs every step at 3840×2160, 1920×1080 and 1366×768 (⑥ 实验测量 also while the trajectory runs under a held
 run button), then exports the results and prints them to PDF the way the shell does. Writes
 OUT_DIR/<size>/<nn>_<step>.png, the exported files and OUT_DIR/manifest.json.
 """
@@ -36,6 +36,17 @@ def open_step(page: Page, harness: DeskHarness, step: str) -> None:
     pump(1.5)       # meshes, charts and transitions settle
 
 
+def start_trajectory(page: Page, harness: DeskHarness) -> None:
+    """To the start and on into the trajectory, with the run button of the page held."""
+    for phase in ("start", "trajectory"):
+        harness.post("/api/e2/real/arm", {"phase": phase})
+        page.wait("!document.querySelector('button.hold').disabled")
+        page.press("button.hold")
+        if phase == "start":
+            harness.wait_state(lambda s: s["real"]["phase"] == "at_start", 20)
+            page.release("button.hold")
+
+
 def print_pdf(page: Page, url: str, path: Path) -> bool:
     from PySide6.QtCore import QEventLoop, QUrl
     from PySide6.QtWebEngineCore import QWebEnginePage
@@ -55,7 +66,7 @@ def print_pdf(page: Page, url: str, path: Path) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("out", type=Path)
-    parser.add_argument("--preset", default="B", choices=("A", "B"))
+    parser.add_argument("--preset", default="B", choices=("A", "B", "C"))
     args = parser.parse_args()
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -95,21 +106,19 @@ def main() -> int:
         harness.walk_on("real")
         open_step(page, harness, "real")
         harness.post("/api/e2/real/prepare")
-        harness.post("/api/e2/real/arm", {"phase": "start"})
-        page.wait("!document.querySelector('button.hold').disabled")
-        page.press("button.hold")
-        harness.wait_state(lambda s: s["real"]["phase"] == "at_start", 20)
-        page.release("button.hold")
-        harness.post("/api/e2/real/arm", {"phase": "trajectory"})
-        page.wait("!document.querySelector('button.hold').disabled")
-        page.press("button.hold")
+        # Taking a picture holds up the virtual arm, which is in this process, and dents the curve: the run in the
+        # picture is let go before its end and another one, in a small window, is measured.
+        start_trajectory(page, harness)
         pump(1.4)
-        for width, height in SIZES[:1]:     # the run lasts 2 s: one size while it moves
-            path = out / f"{width}x{height}" / "06_real_running.png"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path)
-            manifest["screenshots"].append(str(path.relative_to(out)))
-        state = harness.wait_state(lambda s: any(r.get("outcome") == "completed" for r in s["real"]["runs"]), 20)
+        path = out / f"{SIZES[0][0]}x{SIZES[0][1]}" / "06_real_running.png"
+        page.screenshot(path)
+        manifest["screenshots"].append(str(path.relative_to(out)))
+        page.release("button.hold")
+        harness.wait_state(lambda s: any(r.get("outcome") == "interrupted" for r in s["real"]["runs"]), 20)
+        page.resize(*SIZES[-1])
+        pump(1.0)
+        start_trajectory(page, harness)
+        harness.wait_state(lambda s: any(r.get("outcome") == "completed" for r in s["real"]["runs"]), 20)
         page.release("button.hold")
         pump(1.0)
         grab_sizes(page, out, "06_real_done", manifest)

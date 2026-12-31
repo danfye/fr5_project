@@ -27,7 +27,7 @@ def extreme_conditions():
     """Every allowed condition with the start angles and the amplitudes at their limits."""
     for name, base in presets.PRESETS.items():
         starts = itertools.product(*presets.start_range_deg(base))
-        amplitudes = list(itertools.product(presets.AMPLITUDE_RANGE_DEG, repeat=len(base.moving_joints)))
+        amplitudes = list(itertools.product(*(presets.amplitude_range_deg(joint) for joint in base.moving_joints)))
         for start, amplitude in itertools.product(starts, amplitudes):
             yield presets.condition(name, amplitude, base.duration_s, start)
 
@@ -35,8 +35,8 @@ def extreme_conditions():
 class TravelRangeTest(unittest.TestCase):
     def test_values(self):
         self.assertEqual(presets.travel_range_deg(),
-                         ((-13.9, 57.0), (-109.9, -39.0), (15.3, 86.2), (-88.1, -47.2), (-106.3, -65.4),
-                          (-156.7, -115.8)))
+                         ((-3.9, 77.0), (-109.9, -49.0), (25.3, 96.2), (-78.1, -57.2), (-96.3, -75.4),
+                          (-146.7, -125.8)))
         self.assertTrue(all(low <= a and b <= high
                             for (a, b), (low, high) in zip(presets.travel_range_deg(), JOINT_LIMITS_DEG)))
 

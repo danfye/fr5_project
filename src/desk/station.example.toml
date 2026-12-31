@@ -6,8 +6,8 @@
 # 控制器地址的优先级：环境变量 FR5_ROBOT_IP > robot.ip > fr5lab.robot.config 的默认值。
 
 [station]
-id = "03"                       # 实验台编号：会话记录的目录名使用，学生界面和报告不显示
-institution = ""                # 单位名称：印在报告标题下方，留空则不印
+id = "03"                       # 实验台编号：会话记录的目录名使用，学生界面和实验结果不显示
+institution = ""                # 单位名称：印在实验结果的标题下方，留空则不印
 
 [robot]
 enabled = false                 # 是否连接机械臂；false 时实机步骤锁住（备课电脑）

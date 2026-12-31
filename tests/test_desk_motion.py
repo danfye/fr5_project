@@ -1,6 +1,6 @@
 """fr5desk.motion against the virtual controller: the stop ramps, hold-to-run and every stop cause.
 
-The ramp tests check conditions A and B at every point k. The motion tests run short cycloids
+The ramp tests check every condition of experiment 2 at every point k. The motion tests run short cycloids
 (J1 +3° in 0.4 s) on tests/_virtual_controller.py; nothing here talks to a real arm.
 """
 
@@ -16,6 +16,7 @@ import numpy as np
 from _desk_motion import START, MotionCase, wait_until
 from _virtual_controller import RobotStatePkg
 
+from fr5lab.experiments.kinematics import presets
 from fr5lab.robot import config as robot_config
 from fr5lab.trajectory import (
     SAMPLE_PERIOD_S,
@@ -39,9 +40,11 @@ RAMP_MIN_S = 0.1
 
 
 class StopRampTest(unittest.TestCase):
-    CONDITIONS = {"A": ([15.0, 0, 0, 0, 0, 0], 2.0), "B": ([0, -15.0, 10.0, 0, 0, 0], 2.0)}
+    # The conditions as given, and joint 1 as fast as it may turn.
+    CONDITIONS = {**{key: (base.delta_deg, base.duration_s) for key, base in presets.PRESETS.items()},
+                  "fastest": ([60.0, 0, 0, 0, 0, 0], 3.0)}
 
-    def test_every_ramp_of_conditions_a_and_b(self):
+    def test_every_ramp_of_every_condition(self):
         dt = SAMPLE_PERIOD_S
         for name, (delta, duration) in self.CONDITIONS.items():
             with self.subTest(condition=name):
@@ -358,7 +361,7 @@ class MotionTest(MotionCase):
     def test_a_trajectory_that_does_not_stop_in_time_has_failed(self):
         """Also one that ran to its end; the reason says whether the arm or only the proof was late."""
         def turning(controller):
-            controller.qd = [5.0] + [0.0] * 5
+            controller.keep_turning([5.0] + [0.0] * 5)
 
         def unsure(controller):
             controller.state_word = 2

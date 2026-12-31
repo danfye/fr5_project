@@ -114,20 +114,21 @@ class DeskHoldButtonTest(unittest.TestCase):
         page.wait("!!document.querySelector('.prow')")
         page.js("document.querySelector('details.disclosure').open = true")
         ranges = page.json("[...document.querySelectorAll('.prow-range')].map(e => e.textContent)")
-        self.assertEqual(ranges[:4], ["5～30", "1.5～4", "−13.4～26.5", "−79.4～−39.5"])
+        self.assertEqual(ranges[:4], ["5～60", "1.5～5", "−3.4～16.5", "−69.4～−49.5"])
         invalid = "document.querySelectorAll('.prow.is-invalid').length"
         fill = ("(() => {{ const i = document.querySelectorAll('.prow input')[{}]; i.value = '{}';"
                 " i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
-        page.js(fill.format(2, "26.5"))
+        page.js(fill.format(2, "16.5"))
         self.assertEqual(page.json(invalid), 0)
-        page.js(fill.format(2, "26.6"))
+        page.js(fill.format(2, "16.6"))
         self.assertEqual(page.json(invalid), 1)
         page.js(fill.format(2, "6.545"))
-        page.js(fill.format(1, "3.5"))
+        page.js(fill.format(0, "20"))
+        page.js(fill.format(1, "4.5"))
         page.js("document.querySelector('.panel-foot button, .btn-block').click()")
         page.wait("!!document.querySelector('.banner-warn')")
         text = page.js("document.querySelector('.banner-warn').textContent")
-        self.assertIn("这组参数的时长最长 2.8 s", text)
+        self.assertIn("这组参数的时长最长 3.2 s", text)
         self.assertFalse(harness.get("/api/state")["condition"]["ok"])
         if os.environ.get("FR5DESK_LIMITS_SHOT"):
             pump(0.5)
@@ -212,11 +213,21 @@ class DeskHoldButtonTest(unittest.TestCase):
         curve = dict(zip((round(t, 3) for t in series["time_s"]), series["curves"]["velocity"]["theory"]))
         for number, (n, t, value) in enumerate(rows, 1):
             self.assertEqual(int(n), number)
-            self.assertAlmostEqual(float(t), 0.2 * (number - 1), places=3)
+            self.assertAlmostEqual(float(t), 0.3 * (number - 1), delta=0.0041)       # the nearest of the 8 ms samples
             self.assertAlmostEqual(float(value), curve[float(t)], delta=0.0051)
         page.click(".dtable-list tbody tr:nth-child(4)")
-        self.assertIn("0.600 s 时", page.js("document.querySelector('.dtable-values').textContent"))
+        self.assertIn("0.896 s 时", page.js("document.querySelector('.dtable-values').textContent"))
         self.assertEqual(page.json("[...document.querySelectorAll('.dtable-list tr.is-hl')].map((r) => r.cells[0].textContent)"), ["4"])
+        # With both curves, in the smallest window too, every column is seen without scrolling sideways.
+        harness.walk_on("simulation")
+        harness._simulation()
+        for size in ((1920, 1080), (1366, 768)):
+            page.resize(*size)
+            page.load(harness.page_url)
+            page.wait("document.querySelectorAll('.dtable-list th').length === 4")
+            with self.subTest(size=size):
+                self.assertGreaterEqual(*page.json(
+                    "((list) => [list.clientWidth, list.scrollWidth])(document.querySelector('.data-list-body'))"))
 
     # --- the arm does not stop (plan 1.1) ----------------------------------------------------------
 

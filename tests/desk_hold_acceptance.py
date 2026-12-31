@@ -7,13 +7,13 @@ heartbeat to its stdin every 100 ms and holds the run button over the control We
 page heartbeat every 50 ms, exactly as the page does. Scenarios (each starts from the start pose,
 reached by holding through the "move to start" phase):
 
-- ``start_release``: release the button five times on the way to a start pose (15° on J1, 8° to 10° on the
-  others), the first time as soon as the arm moves, then arrive; every move's 20004 data and stop commands
+- ``start_release``: release the button five times on the way to a start pose (8° to 9.5° away on every
+  joint), the first time as soon as the arm moves, then arrive; every move's 20004 data and stop commands
   are checked by ``check_start_moves``.
 - ``second_connection``: a blocking MoveJ (blendT = -1, J1 10° back) on one XMLRPC connection and StopMotion
   1 s later on another: whether a stop gets through while a call hangs. Does not use the backend. Ctrl+C
   stops the arm.
-- ``runs``: presets A and B, three complete runs each.
+- ``runs``: presets A, B and C, three complete runs each.
 - ``release``: B, release the button 1.0 s into the trajectory.
 - ``page_beat``: B, keep the button down but stop the page heartbeat at 1.0 s.
 - ``shell_beat``: B, stop the shell heartbeat at 1.0 s (stdin stays open).
@@ -73,7 +73,7 @@ QUIZ = {"q1": "a", "q2": "b", "q3": "a", "q4": "b"}
 # Shortened together when they would use more than HELD_SHARE of the way at the station's speed.
 START_RELEASES_S = (None, 0.6, 1.0, 0.8, 1.2)
 HELD_SHARE = 0.6
-FAR_START_OFFSET_DEG = (15.0, -10.0, 10.0, -8.0, 8.0, -8.0)     # inside the allowed start angles
+FAR_START_OFFSET_DEG = (9.5, -9.5, 9.5, -8.0, 8.0, -8.0)        # inside the allowed start angles
 SECOND_CONNECTION_MOVE_DEG = -10.0              # J1; the arm ends there even if the stop never gets through
 FULL_SPEED_DEG_S = 180.0                        # rated joint speed at 100 %
 OUTSIDE_SPAN_DEG = 0.1                          # how far a joint may leave the span between start and target
@@ -630,7 +630,7 @@ async def backend_scenarios(args, wanted, out: Path, summary: dict) -> None:
                 await driver.to_start()
                 await driver.post("/api/e2/real/disarm")
             if "runs" in wanted:
-                for preset in ("A", "B"):
+                for preset in presets.PRESETS:
                     await driver.condition(preset)
                     await ready_arm(driver)
                     for index in range(1, 4):

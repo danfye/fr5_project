@@ -35,6 +35,10 @@ beat_timeout_ms = 1000
 """
 PATIENT_FRAME_S = 1.0
 
+# A ServoJ point is reached this long after it came, and the next ones follow at their own period: points that
+# come unevenly, as they do on a busy machine, still make a smooth motion. The real arm lags by about 70 ms.
+SERVO_LAG_S = 0.05
+
 T0 = datetime(2026, 12, 17, 18, 30, 0, 0)
 Q_START = [0.0, -60.0, 90.0, 0.0, 20.0, 0.0]
 FRAME_PERIOD_S = 0.008
@@ -73,7 +77,7 @@ def patient_frames():
 
 
 class VirtualController:
-    """Streams 20004 frames every 8 ms; the joints follow the last ServoJ or a non-blocking MoveJ.
+    """Streams 20004 frames every 8 ms; the joints follow the ServoJ points, SERVO_LAG_S late, or a non-blocking MoveJ.
 
     ``servoJCmdNum`` counts every ServoJ received since power-up (-1 before the first) and is
     not reset between servo sessions, like the real controller; ``start_id`` is its value
@@ -99,6 +103,7 @@ class VirtualController:
         self.sensor = None
         self.lock = threading.Lock()
         self._target, self._rate_deg_s = None, 0.0
+        self._points = deque()  # (time, joints) still ahead of the arm, the first one just left behind
         self.streaming = threading.Event()
         self.streaming.set()
         self.closed = threading.Event()
@@ -128,8 +133,10 @@ class VirtualController:
                         self.closed.wait()
                         break
                     self._step_move(FRAME_PERIOD_S)
+                    now = time.monotonic()
+                    self._follow(now)
                     if self.streaming.is_set():
-                        stamp = T0 + timedelta(milliseconds=int((time.monotonic() - start) * 1000))
+                        stamp = T0 + timedelta(milliseconds=int((now - start) * 1000))
                         conn.sendall(self._frame(count, stamp))
                         count += 1
                     time.sleep(FRAME_PERIOD_S)
@@ -159,18 +166,44 @@ class VirtualController:
             if arrived:
                 self._target, self.robot_state = None, 1
 
+    def _follow(self, now):
+        """The joints between the two ServoJ points around ``now``."""
+        with self.lock:
+            if not self._points:
+                return
+            while len(self._points) > 1 and self._points[1][0] <= now:
+                self._points.popleft()
+            left, joints = self._points[0]
+            if len(self._points) == 1:      # the last point: the arm stands there
+                self.q, self.qd = list(joints), [0.0] * 6
+                self._points.clear()
+            elif now > left:
+                then, ahead = self._points[1]
+                self.qd = [(new - old) / (then - left) for new, old in zip(ahead, joints)]
+                self.q = [old + rate * (now - left) for old, rate in zip(joints, self.qd)]
+
     def move_to(self, target, rate_deg_s):
         with self.lock:
+            self._points.clear()
             self._target, self._rate_deg_s, self.robot_state = list(target), rate_deg_s, 2
 
     def halt(self):
         with self.lock:
+            self._points.clear()
             self._target, self.robot_state, self.qd = None, 1, [0.0] * 6
+
+    def keep_turning(self, qd):
+        """Report these rates, whatever the last points say, until halt()."""
+        with self.lock:
+            self._points.clear()
+            self.qd = list(qd)
 
     def servo_to(self, joints, period_s):
         with self.lock:
-            self.qd = [(new - old) / period_s for new, old in zip(joints, self.q)]
-            self.q = list(joints)
+            now = time.monotonic()
+            if not self._points:
+                self._points.append((now + SERVO_LAG_S - period_s, list(self.q)))
+            self._points.append((max(now, self._points[-1][0] + period_s), list(joints)))
             self.last_id += 1
 
     def pause_stream(self):
@@ -308,8 +341,7 @@ class VirtualArm:
         self.servo_end_calls += 1
         self._maybe_fail("ServoMoveEnd")
         if self.servo_end_code == 0 and self.servo_end_stops:
-            self.controller.robot_state = 1
-            self.controller.qd = [0.0] * 6
+            self.controller.robot_state = 1         # the joints still go on to the last points
         return self.servo_end_code
 
     def GetActualJointPosDegree(self):

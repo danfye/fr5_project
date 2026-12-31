@@ -83,10 +83,12 @@ class GivenQuantitiesTest(unittest.TestCase):
     def test_the_page_gives_enough_to_find_every_answer(self):
         from fr5lab.experiments.kinematics import handcalc
 
-        start = [12.0, -70.0, 45.0, -67.68, -85.87, -136.24]
+        start = [12.0, -68.0, 45.0, -67.68, -85.87, -136.24]
         instants = set()
-        for condition in ({"preset": "A"}, {"preset": "B"}, {"preset": "B", "amplitudes_deg": [20, 25], "start_deg": start},
-                          {"preset": "A", "amplitudes_deg": [30], "start_deg": start}):
+        for condition in ({"preset": "A"}, {"preset": "B"}, {"preset": "C"},
+                          {"preset": "B", "amplitudes_deg": [20, 25], "duration_s": 2, "start_deg": start},
+                          {"preset": "C", "amplitudes_deg": [45, 35, 25], "duration_s": 3.5, "start_deg": start},
+                          {"preset": "A", "amplitudes_deg": [30], "duration_s": 3, "start_deg": start}):
             for group in range(12):
                 kinematics, session = self.session(condition, str(group))
                 payload = json.loads(json.dumps(kinematics.handcalc_payload(session)))

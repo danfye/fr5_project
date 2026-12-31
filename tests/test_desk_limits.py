@@ -22,21 +22,24 @@ class DeskLimitsTest(unittest.TestCase):
     def test_unsuitable_parameters_do_not_open_the_next_step(self):
         harness = self.harness()
         state = harness.walk("condition")
-        self.assertEqual(state["ranges"], {"amplitude_deg": [5.0, 30.0], "duration_s": [1.5, 4.0]})
-        self.assertEqual(state["presets"][0]["start_range_deg"][0], [-13.4, 26.5])
+        self.assertEqual(state["ranges"], {"duration_s": [1.5, 5.0]})
+        self.assertEqual([preset["amplitude_range_deg"] for preset in state["presets"]],
+                         [[[5.0, 60.0]], [[5.0, 40.0], [5.0, 50.0]], [[5.0, 60.0], [5.0, 40.0], [5.0, 50.0]]])
+        self.assertEqual(state["presets"][0]["start_range_deg"][0], [-3.4, 16.5])
         far = list(state["presets"][0]["start_deg"])
         far[0] = 150.0
         for body, message in (
-                ({"start_deg": far}, "J1 起始角度 150°，允许 −13.4°～26.5°"),
+                ({"start_deg": far}, "J1 起始角度 150°，允许 −3.4°～16.5°"),
                 ({"amplitudes_deg": [5]}, "动作太慢，加速度测不准，这组参数的时长最长 1.6 s"),
-                ({"amplitudes_deg": [30], "duration_s": 6}, "时长 6 s，允许 1.5～4 s")):
+                ({"duration_s": 2.5}, "关节转得太快（最大角速度 48 °/s，允许 40 °/s），请加长时长或减小转角"),
+                ({"duration_s": 6}, "时长 6 s，允许 1.5～5 s")):
             with self.subTest(body=body):
                 state = harness.post("/api/e2/condition", {"preset": "A", **body})
                 self.assertFalse(state["condition"]["ok"])
                 self.assertIn(message, [check["message"] for check in state["condition"]["checks"]])
                 self.assertFalse(self.step(state, "condition")["done"])
                 self.assertEqual(self.step(state, "handcalc")["state"], "locked")
-        for preset in ("A", "B"):
+        for preset in ("A", "B", "C"):
             state = harness.post("/api/e2/condition", {"preset": preset})
             self.assertTrue(state["condition"]["ok"])
             self.assertTrue(self.step(state, "condition")["done"])
@@ -47,7 +50,7 @@ class DeskLimitsTest(unittest.TestCase):
 
         state = harness.walk("condition")
         self.assertEqual(state["ranges"]["duration_s"], [1.5, 6.0])
-        state = harness.post("/api/e2/condition", {"preset": "B", "duration_s": 3.5})
+        state = harness.post("/api/e2/condition", {"preset": "B", "duration_s": 4.5})
         self.assertTrue(state["condition"]["ok"])
         state = harness.walk_on("compare")
         rows = {(row["source"], row["quantity"]): row for row in state["compare"]["rows"]}
@@ -83,14 +86,14 @@ class DeskLimitsTest(unittest.TestCase):
     def test_a_slow_condition_is_refused_once_the_teacher_ends_slow_motions(self):
         harness = self.harness("allow_slow = true\n")
         harness.walk("condition")
-        harness.post("/api/e2/condition", {"preset": "B", "duration_s": 3.5})
+        harness.post("/api/e2/condition", {"preset": "B", "duration_s": 4.5})
         state = harness.walk_on("real")
         self.assertEqual(state["current_step"], "real")
         harness.post("/api/maintenance/enter")
         harness.post("/api/maintenance/station", {"values": {**harness.desk.station.values, "motion.allow_slow": False}})
         state = harness.post("/api/maintenance/exit")
         self.assertFalse(state["condition"]["ok"])
-        self.assertIn("动作太慢，加速度测不准，这组参数的时长最长 2.7 s", [check["message"] for check in state["condition"]["checks"]])
+        self.assertIn("动作太慢，加速度测不准，这组参数的时长最长 3.8 s", [check["message"] for check in state["condition"]["checks"]])
         self.assertEqual(state["current_step"], "condition")
         self.assertEqual(self.step(state, "real")["state"], "locked")
         harness.post("/api/e2/real/prepare", expect=(409,))

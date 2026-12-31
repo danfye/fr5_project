@@ -252,8 +252,7 @@ class ConditionView extends StepView {
     const preset = presetFor(snap, this.form.preset);
     if (!preset) return;
     const ranges = snap.ranges || {};
-    const [aLo, aHi] = ranges.amplitude_deg || [5, 30];
-    const [dLo, dHi] = ranges.duration_s || [1.5, 4];
+    const [dLo, dHi] = ranges.duration_s;
     // The condition is refused while a job runs (正在…，完成后再改工况).
     const disabled = this.app.moving || !!snap.busy;
 
@@ -282,7 +281,8 @@ class ConditionView extends StepView {
     const rows = h("div.prows");
     preset.moving_joints.forEach((j, i) => {
       const way = preset.delta_deg[j] > 0 ? "正向" : "负向";
-      add(rows, `${JOINTS[j]} ${way}转角`, "°", this.form.amplitudes[i], `${aLo}～${aHi}`, (v) => v >= aLo && v <= aHi,
+      const [lo, hi] = preset.amplitude_range_deg[i];
+      add(rows, `${JOINTS[j]} ${way}转角`, "°", this.form.amplitudes[i], `${lo}～${hi}`, (v) => v >= lo && v <= hi,
         (v) => (this.form.amplitudes[i] = v));
     });
     add(rows, "时长", "s", this.form.duration, `${dLo}～${dHi}`, (v) => v >= dLo && v <= dHi, (v) => (this.form.duration = v));
@@ -472,7 +472,7 @@ class HandcalcView extends StepView {
     body.append(h("div.dock-split.is-given", h("div.dock-main", given), h("div.dock-side", this.formulas())));
   }
 
-  /** Where J4 is, and the base-point formulas of guide §4.2. A is given as a formula only: its numbers are the student's. */
+  /** Where J4 is, and the formulas of the manual for the joints that move. A is given as a formula only: its numbers are the student's. */
   formulas() {
     const link = (this.snap.handcalc?.link_zero_mm || []).map((v) => num(v, 0).replace("−", "-")).join(",\\ ");
     return h("div.formulas",
@@ -483,8 +483,23 @@ class HandcalcView extends StepView {
       tex("\\mathbf v=\\textstyle\\sum_i\\mathbf v_i"),
       tex("\\mathbf a_{\\mathrm t i}=\\ddot q_i\\,\\mathbf k_i\\times\\mathbf r_i"),
       tex("\\mathbf a_{\\mathrm n i}=\\dot q_i^{\\,2}\\,\\mathbf k_i\\times(\\mathbf k_i\\times\\mathbf r_i)"),
-      tex("\\mathbf a=\\mathbf J\\ddot{\\mathbf q}+\\dot{\\mathbf J}\\dot{\\mathbf q}"),
-      h("p", mathText("单个关节转动时，加速度等于切向项与法向项之和。多个关节同时转动时用最后一式，也可以先求 J3 的加速度，再以 J3 为基点求 J4 的加速度。角速度和角加速度先换成弧度。")));
+      this.acceleration(movingJoints(this.snap)),
+      h("p", "角速度和角加速度先换成弧度。"));
+  }
+
+  /** The acceleration of J4 with J1 alone, with J2 and J3, and with all three (manual, eqs 4.2-6, 4.2-9a and 4.2-9c). */
+  acceleration(moving) {
+    if (moving.length === 1) return tex(`\\mathbf a=\\mathbf a_{\\mathrm t${moving[0] + 1}}+\\mathbf a_{\\mathrm n${moving[0] + 1}}`);
+    const forearm = "\\mathbf a_{J_3}+\\boldsymbol\\varepsilon\\times\\mathbf r_3+\\boldsymbol\\omega\\times(\\boldsymbol\\omega\\times\\mathbf r_3)";
+    const rates = "\\boldsymbol\\omega=(\\dot q_2+\\dot q_3)\\mathbf k_3,\\quad \\boldsymbol\\varepsilon=(\\ddot q_2+\\ddot q_3)\\mathbf k_3";
+    if (!moving.includes(0)) {
+      return [tex(`\\mathbf a=${forearm}`), tex(rates),
+        h("p", mathText("以 J3 为基点，$\\mathbf a_{J_3}$ 由大臂绕 J2 的转动求得。"))];
+    }
+    return [tex("\\mathbf a=\\mathbf a_{\\mathrm e}+\\mathbf a_{\\mathrm r}+\\mathbf a_{\\mathrm c}"),
+      tex("\\mathbf a_{\\mathrm e}=\\mathbf a_{\\mathrm t1}+\\mathbf a_{\\mathrm n1},\\quad \\mathbf a_{\\mathrm c}=2\\dot q_1\\mathbf k_1\\times(\\mathbf v_2+\\mathbf v_3)"),
+      tex(`\\mathbf a_{\\mathrm r}=${forearm}`), tex(rates),
+      h("p", mathText("动系随 J1 转动：$\\mathbf a_{\\mathrm e}$ 为牵连加速度，$\\mathbf a_{\\mathrm c}$ 为科氏加速度；相对加速度 $\\mathbf a_{\\mathrm r}$ 按 J1 不动计算，以 J3 为基点，$\\mathbf a_{J_3}$ 由大臂绕 J2 的转动求得。"))];
   }
 
   renderChart(body) {

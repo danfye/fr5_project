@@ -174,9 +174,9 @@ def presets_payload(allow_slow: bool = False) -> Dict[str, object]:
         "presets": [{"key": item.key, "name": item.name, "summary": item.summary, "start_deg": list(item.start_deg),
                      "delta_deg": list(item.delta_deg), "duration_s": item.duration_s,
                      "start_range_deg": [list(limits) for limits in presets.start_range_deg(item)],
+                     "amplitude_range_deg": [list(presets.amplitude_range_deg(joint)) for joint in item.moving_joints],
                      "moving_joints": list(item.moving_joints)} for item in presets.PRESETS.values()],
-        "ranges": {"amplitude_deg": list(presets.AMPLITUDE_RANGE_DEG),
-                   "duration_s": list(presets.duration_range_s(allow_slow))},
+        "ranges": {"duration_s": list(presets.duration_range_s(allow_slow))},
     }
 
 
