@@ -15,13 +15,16 @@ export function readinessKey(app, real) {
     app.snapshot.station?.robot_enabled];
 }
 
-/** One block with the next thing to do before the arm can run: connect, clear a problem, enable. */
-export function readinessBlock(app, real, title = null) {
+/**
+ * One block with the next thing to do before the arm can run: connect, clear a problem, enable. `done`: all is
+ * measured, so the arm is not what the page asks for next.
+ */
+export function readinessBlock(app, real, title = null, { done = false } = {}) {
   const block = (...children) => section(title, {}, ...children);
   if (app.snapshot.station && app.snapshot.station.robot_enabled === false) {
     return block(banner("info", "这台电脑没有连接机械臂", "测量数据由老师提供。"));
   }
-  const action = (label, kind, path) => {
+  const action = (label, path, kind = done ? "secondary" : "primary") => {
     const btn = button(label, { kind, disabled: app.moving });
     btn.addEventListener("click", () => busy(btn, () => app.post(route(app, path), {})));
     return btn;
@@ -29,16 +32,16 @@ export function readinessBlock(app, real, title = null) {
   if (!real.connected) {
     // A failed 「连接机械臂」 says why; before the first try the live status does.
     const reasons = real.preflight?.length ? real.preflight : real.available ? real.reasons || [] : [];
-    return block(h("div.arm-link", h("span", "机械臂未连接"), action("连接机械臂", "primary", "/real/prepare")),
+    return block(h("div.arm-link", h("span", "机械臂未连接"), action("连接机械臂", "/real/prepare")),
       reasons.length ? h("ul.plain.is-warn", reasons.map((r) => h("li", r))) : null);
   }
   const problems = [...(real.preflight || []), ...(real.available ? real.reasons || [] : [])];
   if (problems.length) {
-    return block(banner("warn", "机械臂还不能运行", h("ul.plain", problems.map((p) => h("li", p)))), action("重新检查", "secondary", "/real/prepare"));
+    return block(banner("warn", "机械臂还不能运行", h("ul.plain", problems.map((p) => h("li", p)))), action("重新检查", "/real/prepare", "secondary"));
   }
   if (real.needs_enable || real.needs_auto) {
     const what = [real.needs_enable ? "未使能" : null, real.needs_auto ? "处于手动模式" : null].filter(Boolean).join("，");
-    return block(h("div.arm-link", h("span", `机械臂已连接，${what}`), action("使能机械臂", "primary", "/real/enable")));
+    return block(h("div.arm-link", h("span", `机械臂已连接，${what}`), action("使能机械臂", "/real/enable")));
   }
   return block(h("div.arm-link", h("span", "机械臂已就绪"),
     h("button.link-btn", {

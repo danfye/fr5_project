@@ -579,9 +579,9 @@ class ReadingView extends PlateStep {
     const { snap } = this;
     const at = !!snap.status?.sensor?.at_pose;
     const real = snap.real || {};
-    this.prep.render([...readinessKey(this.app, real), at], (node) => {
+    this.prep.render([...readinessKey(this.app, real), at, !step], (node) => {
       if (at && realReady(real)) return;      // the arm stands where it has to: nothing to do about it
-      node.append(readinessBlock(this.app, real, "机械臂"));
+      node.append(readinessBlock(this.app, real, "机械臂", { done: !step }));
     });
     const wanted = !!step?.loads.length;
     const taking = snap.busy === "读数";

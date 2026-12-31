@@ -1,4 +1,4 @@
-// Application shell: header with the choice of the experiment, its steps and the help menu, arm status bar,
+// Application shell: header with the choice of the experiment, the help menu and the steps, arm status bar,
 // 3D view, step routing, the dialogs, session log, WS wiring, test hooks.
 
 import * as link from "./link.js";
@@ -69,12 +69,13 @@ class App {
       onLocked: (reason) => toast("info", reason),
     });
     this.scene = new Scene3D(this.dom.viewport);
-    this.dividers = new Layout(this.dom.workspace, this.dom.center);
+    this.dividers = new Layout(this.dom.workspace, this.dom.panel, this.dom.center);
     hooks.webgl = this.scene.webgl;
     this.dom.menus = h("div.hdr-menus");
     this.dom.hdr.append(
-      h("div.hdr-brand", mark(34), h("div.hdr-names", h("div.hdr-name", "机械臂理论力学实验平台"), this.dom.exp = h("div.hdr-exp"))),
-      this.dom.steps, h("div.hdr-spacer"), this.dom.demo = h("span.link-flag", { hidden: true }, "演示数据"), this.statusbar.flag, this.dom.menus);
+      h("div.hdr-line", h("div.hdr-brand", mark(26), h("div.hdr-name", "机械臂理论力学实验平台")), this.dom.exp = h("div.hdr-exp"),
+        h("div.hdr-spacer"), this.dom.demo = h("span.link-flag", { hidden: true }, "演示数据"), this.statusbar.flag, this.dom.menus),
+      this.dom.steps);
     this.renderHeader();
     document.addEventListener("click", (e) => {
       if (!e.target.closest(".menu-wrap")) this.closeMenu();
@@ -418,10 +419,10 @@ class App {
     if (snap) {
       this.dom.exp.append(this.menu("experiment", this.experimentName(snap.experiment), snap.app.experiments.map(({ key }) => ({
         label: this.experimentName(key),
-        note: key === snap.experiment ? "当前" : snap.begun.includes(key) ? "已开始" : "",
+        current: key === snap.experiment, note: key === snap.experiment ? "当前" : snap.begun.includes(key) ? "已开始" : "",
         action: () => key !== snap.experiment && this.post("/api/experiment", { experiment: key }).catch((e) => toast("warn", e.message)),
       })), { disabled: locked, title: "点击切换实验" }));
-      this.dom.menus.append(h("button.menu-btn.is-framed", {
+      this.dom.menus.append(h("button.menu-btn", {
         type: "button", disabled: locked || !(snap.begun.length || snap.students.length), on: { click: () => this.startOver() },
       }, "重新开始"));
     }
@@ -447,7 +448,7 @@ class App {
         },
       }, h("span", label), icon("chevronDown", 14)),
       open ? h("div.menu-pop", { role: "menu" }, items.map((item) => h("button.menu-item", {
-        type: "button", role: "menuitem", disabled: !!item.disabled,
+        type: "button", role: "menuitem", disabled: !!item.disabled, class: item.current ? "is-on" : "",
         on: {
           click: () => {
             this.closeMenu();

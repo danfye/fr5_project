@@ -31,7 +31,8 @@ export class StepView {
   }
 
   frame(desc) {
-    const f = panelFrame({ title: this.stepInfo().title, desc });
+    const { index, title } = this.stepInfo();
+    const f = panelFrame({ count: `第 ${index} 步，共 ${(this.snap.steps || []).length} 步`, title, desc });
     clear(this.app.dom.panel).append(f.node);
     return f;
   }
@@ -232,7 +233,7 @@ export class PrepareBase extends StepView {
     this.setScene();
     this.choice = { ...(this.snap.prepare?.answers || {}) };
 
-    this.f = this.frame();
+    this.f = this.frame("先读下面的说明，再回答预习题。");
     this.intro = new Region(h("div.prose"));
     this.quiz = new Region(h("div.quiz"));
     this.f.body.append(section(null, {}, this.intro.node), section("预习题", {}, this.quiz.node));

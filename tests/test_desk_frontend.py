@@ -145,7 +145,7 @@ class DeskHoldButtonTest(unittest.TestCase):
             page.load(harness.page_url)
             page.wait("!!document.querySelector('.hc-item')")
             panel, view = page.json(sizes)
-            page.drag(".divider-panel", -60, 0)
+            page.drag(".divider-panel", 60, 0)
             page.drag(".divider-split", 0, -50)
             dragged = page.json(sizes)
             for value, wanted in zip(dragged, (panel + 60, view - 50)):
@@ -153,7 +153,7 @@ class DeskHoldButtonTest(unittest.TestCase):
             page.load(harness.page_url + "&again")           # the software opened the next time
             for value, wanted in zip(page.json(sizes), dragged):
                 self.assertAlmostEqual(value, wanted, delta=1)
-            page.drag(".divider-panel", -3000, 0)
+            page.drag(".divider-panel", 3000, 0)
             self.assertGreaterEqual(page.json("document.getElementById('viewport').clientWidth"), 640)
             for name in ("panel", "split"):
                 page.js(f"document.querySelector('.divider-{name}').dispatchEvent(new MouseEvent('dblclick'))")
@@ -190,11 +190,13 @@ class DeskHoldButtonTest(unittest.TestCase):
             page.wait("!!document.querySelector('.step.is-current')")
             self.assertEqual(page.json("[...document.querySelectorAll('.step')].map((e) => e.dataset.state)"),
                              ["done", "done", "done", "active", "locked", "locked", "locked", "locked"])
-            ends = page.json("[document.querySelector('.step:last-child').getBoundingClientRect().right,"
-                             " document.querySelector('.hdr-menus').getBoundingClientRect().left,"
-                             " document.querySelector('.hdr-menus').getBoundingClientRect().right, window.innerWidth]")
-            self.assertLess(ends[0], ends[1])
-            self.assertLessEqual(ends[2], ends[3])
+            # The steps have the row under the menus to themselves; both end inside the window.
+            menus, steps, width = page.json("[...['.hdr-menus', '.step:last-child'].map((s) => {"
+                                            " const r = document.querySelector(s).getBoundingClientRect();"
+                                            " return [r.bottom, r.top, r.right]; }), window.innerWidth]")
+            self.assertLessEqual(menus[0], steps[1])
+            self.assertLess(steps[2], width)
+            self.assertLessEqual(menus[2], width)
         page.click(".step[data-key='report'] button")           # locked: it says why and stays
         state = harness.get("/api/state")
         self.assertEqual(page.js("document.querySelector('.toast').textContent"), state["steps"][-1]["reason"])

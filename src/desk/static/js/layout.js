@@ -1,4 +1,4 @@
-// The dividers of the frame: centre | step panel, and the 3D view above the curves.
+// The dividers of the frame: step panel | centre, and the 3D view above the curves.
 // Dragging one changes the CSS variable its panes are laid out with; the backend keeps the sizes for
 // the next start. A double click takes the standard size back (the value in tokens.css).
 
@@ -12,8 +12,9 @@ const DIVIDERS = {
 };
 
 export class Layout {
-  constructor(workspace, center) {
+  constructor(workspace, panel, center) {
     this.workspace = workspace;
+    this.panel = panel;
     this.center = center;
     this.sizes = {};        // only what was dragged
     for (const key of Object.keys(DIVIDERS)) {
@@ -45,12 +46,12 @@ export class Layout {
     const node = h(`div.divider.divider-${key}`, { role: "separator", title: DIVIDERS[key].hint });
     let grip = null;        // where the pointer took the divider, relative to the edge
     const at = (e) => {
-      if (key === "panel") return this.workspace.getBoundingClientRect().right - e.clientX;
+      if (key === "panel") return e.clientX - this.workspace.getBoundingClientRect().left;
       const pane = this.center.getBoundingClientRect();
       return ((e.clientY - pane.top) / pane.height) * 100;
     };
     const edge = () => {
-      if (key === "panel") return this.center.nextElementSibling.offsetWidth;
+      if (key === "panel") return this.panel.offsetWidth;
       return (this.center.firstElementChild.offsetHeight / this.center.offsetHeight) * 100;
     };
     node.addEventListener("pointerdown", (e) => {

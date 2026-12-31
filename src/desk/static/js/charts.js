@@ -453,11 +453,15 @@ function drawOverlay(u, handle, thresholds) {
       ctx.fill();
     }
   }
-  // Plot frame.
+  // The two axes; no frame around the curves.
   ctx.setLineDash([]);
   ctx.strokeStyle = CHART.frame;
   ctx.lineWidth = 1 * uPlot.pxRatio;
-  ctx.strokeRect(left + 0.5, top + 0.5, width - 1, height - 1);
+  ctx.beginPath();
+  ctx.moveTo(left + 0.5, top);
+  ctx.lineTo(left + 0.5, top + height - 0.5);
+  ctx.lineTo(left + width, top + height - 0.5);
+  ctx.stroke();
   ctx.restore();
 }
 

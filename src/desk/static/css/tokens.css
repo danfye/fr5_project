@@ -1,73 +1,71 @@
-/* Design tokens of the FR5 desktop software (light engineering look).
-   Red (--danger*) is reserved for safety signals: fault, e-stop, stop events, status level "error". */
+/* Design tokens of the plain look: a clearly written instruction sheet.
+   Black text on white, hairlines and white space. Blue (--primary) is only for what can be pressed; where the
+   student is now is black and bold. Red (--danger*) is reserved for safety signals: fault, e-stop, stop events,
+   status level "error". */
 :root {
-  /* Surfaces: white panes on one light grey, separated by hairlines */
-  --bg-app: #F4F5F7;
+  /* Surfaces */
+  --bg-app: #FFFFFF;
   --surface: #FFFFFF;
-  --surface-2: #F6F7F9;
-  --surface-3: #ECEEF2;
-  --border: #D9DDE3;
-  --border-strong: #B9C0CA;
-  --divider: #E7E9ED;
+  --surface-2: #F7F7F7;
+  --surface-3: #F0F0F0;
+  --border: #D6D6D6;
+  --border-strong: #8C8C8C;
+  --divider: #E4E4E4;
 
   /* Text */
-  --text: #1C222B;
-  --text-2: #4C5563;
-  --text-3: #6B7482;
+  --text: #111111;
+  --text-2: #444444;
+  --text-3: #636363;
 
-  /* Primary blue, and the light orange that marks the step the student is at */
-  --primary: #2B579A;
-  --primary-hover: #3767AF;
-  --primary-pressed: #224881;
-  --primary-weak: #E8EEF7;
-  --focus: #3D6FA8;
-  --here: #FFD795;
-  --here-text: #1B3B6E;
+  /* What can be pressed */
+  --primary: #1557B0;
+  --primary-hover: #0F4489;
+  --primary-pressed: #0B346B;
+  --focus: #1557B0;
 
   /* Semantic */
-  --success: #2B7553;
-  --warning: #96590A;
-  --warning-weak: #FCF4E3;
-  --warning-line: #E9CF9C;
+  --success: #1D6A44;
+  --warning: #8A5000;
+  --warning-weak: #FFF6E0;
+  --warning-line: #D9A441;
   --danger: #C62828;
   --danger-weak: #FCECEC;
   --danger-line: #EFBDBD;
-  /* Disabled controls: dark grey on light grey, 4.9:1. */
-  --disabled-bg: #ECEEF2;
-  --disabled-text: #5E6775;
-  --motion: #0A74B5;
-  --motion-2: #08639B;
+  --disabled-bg: #F0F0F0;
+  --disabled-text: #5C5C5C;
 
-  /* Type */
+  /* Type: three weights */
   --font: "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", "Noto Sans Mono CJK SC", "DejaVu Sans Mono", monospace;
+  --font-mono: "Noto Sans Mono CJK SC", "DejaVu Sans Mono", monospace;
   --fs-caption: 14px;
-  --fs-small: 15px;
-  --fs-body: 16px;
-  --fs-h3: 17px;
-  --fs-h2: 19px;
-  --fs-h1: 22px;
+  --fs-small: 16px;
+  --fs-body: 17px;
+  --fs-h3: 18px;
+  --fs-h2: 20px;
+  --fs-lead: 20px;
+  --fs-h1: 28px;
   --lh: 1.6;
   --fw-medium: 500;
-  --fw-semibold: 600;
+  --fw-semibold: 700;
 
   /* Space */
-  --pad: 24px;
-  --pad-pane: 20px;
+  --pad: 32px;
+  --pad-pane: 24px;
 
   /* Shape */
   --r: 4px;
-  --shadow-pop: 0 6px 24px rgba(20, 28, 40, .16);
+  --shadow-pop: 0 4px 16px rgba(0, 0, 0, .14);
 
   /* Frame, laid out for 1760 × 990; the window enlarges the page beyond that (shell.py, page_zoom).
      The dividers change two of the sizes (layout.js): the width of the step panel and the height of the 3D view. */
-  --w-panel: 440px;
-  --split: 56%;
-  --h-header: 58px;
+  --w-panel: 480px;
+  --split: 52%;
+  --h-header: 52px;
+  --h-steps: 48px;
   --h-status: 40px;
-  --h-control: 36px;
-  --h-row: 37px;
-  --h-tabs: 46px;
+  --h-control: 40px;
+  --h-row: 38px;
+  --h-tabs: 48px;
 
   --ease: cubic-bezier(.2, .7, .2, 1);
   --t-fast: 120ms;
@@ -78,40 +76,39 @@
 @media (max-width: 1600px), (max-height: 900px) {
   :root {
     --fs-caption: 12px;
-    --fs-small: 13px;
-    --fs-body: 14px;
-    --fs-h3: 15px;
-    --fs-h2: 16px;
-    --fs-h1: 18px;
-    --pad: 16px;
-    --pad-pane: 14px;
-    --h-header: 48px;
+    --fs-small: 14px;
+    --fs-body: 15px;
+    --fs-h3: 16px;
+    --fs-h2: 17px;
+    --fs-lead: 17px;
+    --fs-h1: 22px;
+    --pad: 20px;
+    --pad-pane: 16px;
+    --w-panel: 388px;
+    --h-header: 40px;
+    --h-steps: 36px;
     --h-status: 32px;
-    --w-panel: 360px;
     --h-control: 32px;
     --h-row: 30px;
     --h-tabs: 38px;
+    --split: 50%;
   }
 }
 
-/* The step panel is what the student reads and types in: one size larger than the rest. */
+/* The step panel is what the student reads and types in: a little larger than the rest. */
 .panel {
   --fs-caption: 15px;
-  --fs-small: 16px;
-  --fs-body: 17px;
-  --fs-h3: 18px;
-  --fs-h1: 24px;
-  --h-control: 40px;
+  --fs-body: 18px;
+  --fs-h3: 19px;
+  --h-control: 42px;
   --h-row: 44px;
 }
 @media (max-width: 1600px), (max-height: 900px) {
   .panel {
     --fs-caption: 13px;
-    --fs-small: 14px;
-    --fs-body: 15px;
-    --fs-h3: 16px;
-    --fs-h1: 19px;
-    --h-control: 34px;
+    --fs-body: 16px;
+    --fs-h3: 17px;
+    --h-control: 36px;
     --h-row: 34px;
   }
 }

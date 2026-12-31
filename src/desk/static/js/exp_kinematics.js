@@ -821,11 +821,17 @@ class RealView extends StepView {
 
   update(snap) {
     const real = this.realNow();
-    this.prep.render(readinessKey(this.app, real), (node) => node.append(readinessBlock(this.app, real)));
+    const done = this.isMeasured(real);
+    this.prep.render([...readinessKey(this.app, real), done], (node) => node.append(readinessBlock(this.app, real, null, { done })));
     this.renderRun(real);
     this.runs.render([real.runs], (node) => this.renderRuns(node, real.runs || []));
     this.lastPhase = real.phase;
-    clear(this.nextRow).append(this.nextButton("下一步：三方对照", "compare", { kind: "secondary" }));
+    clear(this.nextRow).append(this.nextButton("下一步：三方对照", "compare", { kind: done ? "primary" : "secondary" }));
+  }
+
+  /** A run is complete and none is being prepared: the way on is the thing to do next. */
+  isMeasured(real) {
+    return !real.armed && (real.runs || []).some((run) => run.outcome === "completed");
   }
 
   renderRun(real) {
@@ -836,9 +842,10 @@ class RealView extends StepView {
     const held = this.hold.held;
 
     // Choosing an action makes the hold button live for it; choosing never moves the arm.
+    const next = armed || moving || this.isMeasured(real) ? null : phase === "at_start" ? "trajectory" : "start";
     const armBtn = (phaseKey, n, enabled) => {
       const on = armed === phaseKey;
-      const btn = button(`${n}  ${PHASE_LABEL[phaseKey]}`, { kind: on ? "armed" : "secondary", cls: "btn-grow", disabled: !enabled || moving || held });
+      const btn = button(`${n}  ${PHASE_LABEL[phaseKey]}`, { kind: on ? "armed" : phaseKey === next ? "primary" : "secondary", cls: "btn-grow", disabled: !enabled || moving || held });
       btn.setAttribute("aria-pressed", String(on));
       btn.addEventListener("click", () => busy(btn, () => this.post("/real/arm", { phase: phaseKey })));
       return btn;

@@ -98,7 +98,7 @@ export class ReadingControl {
     const { held } = this.hold;
     const armed = !!real.armed;
     const { label, path, body } = this.motion || this.toPose;
-    const go = button(label, { kind: armed ? "armed" : "secondary", cls: "btn-grow", disabled: !ready || moving || held });
+    const go = button(label, { kind: armed ? "armed" : this.motion || this.wanted ? "primary" : "secondary", cls: "btn-grow", disabled: !ready || moving || held });
     go.setAttribute("aria-pressed", String(armed));
     go.addEventListener("click", () => busy(go, () => this.app.post(path, body)));
     clear(this.armRow).append(go);

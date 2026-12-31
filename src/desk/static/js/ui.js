@@ -107,7 +107,7 @@ export function icon(name, size = 16, cls = "") {
   return svg;
 }
 
-/** The product mark: navy tile with a minimal arm wireframe and an axes triad. */
+/** The product mark: a tile with a minimal arm wireframe and an axes triad. */
 export function mark(size = 28) {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 64 64");
@@ -115,7 +115,7 @@ export function mark(size = 28) {
   svg.setAttribute("height", size);
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("class", "mark");
-  svg.innerHTML = `<rect width="64" height="64" rx="14" fill="${MARK.ground}"/>
+  svg.innerHTML = `<rect x="1.5" y="1.5" width="61" height="61" rx="8" fill="${MARK.ground}" stroke="${MARK.line}" stroke-width="3"/>
     <g fill="none" stroke-linecap="round" stroke-linejoin="round">
       <g stroke="${MARK.axes}" stroke-width="2.2"><path d="M43 50.5H54.5"/><path d="M43 50.5V39.5"/><path d="M43 50.5L37.5 55.5"/>
         <path d="M52 48L54.5 50.5L52 53"/><path d="M40.5 42L43 39.5L45.5 42"/></g>
@@ -464,16 +464,16 @@ export const JOINTS = ["J1", "J2", "J3", "J4", "J5", "J6"];
 export const SOURCES = { theory: "理论计算值", simulation: "仿真计算值", measured: "实验测量值" };
 
 // ---------------------------------------------------------------- panel scaffolding
-/** Right panel frame: title, one line on what to do, scrolling body and a fixed footer. */
-export function panelFrame({ title, desc }) {
+/** Frame of the step: which step it is, its title, what to do, scrolling body and a fixed footer. */
+export function panelFrame({ count, title, desc }) {
   const body = h("div.panel-body");
   const foot = h("div.panel-foot");
-  const head = h("div.panel-head", h("h2.panel-title", title), desc ? h("p.panel-desc", mathText(desc)) : null);
+  const head = h("div.panel-head", h("div.panel-count", count), h("h2.panel-title", title), desc ? h("p.panel-desc", mathText(desc)) : null);
   const node = h("div.panel-frame", head, body, foot);
   return { node, head, body, foot };
 }
 
-/** A titled section of the right panel or a page. */
+/** A titled section of the panel or a page. */
 export function section(title, { aside, cls } = {}, ...children) {
   const head = title
     ? h("div.psec-head", h("h3.psec-title", mathText(title)), aside ? h("div.psec-aside", aside) : null)

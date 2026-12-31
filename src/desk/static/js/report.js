@@ -43,7 +43,7 @@ export class ReportView extends StepView {
     const files = report?.files;
     if (!files?.zip) {
       node.append(section("导出的内容", {}, h("div.file-list",
-        row("数据表", "Excel 文件，工况、三种计算值和误差"), row("曲线图", "图片，可以打印后贴在报告里"), row("结果汇总", "PDF 文件，与左边的内容相同"))));
+        row("数据表", "Excel 文件，工况、三种计算值和误差"), row("曲线图", "图片，可以打印后贴在报告里"), row("结果汇总", "PDF 文件，与右边的内容相同"))));
       return;
     }
     // The software window prints the PDF after the export; the page opened in a browser has the same as HTML.
