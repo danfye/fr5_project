@@ -47,7 +47,7 @@ class Renderer:
         )
 
     def set_angles(self, angles):
-        for index, transform in enumerate(poses(angles, self.centers)):
+        for index, transform in enumerate(poses(angles)):
             rotation = transform[:3, :3]
             position = rotation @ self.centers[index] + transform[:3, 3]
             bullet.resetBasePositionAndOrientation(

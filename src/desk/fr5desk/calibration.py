@@ -42,7 +42,7 @@ NO_SENSOR_DATA = "传感器没有数据，不能确认砝码已取下"
 SIGN_KEY, SIGN_G = "weight", 1000
 CLEARANCE_M = 0.010             # each of plate and arm grows by this; plate and arm by half of it against what stands around
 PATH_STEP_DEG = 2.0
-CARRIES_PLATE = "child7"        # the sensor of the CAD model, which the plate touches
+CARRIES_PLATE = "child7"        # the last part of the arm, on whose end face the sensor sits
 
 # Acceptance limits (section 3.7).
 TURN_DEG, TURN_ERROR_DEG = 90.0, 10.0

@@ -138,7 +138,7 @@ class ChronoModel:
         self._place(angles)
 
     def _place(self, angles):
-        for body, center, transform in zip(self.bodies[1:], self.centers, poses(angles, self.centers)):
+        for body, center, transform in zip(self.bodies[1:], self.centers, poses(angles)):
             rotation = transform[:3, :3]
             body.SetPos(vector(rotation @ center + transform[:3, 3]))
             body.SetRot(orientation(rotation))

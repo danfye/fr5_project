@@ -8,7 +8,6 @@ import numpy as np
 ARM_ORIGIN = np.array([0.017017112, 0.622, 0.039200295])
 BASE_QUAT = (0.5, -0.5, 0.5, 0.5)
 ARM_QUAT = (math.sqrt(0.5), 0.0, math.sqrt(0.5), 0.0)
-SENSOR_QUAT = (0.5, 0.5, 0.5, -0.5)
 CAD_POINTS = np.array([
     [0.017017112, 0.722390424, 0.039200295],
     [0.078017127, 0.773999994, 0.039200295],
@@ -77,19 +76,14 @@ def obb_overlaps(first, second, clearance=0.0):
     return True
 
 
-def poses(joint_angles_deg, centers):
-    if len(joint_angles_deg) != 6 or len(centers) != 7:
-        raise ValueError("Expected six joint angles and seven CAD centers")
-    arm_rotation = rotation_matrix(ARM_QUAT)
-    sensor_rotation = rotation_matrix(SENSOR_QUAT)
-    transforms = []
-    for index in range(7):
-        transform = np.eye(4)
-        transform[:3, :3] = arm_rotation if index < 6 else sensor_rotation
-        transform[:3, 3] = ARM_ORIGIN
-        if index == 6:
-            transform[:3, 3] += (arm_rotation - sensor_rotation) @ centers[index]
-        transforms.append(transform)
+def poses(joint_angles_deg):
+    """child1..child7 as 4x4 matrices; in the STL files the seven parts share one frame."""
+    if len(joint_angles_deg) != 6:
+        raise ValueError("Expected six joint angles")
+    assembled = np.eye(4)
+    assembled[:3, :3] = rotation_matrix(ARM_QUAT)
+    assembled[:3, 3] = ARM_ORIGIN
+    transforms = [assembled.copy() for _ in range(7)]
 
     points = CAD_POINTS.copy()
     axes = CAD_AXES.copy()

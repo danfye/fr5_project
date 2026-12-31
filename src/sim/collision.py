@@ -10,7 +10,6 @@ from kinematics import BASE_QUAT, obb_overlaps, poses, rotation_matrix
 class CollisionChecker:
     def __init__(self, geometry, clearance):
         self.items = [geometry["base"], *geometry["children"]]
-        self.centers = np.array([item["center_m"] for item in geometry["children"]])
         self.clearance = clearance
         resting = self.boxes([0.0] * 6)
         self.pairs = []
@@ -27,7 +26,7 @@ class CollisionChecker:
     def boxes(self, angles):
         base_transform = np.eye(4)
         base_transform[:3, :3] = rotation_matrix(BASE_QUAT)
-        transforms = [base_transform, *poses(angles, self.centers)]
+        transforms = [base_transform, *poses(angles)]
         boxes = []
         for item, transform in zip(self.items, transforms):
             rotation = transform[:3, :3]

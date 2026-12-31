@@ -15,26 +15,22 @@ class KinematicsTests(unittest.TestCase):
             x, y, z, w = matrix_quaternion(matrix)
             np.testing.assert_allclose(rotation_matrix((w, x, y, z)), matrix, atol=1e-12)
 
-    def test_zero_pose_mount_and_sensor(self):
-        centers = np.zeros((7, 3))
-        centers[6] = [-0.819947726, 0.050076667, 0.178600398]
-        transforms = poses([0] * 6, centers)
-        np.testing.assert_allclose(transforms[0][:3, 3], ARM_ORIGIN, atol=1e-12)
-        original = rotation_matrix((math.sqrt(0.5), 0, math.sqrt(0.5), 0))
-        expected_center = ARM_ORIGIN + original @ centers[6]
-        np.testing.assert_allclose(
-            transforms[6][:3, :3] @ centers[6] + transforms[6][:3, 3],
-            expected_center,
-            atol=1e-10,
-        )
-        np.testing.assert_allclose(
-            transforms[6][:3, :3], rotation_matrix((0.5, 0.5, 0.5, -0.5)), atol=1e-12
-        )
+    def test_the_last_part_lies_along_j6_and_ends_at_the_flange(self):
+        """The output of J6: a disc of 80 mm around the axis whose end face is the flange, 0.153 m from the J6 centre."""
+        data = (Path(__file__).parent / "assets" / "child7.stl").read_bytes()
+        facet = np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("extra", "<u2")])
+        corners = np.frombuffer(data, facet, offset=84)["corners"].reshape(-1, 3) / 1000.0
+        transform = poses([0] * 6)[6]
+        placed = corners @ transform[:3, :3].T + transform[:3, 3]
+        low, high = placed.min(axis=0), placed.max(axis=0)
+        self.assertAlmostEqual(high[0], CAD_POINTS[5][0] + 0.153, delta=1e-4)
+        self.assertAlmostEqual(high[0] - low[0], 0.0468, delta=2e-4)
+        for across in (1, 2):
+            self.assertAlmostEqual(low[across], CAD_POINTS[5][across] - 0.040, delta=5e-4)
 
     def test_joint_one_rotates_all_downstream_about_j1(self):
-        centers = np.zeros((7, 3))
-        baseline = poses([0] * 6, centers)
-        moved = poses([90, 0, 0, 0, 0, 0], centers)
+        baseline = poses([0] * 6)
+        moved = poses([90, 0, 0, 0, 0, 0])
         np.testing.assert_allclose(moved[0], baseline[0], atol=1e-12)
         reference = baseline[1][:3, 3]
         expected = CAD_POINTS[0] + np.cross(CAD_AXES[0], reference - CAD_POINTS[0])
@@ -42,9 +38,8 @@ class KinematicsTests(unittest.TestCase):
         np.testing.assert_allclose(moved[1][:3, 3], expected, atol=1e-10)
 
     def test_ui_joint_three_sign(self):
-        centers = np.zeros((7, 3))
-        baseline = poses([0] * 6, centers)
-        moved = poses([0, 0, 90, 0, 0, 0], centers)
+        baseline = poses([0] * 6)
+        moved = poses([0, 0, 90, 0, 0, 0])
         np.testing.assert_allclose(moved[2], baseline[2], atol=1e-12)
         reference = baseline[3][:3, 3]
         axis = -CAD_AXES[2]
@@ -71,16 +66,15 @@ class KinematicsTests(unittest.TestCase):
             [0.122870150, 0.675700625, 0.859198490],
             [0.195617510, 0.672076667, 0.859148021],
         ])
-        actual = np.array([t[:3, :3] @ c + t[:3, 3] for t, c in zip(poses([0] * 6, centers), centers)])
+        actual = np.array([t[:3, :3] @ c + t[:3, 3] for t, c in zip(poses([0] * 6), centers)])
         np.testing.assert_allclose(actual, expected, atol=5e-5)
 
     def test_each_joint_leaves_upstream_bodies_fixed(self):
-        centers = np.zeros((7, 3))
-        zero = poses([0] * 6, centers)
+        zero = poses([0] * 6)
         for index in range(6):
             angles = [0.0] * 6
             angles[index] = 5.0
-            moved = poses(angles, centers)
+            moved = poses(angles)
             for child in range(index + 1):
                 np.testing.assert_allclose(moved[child], zero[child], atol=1e-12)
             self.assertFalse(np.allclose(moved[index + 1], zero[index + 1]))

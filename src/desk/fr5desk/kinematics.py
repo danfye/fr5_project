@@ -47,11 +47,9 @@ RATES_FILE = "trajectory_rates.csv"
 MEASURED_CSV = "actual_joint_centers_and_velocities.csv"
 COLLISION_CLEARANCE_M = 0.0015      # parts closer than this count as touching
 COLLISION_STRIDE = 5                # screen every 5th sample (40 ms)
-# child5 and child7 sit on either side of the short J6 link (child6), like child4/child6 which the
-# checker already ignores. Their boxes come within the clearance whenever J5 is near ±90° (every
-# sample of presets A and B, a pose the real arm ran on 2026-12-19) without touching at zero
-# clearance, so the box test cannot tell them apart; the joint limits keep them apart.
-WRIST_PAIRS_IGNORED = {("child5", "child7")}
+# child5 and child7 are joined through child6; only J5 moves one against the other, and its limits keep them
+# apart. Like the neighbours the checker leaves out itself, their boxes meet although the parts do not.
+WRIST_PAIR = {"child5", "child7"}
 MAX_POINTS = 400
 POSE_STRIDE = 4
 POINT = "J4"
@@ -114,15 +112,9 @@ def _geometry() -> Dict[str, object]:
 
 
 @lru_cache(maxsize=1)
-def _centers() -> np.ndarray:
-    return np.array([item["center_m"] for item in _geometry()["children"]])
-
-
-@lru_cache(maxsize=1)
 def collision_checker():
     checker = sim_collision.CollisionChecker(_geometry(), COLLISION_CLEARANCE_M)
-    names = [item["name"] for item in checker.items]
-    wrist = [pair for pair in checker.pairs if (names[pair[0]], names[pair[1]]) in WRIST_PAIRS_IGNORED]
+    wrist = [pair for pair in checker.pairs if {checker.items[index]["name"] for index in pair} == WRIST_PAIR]
     checker.pairs = [pair for pair in checker.pairs if pair not in wrist]
     checker.ignored.extend(wrist)
     return checker
@@ -130,7 +122,7 @@ def collision_checker():
 
 def pose_matrices(q_deg: Sequence[float]) -> List[list]:
     """child1..child7 transforms (CAD, metres) at one set of joint angles."""
-    return [_matrix(item) for item in sim_kinematics.poses(list(q_deg), _centers())]
+    return [_matrix(item) for item in sim_kinematics.poses(list(q_deg))]
 
 
 def j4_cad(q_rows: np.ndarray) -> list:

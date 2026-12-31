@@ -27,7 +27,6 @@ from fr5lab import frames, model  # noqa: E402
 from fr5lab.experiments.dynamics import sph_result  # noqa: E402
 from fr5lab.experiments.dynamics.presets import CASES  # noqa: E402
 
-ASSETS = Path(__file__).resolve().parents[1] / "assets"
 SENSOR_THICKNESS = 0.028
 # The arm mount in the scene, and the base axes there: the arm stands behind the box.
 MOUNT = np.array([0.05, 0.62, 0.05])
@@ -95,8 +94,7 @@ def link_matrices(q_deg: np.ndarray) -> list:
     to_scene[:3, 3] = MOUNT - to_scene[:3, :3] @ frames.ARM_ORIGIN_M
     base = np.eye(4)
     base[:3, :3] = cad.rotation_matrix(cad.BASE_QUAT)
-    centres = [item["center_m"] for item in json.loads((ASSETS / "geometry.json").read_text())["children"]]
-    return [(to_scene @ matrix).round(9).tolist() for matrix in [base] + cad.poses(list(q_deg), np.array(centres))]
+    return [(to_scene @ matrix).round(9).tolist() for matrix in [base] + cad.poses(list(q_deg))]
 
 
 def main() -> int:

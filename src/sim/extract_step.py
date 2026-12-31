@@ -72,7 +72,7 @@ def export_shape(name, shape, occt_shape):
     center_point = box.Center()
     directions = (box.XDirection(), box.YDirection(), box.ZDirection())
     axes = np.array([[axis.X(), axis.Y(), axis.Z()] for axis in directions]).T
-    return {
+    found = {
         "name": name,
         "volume_m3": volume / 1e9,
         "center_m": center,
@@ -81,6 +81,14 @@ def export_shape(name, shape, occt_shape):
         "obb_axes": axes.tolist(),
         "obb_half_m": [box.XHSize() / 1000, box.YHSize() / 1000, box.ZHSize() / 1000],
     }
+    if name == "child7":
+        # OpenCASCADE lays the box of this disc askew and 7 mm too thick, so that it seemed to touch the forearm
+        # 37 mm away when the sand plate leans; along its own axes the box fits.
+        bounds = mesh.BoundBox
+        low, high = np.array([bounds.XMin, bounds.YMin, bounds.ZMin]), np.array([bounds.XMax, bounds.YMax, bounds.ZMax])
+        found.update(obb_center_m=((low + high) / 2000).tolist(), obb_axes=np.eye(3).tolist(),
+                     obb_half_m=((high - low) / 2000).tolist())
+    return found
 
 
 def main():
@@ -98,7 +106,7 @@ def main():
         "arm_source": str(ARM_PATH),
         "base_source": str(BASE_PATH),
         "arm_volume_m3": arm.Volume / 1e9,
-        "obb_method": "OpenCASCADE BRepBndLib.AddOBB",
+        "obb_method": "OpenCASCADE BRepBndLib.AddOBB; child7 along the axes of the part",
         "base": export_shape("base", base, base_occt),
         "children": [export_shape("child%d" % (i + 1), child, arm_occt[i]) for i, child in enumerate(children)],
     }
