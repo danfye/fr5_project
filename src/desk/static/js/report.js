@@ -1,7 +1,7 @@
 // The last step 实验结果汇总 (spec §8): the data and curves of the three results as they will be exported, and the
 // export with its files: everything in one zip, the tables for Excel, and the page as PDF (printed by the shell).
 
-import { h, icon, clear, Region, section } from "./ui.js";
+import { h, icon, clear, Region, section, paperFrame } from "./ui.js";
 import { StepView, route } from "./step_view.js";
 
 const numbers = (text) => text.split(/[\s,，、;；]+/).filter(Boolean);
@@ -21,7 +21,7 @@ export class ReportView extends StepView {
 
   update(snap) {
     this.preview.render([snap.condition?.fingerprint, snap.compare, snap.students, snap.session?.id],
-      (node) => node.append(h("iframe.report-frame", { src: `${route(this.app, "/results/page")}?r=${snap.revision ?? 0}`, title: "实验结果汇总" })));
+      (node) => node.append(paperFrame("report-frame", `${route(this.app, "/results/page")}?r=${snap.revision ?? 0}`, "实验结果汇总")));
     this.files.render([snap.report], (node) => this.renderFiles(node, snap.report));
     const exported = !!snap.report?.files?.zip;
     clear(this.f.foot).append(this.actionButton(exported ? "重新导出" : "导出数据", "正在导出…", {

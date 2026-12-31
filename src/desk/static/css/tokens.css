@@ -1,42 +1,56 @@
-/* Design tokens of the FR5 desktop software (light engineering look).
+/* Design tokens of the FR5 desktop software: a control room at night. Neutral graphite, three surfaces that get
+   lighter as they come forward, one teal accent for where the student is and what is chosen.
    Red (--danger*) is reserved for safety signals: fault, e-stop, stop events, status level "error". */
 :root {
-  /* Surfaces: white panes on one light grey, separated by hairlines */
-  --bg-app: #F4F5F7;
-  --surface: #FFFFFF;
-  --surface-2: #F6F7F9;
-  --surface-3: #ECEEF2;
-  --border: #D9DDE3;
-  --border-strong: #B9C0CA;
-  --divider: #E7E9ED;
+  color-scheme: dark;
+
+  /* Surfaces: the room, a console in it, a control on the console, a control under the pointer */
+  --bg-app: #0F1011;
+  --bg-well: #121314;                    /* what is let into a console: fields, tracks, lists */
+  --surface: #1A1B1D;
+  --surface-2: #242528;
+  --surface-3: #303236;
+  --border: rgba(255, 255, 255, .09);
+  --border-strong: rgba(255, 255, 255, .2);
+  --divider: rgba(255, 255, 255, .07);
+  --field-line: #6A6D73;
 
   /* Text */
-  --text: #1C222B;
-  --text-2: #4C5563;
-  --text-3: #6B7482;
+  --text: #ECEDEE;
+  --text-2: #B6B8BC;
+  --text-3: #999CA1;
 
-  /* Primary blue, and the light orange that marks the step the student is at */
-  --primary: #2B579A;
-  --primary-hover: #3767AF;
-  --primary-pressed: #224881;
-  --primary-weak: #E8EEF7;
-  --focus: #3D6FA8;
-  --here: #FFD795;
-  --here-text: #1B3B6E;
+  /* The accent: the step the student is at, the active choice, the main button */
+  --primary: #3FCFBE;
+  --primary-hover: #63DACB;
+  --primary-pressed: #2FB3A4;
+  --primary-weak: #16312E;
+  --primary-line: #2A6F67;
+  --on-primary: #06201C;
+  --focus: #7FE3D6;
 
-  /* Semantic */
-  --success: #2B7553;
-  --warning: #96590A;
-  --warning-weak: #FCF4E3;
-  --warning-line: #E9CF9C;
+  /* Semantic. --danger is a ground for white text, --danger-text a word on a console. */
+  --success: #8ACB74;
+  --warning: #F2B950;
+  --warning-weak: #2E2512;
+  --warning-line: #6B5320;
   --danger: #C62828;
-  --danger-weak: #FCECEC;
-  --danger-line: #EFBDBD;
-  /* Disabled controls: dark grey on light grey, 4.9:1. */
-  --disabled-bg: #ECEEF2;
-  --disabled-text: #5E6775;
-  --motion: #0A74B5;
-  --motion-2: #08639B;
+  --danger-weak: #3A1818;
+  --danger-line: #7F3030;
+  --danger-text: #FF918A;
+  --disabled-bg: #27282B;
+  --disabled-text: #969A9F;
+  --motion: #0F6FB4;
+  --motion-2: #0B5A94;
+
+  /* Drawings of our own: the same meanings as in theme.js */
+  --c-theory: #F1F2F3;
+  --c-simulation: #4FA9EC;
+  --c-measured: #FF8B42;
+  --c-mark: #D2A8F2;
+  --axis-x: #FF7F74;
+  --axis-y: #6CCB8D;
+  --axis-z: #7DB2F5;
 
   /* Type */
   --font: "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -45,33 +59,37 @@
   --fs-small: 15px;
   --fs-body: 16px;
   --fs-h3: 17px;
-  --fs-h2: 19px;
+  --fs-h2: 20px;
   --fs-h1: 22px;
+  --fs-key: 30px;                        /* the numbers a step is about */
   --lh: 1.6;
   --fw-medium: 500;
   --fw-semibold: 600;
 
   /* Space */
+  --gap: 10px;                           /* between the consoles; layout.js counts on it */
   --pad: 24px;
   --pad-pane: 20px;
 
-  /* Shape */
-  --r: 4px;
-  --shadow-pop: 0 6px 24px rgba(20, 28, 40, .16);
+  /* Shape: a control in a console, the console, a control in a control */
+  --r: 8px;
+  --r-console: 14px;
+  --r-in: 5px;
+  --shadow-pop: 0 16px 40px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .4);
 
   /* Frame, laid out for 1760 × 990; the window enlarges the page beyond that (shell.py, page_zoom).
      The dividers change two of the sizes (layout.js): the width of the step panel and the height of the 3D view. */
   --w-panel: 440px;
-  --split: 56%;
-  --h-header: 58px;
+  --split: 55%;
+  --h-header: 54px;
   --h-status: 40px;
   --h-control: 36px;
   --h-row: 37px;
-  --h-tabs: 46px;
+  --h-tabs: 44px;
 
-  --ease: cubic-bezier(.2, .7, .2, 1);
+  --ease: cubic-bezier(.22, 1, .36, 1);
   --t-fast: 120ms;
-  --t-med: 200ms;
+  --t-med: 240ms;
 }
 
 /* 1366 × 768 and other short or narrow windows. */
@@ -83,14 +101,19 @@
     --fs-h3: 15px;
     --fs-h2: 16px;
     --fs-h1: 18px;
+    --fs-key: 23px;
+    --gap: 8px;
     --pad: 16px;
     --pad-pane: 14px;
-    --h-header: 48px;
+    --r: 7px;
+    --r-console: 12px;
+    --r-in: 4px;
+    --h-header: 46px;
     --h-status: 32px;
     --w-panel: 360px;
     --h-control: 32px;
     --h-row: 30px;
-    --h-tabs: 38px;
+    --h-tabs: 36px;
   }
 }
 

@@ -5,30 +5,30 @@
 .plan-box { display: grid; place-items: center; width: 100%; height: 100%; min-height: 0; }
 .plan { display: block; width: 100%; height: 100%; font-family: var(--font); }
 .panel .plan { height: auto; aspect-ratio: 1; }
-.plan-plate { fill: #F1F3F6; stroke: #9AA3B0; stroke-width: .8; }
-.plan-hole { fill: #fff; stroke: #8A93A1; stroke-width: .7; }
+.plan-plate { fill: #3A3D41; stroke: #85888E; stroke-width: .8; }
+.plan-hole { fill: var(--bg-app); stroke: #85888E; stroke-width: .7; }
 .plan-num { font-size: 7.2px; fill: var(--text-3); }
 .plan-axis { fill: none; stroke-width: 1; }
-.plan-axis.plan-x { stroke: #A8362E; }
-.plan-axis.plan-y { stroke: #24734A; }
+.plan-axis.plan-x { stroke: var(--axis-x); }
+.plan-axis.plan-y { stroke: var(--axis-y); }
 .plan-symbol { font-family: KaTeX_Math, serif; font-style: italic; font-size: 11px; }
 .plan-index { font-family: KaTeX_Main, serif; font-style: normal; font-size: 7.5px; }
-.plan-symbol.plan-x { fill: #A8362E; }
-.plan-symbol.plan-y { fill: #24734A; }
+.plan-symbol.plan-x { fill: var(--axis-x); }
+.plan-symbol.plan-y { fill: var(--axis-y); }
 .plan-origin { fill: var(--text-2); }
-.plan-weight { fill: #AEB6C2; stroke: #5D6674; stroke-width: .9; }
-.plan-label { font-size: 7.6px; font-weight: 600; fill: var(--text); paint-order: stroke; stroke: #F1F3F6; stroke-width: 2.4px; }
+.plan-weight { fill: #C9A25C; stroke: #F0D9A6; stroke-width: .9; }
+.plan-label { font-size: 7.6px; font-weight: 600; fill: var(--text); paint-order: stroke; stroke: #3A3D41; stroke-width: 2.4px; }
 .plan-wanted { fill: none; stroke: var(--primary); stroke-width: 1.8; }
 .plan-pick { fill: var(--primary); }
-.plan-pick-num { font-size: 9px; font-weight: 600; fill: #fff; }
-.plan-centre { fill: none; stroke: #7A1FA2; stroke-width: 1.6; }
-.plan-centre-dot { fill: #7A1FA2; }
-.plan-centre-name { fill: #7A1FA2; }
-.plan-limit { fill: rgba(24, 33, 47, .06); stroke: #18212F; stroke-width: .7; stroke-dasharray: 2 1.6; }
-.plan-theory { fill: none; stroke: #18212F; stroke-width: 1.5; }
-.plan-measured { fill: none; stroke: #D55E00; stroke-width: 1.7; }
+.plan-pick-num { font-size: 9px; font-weight: 600; fill: var(--on-primary); }
+.plan-centre { fill: none; stroke: var(--c-mark); stroke-width: 1.6; }
+.plan-centre-dot { fill: var(--c-mark); }
+.plan-centre-name { fill: var(--c-mark); }
+.plan-limit { fill: rgba(255, 255, 255, .08); stroke: var(--c-theory); stroke-width: .7; stroke-dasharray: 2 1.6; }
+.plan-theory { fill: none; stroke: var(--c-theory); stroke-width: 1.5; }
+.plan-measured { fill: none; stroke: var(--c-measured); stroke-width: 1.7; }
 .plan-hit { fill: transparent; cursor: pointer; }
-.plan-hit:hover { fill: rgba(43, 87, 154, .16); }
+.plan-hit:hover { fill: rgba(63, 207, 190, .24); }
 .plan-hit:focus-visible { outline: none; stroke: var(--focus); stroke-width: 1.2; }
 .plan-legend { justify-content: center; }
 .app[data-readonly] .plan-hit { pointer-events: none; }
@@ -43,7 +43,7 @@
 select.input { padding: 0 6px; }
 .load-rows { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .load-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 92px 40px; align-items: center; gap: 10px; width: 100%; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--r); }
-.load-row.is-on { background: var(--primary-weak); border-color: #A9B9CF; }
+.load-row.is-on { background: var(--primary-weak); border-color: var(--primary-line); }
 .load-pick { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; text-align: left; white-space: nowrap; }
 .load-row.is-on .option-radio { border: 5px solid var(--primary); }
 .load-hole { font-size: var(--fs-small); color: var(--text-2); white-space: nowrap; }
@@ -61,11 +61,11 @@ select.input { padding: 0 6px; }
 .dtable tr.is-pick:hover td { background: var(--surface-2); }
 
 /* ============================================================ readings */
-.live-main { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--border-strong); border-radius: var(--r); }
+.live-main { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-radius: var(--r); background: var(--bg-well); }
 .live-main .live-cell + .live-cell { border-left: 1px solid var(--divider); }
 .live-main .live-cell { display: grid; grid-template-columns: auto 1fr; padding: 6px 10px 8px; }
 .live-main .live-unit { text-align: right; }
-.live-main .live-value { grid-column: 1 / -1; grid-row: 2; text-align: right; font-size: 25px; font-weight: var(--fw-semibold); line-height: 1.35; }
+.live-main .live-value { grid-column: 1 / -1; grid-row: 2; text-align: right; font-size: var(--fs-key); font-weight: var(--fw-semibold); line-height: 1.3; }
 .live-rest { display: flex; justify-content: space-between; margin-top: 8px; font-size: var(--fs-small); color: var(--text-2); }
 .live-rest .live-cell { display: flex; gap: 6px; padding: 0 4px; white-space: nowrap; }
 .live-unit { font-size: var(--fs-small); color: var(--text-3); }
@@ -83,7 +83,7 @@ select.input { padding: 0 6px; }
 .stages { display: flex; flex-direction: column; }
 .stage { display: grid; grid-template-columns: minmax(0, 1fr) auto 40px; align-items: center; gap: 14px; min-height: var(--h-row); padding: 0 8px; border-bottom: 1px solid var(--divider); }
 .stage:last-child { border-bottom: 0; }
-.stage.is-on { background: var(--primary-weak); }
+.stage.is-on { border-radius: var(--r); border-bottom-color: transparent; background: var(--primary-weak); }
 .stage.is-on .stage-name { color: var(--primary); font-weight: var(--fw-semibold); }
 .stage-count { font-size: var(--fs-small); color: var(--text-2); }
 .stage-again { text-align: right; }
@@ -123,14 +123,13 @@ select.input { padding: 0 6px; }
 .lbl sub { font-size: .75em; }
 .lbl-system, .lbl-resultant { font-size: var(--fs-body); font-weight: var(--fw-semibold); }
 .lbl-system { color: var(--text); }
-.lbl-resultant { color: #7A1FA2; }
+.lbl-resultant { color: var(--c-mark); }
 
 @media (max-width: 1600px), (max-height: 900px) {
   .plan-mini { display: none; }
   .panel .psec .plan { max-width: 264px; margin: 0 auto; }
   .load-row { padding: 2px 8px; }
   .load-rows { gap: 3px; }
-  .live-main .live-value { font-size: 20px; }
   .live-main .live-cell { padding: 3px 8px 5px; }
   .load-row { grid-template-columns: minmax(0, 1fr) 80px 78px 34px; gap: 8px; }
   .listed-readings { grid-template-columns: minmax(0, 1fr) minmax(300px, 42%); }

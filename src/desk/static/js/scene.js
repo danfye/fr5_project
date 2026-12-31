@@ -13,6 +13,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { SCENE } from "./theme.js";
 import { h, icon, clear, segmented, SOURCES } from "./ui.js";
+import { JointReadout, JOINT_LIMITS_DEG } from "./joints.js";
 import { PlateModel } from "./plate3d.js";
 import { PushModel } from "./push3d.js";
 
@@ -91,7 +92,8 @@ export class Scene3D {
     this.foot = h("div.vp-foot", { hidden: true });
     this.note = h("div.vp-note", { hidden: true });
     this.emblem = h("img.vp-emblem", { src: "/static/assets/sjtu.png", alt: "上海交通大学", draggable: "false" });
-    this.stage.append(this.canvasHost, this.labelLayer, this.emblem, h("div.vp-tools", this.toolbar, this.layers), this.note);
+    this.joints = new JointReadout();
+    this.stage.append(this.canvasHost, this.labelLayer, this.emblem, this.joints.node, h("div.vp-tools", this.toolbar, this.layers), this.note);
     c.append(this.stage, this.foot);
     this.renderToolbar();
     this.renderLayers();
@@ -210,20 +212,16 @@ export class Scene3D {
     // The stage changes height; the resize observer refits the projection.
   }
 
-  /** Free area of the stage in px: the toolbar row on top, a small margin at the bottom. */
+  /** Free area of the stage in px: the toolbar row on top, the joint angles at the left, a small margin at the bottom. */
   safeArea() {
     const height = Math.max(1, this.stage.clientHeight);
-    return { top: 56, bottom: 14, height };
+    return { top: 56, bottom: 14, left: this.joints.reach, height, width: Math.max(1, this.stage.clientWidth) };
   }
 
   applyViewOffset() {
     if (!this.camera) return;
-    const width = Math.max(1, this.stage.clientWidth);
-    const { top, bottom, height } = this.safeArea();
-    const shift = Math.round((bottom - top) / 2);
-    if (shift) this.camera.setViewOffset(width, height, 0, shift, width, height);
-    else this.camera.clearViewOffset();
-    this.camera.updateProjectionMatrix();
+    const { top, bottom, left, height, width } = this.safeArea();
+    this.camera.setViewOffset(width, height, Math.round(-left / 2), Math.round((bottom - top) / 2), width, height);
     this.dirty = true;
   }
 
@@ -283,7 +281,8 @@ export class Scene3D {
       }
     });
 
-    // Lights: soft sky/ground fill, a key light with soft shadow, a cool rim from behind.
+    // Lights: little fill, a key light with soft shadow, and two rim lights that stay behind the arm as seen from
+    // the camera, so that its outline stands out from the dark in every view.
     this.scene.add(new THREE.HemisphereLight(SCENE.sky, SCENE.ground, SCENE.fill));
     const key = new THREE.DirectionalLight(SCENE.key, SCENE.keyLight);
     key.position.set(1.6, 3.2, 1.4);
@@ -295,13 +294,17 @@ export class Scene3D {
     key.shadow.camera.right = 1.4;
     key.shadow.camera.top = 1.4;
     key.shadow.camera.bottom = -1.4;
-    key.shadow.radius = 6;
+    key.shadow.radius = 3;
     key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.004;
     this.keyLight = key;
     this.scene.add(key, key.target);
-    const rim = new THREE.DirectionalLight(SCENE.rim, SCENE.rimLight);
-    rim.position.set(-2.2, 1.8, -1.6);
-    this.scene.add(rim);
+    this.rims = [[-1.6, 0.8, -1], [1.8, 0.5, -1.2]].map((offset) => {
+      const light = new THREE.DirectionalLight(SCENE.rim, SCENE.rimLight);
+      light.userData.offset = new THREE.Vector3(...offset);
+      this.scene.add(light);
+      return light;
+    });
 
     this.armRoot = new THREE.Group();
     this.overlay = new THREE.Group();
@@ -342,6 +345,7 @@ export class Scene3D {
     this.renderer.domElement.style.width = `${width}px`;
     this.renderer.domElement.style.height = `${height}px`;
     this.camera.aspect = width / height;
+    this.joints.fitInto(width, height);
     this.applyViewOffset();
     for (const material of this.lineMaterials) material.resolution.set(width, height);
     for (const label of this.labels) label.w = 0;
@@ -392,6 +396,7 @@ export class Scene3D {
       const geometry = await loader.loadAsync(spec.url);
       const scale = spec.scale ?? 0.001;
       geometry.scale(scale, scale, scale);
+      smooth(geometry);
       return { spec, geometry };
     }));
 
@@ -424,6 +429,7 @@ export class Scene3D {
     }
 
     this.buildOverlays(sceneJson);
+    this.posed(this.jointAngles());
     this.buildGround();
     this.frameAll();
     this.setView("iso", false);
@@ -577,46 +583,48 @@ export class Scene3D {
     ground.position.set(centre.x, floorY, centre.z);
     ground.receiveShadow = true;
 
-    // Soft contact shadow under the pedestal (works without shadow maps too).
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 128;
-    const ctx = canvas.getContext("2d");
-    const gradient = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
-    gradient.addColorStop(0, `rgba(${SCENE.contact},${SCENE.contactOpacity})`);
-    gradient.addColorStop(0.55, `rgba(${SCENE.contact},${SCENE.contactOpacity / 3})`);
-    gradient.addColorStop(1, `rgba(${SCENE.contact},0)`);
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 128, 128);
-    const blob = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9),
-      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false }));
-    blob.rotation.x = -Math.PI / 2;
     const base = new THREE.Box3().setFromObject(this.baseGroup);
     const baseCentre = base.isEmpty() ? centre : base.getCenter(new THREE.Vector3());
+    // The light that falls on the floor, and the soft contact shadow under the pedestal (works without shadow maps too).
+    const pool = spot(4.4, SCENE.pool, [[0, SCENE.poolOpacity], [0.35, SCENE.poolOpacity * 0.6], [0.7, SCENE.poolOpacity * 0.15], [1, 0]]);
+    pool.position.set(baseCentre.x, floorY + 0.0002, baseCentre.z);
+    const blob = spot(0.9, SCENE.contact, [[0, SCENE.contactOpacity], [0.55, SCENE.contactOpacity / 3], [1, 0]]);
     blob.position.set(baseCentre.x, floorY + 0.0008, baseCentre.z);
 
-    // 4 m wide, one line every 0.1 m. Wide lines: drawn as 1 px GL lines the grid stays hairline thin on
-    // an enlarged page, and Mesa's software renderer fills some of its cells on a large canvas.
-    const cross = [];
-    const lines = [];
-    for (let i = -20; i <= 20; i++) {
-      (i ? lines : cross).push(i / 10, 0, -2, i / 10, 0, 2, -2, 0, i / 10, 2, 0, i / 10);
-    }
-    const gridMaterials = [SCENE.gridCross, SCENE.gridLine].map((color) => {
-      const material = this.lineMaterial({ color, width: 1, opacity: SCENE.gridOpacity });
-      material.depthWrite = false;
-      return material;
-    });
-    const grid = new THREE.Group();
-    grid.position.set(baseCentre.x, floorY + 0.0004, baseCentre.z);
-    [cross, lines].forEach((positions, i) => {
-      grid.add(new LineSegments2(new LineSegmentsGeometry().setPositions(positions), gridMaterials[i]));
-    });
-
     clear3(this.groundGroup);
-    this.groundGroup.add(ground, grid, blob);
+    this.groundGroup.add(pool, ground, this.grid(new THREE.Vector3(baseCentre.x, floorY + 0.0004, baseCentre.z)), blob);
 
     this.keyLight.target.position.copy(centre);
     this.keyLight.position.copy(centre).add(new THREE.Vector3(1.3, 2.6, 1.1));
+  }
+
+  /**
+   * One line every 0.1 m, fainter ring by ring until it is gone where the light on the floor ends. Wide lines:
+   * drawn as 1 px GL lines the grid stays hairline thin on an enlarged page, and Mesa's software renderer
+   * fills some of its cells on a large canvas.
+   */
+  grid(position) {
+    const RINGS = 10;
+    const HALF = 20;             // lines to each side
+    const rings = Array.from({ length: RINGS }, () => ({ cross: [], lines: [] }));
+    for (let i = -HALF; i <= HALF; i++) {
+      for (let k = -HALF; k < HALF; k++) {
+        const ring = rings[Math.floor((Math.hypot(i, k + 0.5) / HALF) * RINGS)];
+        ring?.[i ? "lines" : "cross"].push(i / 10, 0, k / 10, i / 10, 0, (k + 1) / 10, k / 10, 0, i / 10, (k + 1) / 10, 0, i / 10);
+      }
+    }
+    const group = new THREE.Group();
+    group.position.copy(position);
+    rings.forEach((ring, r) => {
+      const opacity = SCENE.gridOpacity * (1 - (r + 0.5) / RINGS) ** 1.5;
+      for (const [positions, color] of [[ring.cross, SCENE.gridCross], [ring.lines, SCENE.gridLine]]) {
+        if (!positions.length) continue;
+        const material = this.lineMaterial({ color, width: 1, opacity });
+        material.depthWrite = false;
+        group.add(new LineSegments2(new LineSegmentsGeometry().setPositions(positions), material));
+      }
+    });
+    return group;
   }
 
   /**
@@ -699,10 +707,9 @@ export class Scene3D {
     const home = this.home;
     const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     if (!home?.points?.length) return { target: this.controls.target.clone(), dist: 0.9 / tanV };
-    const { top, bottom, height } = this.safeArea();
-    const free = Math.max(0.4, (height - top - bottom) / height);
-    const tv = tanV * free * 0.94;
-    const th = tanV * this.camera.aspect * 0.94;
+    const { top, bottom, left, height, width } = this.safeArea();
+    const tv = tanV * Math.max(0.4, (height - top - bottom) / height) * 0.94;
+    const th = tanV * this.camera.aspect * ((width - left) / width) * 0.94;
     const back = dir.clone().normalize();
     const right = new THREE.Vector3().crossVectors(up, back).normalize();
     const upv = new THREE.Vector3().crossVectors(back, right).normalize();
@@ -753,9 +760,27 @@ export class Scene3D {
     for (let k = 0; k < 7; k++) {
       if (this.links[k] && matrices[k]) this.links[k].matrix.fromArray(matrices[k]);
     }
+    this.posed(this.jointAngles());
+  }
+
+  /** The links are where these joint angles put them. */
+  posed(angles) {
+    if (angles) this.joints.show(angles);
     this.armRoot.updateMatrixWorld(true);
     this.dirty = true;
     this.bumpFit();
+  }
+
+  /** The joint angles (deg) of the link matrices on show, the inverse of linkMatrices(). */
+  jointAngles() {
+    if (!this.zeroLinks || this.zeroLinks.length < 7 || !this.zeroAxes || this.zeroAxes.length < 6) return null;
+    const turned = this.links.map((link, k) => link.matrix.clone().multiply(this.zeroLinks[k].clone().invert()));
+    return this.zeroAxes.slice(0, 6).map(({ direction }, i) => {
+      const turn = new THREE.Quaternion().setFromRotationMatrix(turned[i].invert().multiply(turned[i + 1]));
+      const angle = THREE.MathUtils.radToDeg(2 * Math.atan2(direction.dot(new THREE.Vector3(turn.x, turn.y, turn.z)), turn.w));
+      const [low, high] = JOINT_LIMITS_DEG[i];
+      return angle > high ? angle - 360 : angle < low ? angle + 360 : angle;
+    });
   }
 
   /**
@@ -766,9 +791,7 @@ export class Scene3D {
     const matrices = this.linkMatrices(qDeg);
     if (!matrices) return;
     matrices.forEach((m, k) => this.links[k].matrix.copy(m));
-    this.armRoot.updateMatrixWorld(true);
-    this.dirty = true;
-    this.bumpFit();
+    this.posed(qDeg);
   }
 
   /** The seven link matrices for joint angles in degrees (product of exponentials), or null. */
@@ -798,6 +821,7 @@ export class Scene3D {
 
   setActiveJoints(indices) {
     this.activeJoints = new Set(indices || []);
+    this.joints.setActive(this.activeJoints);
     this.applyJointHighlight();
   }
 
@@ -972,7 +996,7 @@ export class Scene3D {
     const height = this.stage.clientHeight;
     const stageBox = this.stage.getBoundingClientRect();
     const placed = [];
-    for (const el of [this.emblem, this.toolbar, this.layers]) {
+    for (const el of [this.emblem, this.toolbar, this.layers, ...(this.joints.shown ? [this.joints.node] : [])]) {
       const r = el.getBoundingClientRect();
       if (r.width) placed.push({ x: r.left - stageBox.left, y: r.top - stageBox.top, w: r.width, h: r.height });
     }
@@ -1087,6 +1111,7 @@ export class Scene3D {
       this.controls.update();
       if (this.dirty) {
         this.dirty = false;
+        for (const rim of this.rims) rim.position.copy(rim.userData.offset).applyQuaternion(this.camera.quaternion);
         this.renderer.render(this.scene, this.camera);
         this.updateLabels();
       }
@@ -1181,6 +1206,60 @@ function drawLeader(line, sx, sy, r) {
   line.style.display = "";
   line.style.width = `${len.toFixed(1)}px`;
   line.style.transform = `translate(${x0.toFixed(1)}px, ${y0.toFixed(1)}px) rotate(${ang.toFixed(4)}rad)`;
+}
+
+/** A round spot on the floor, `size` wide, whose opacity goes from the centre outwards by `stops` [[share, opacity]…]. */
+function spot(size, rgb, stops) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  const gradient = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  for (const [share, opacity] of stops) gradient.addColorStop(share, `rgba(${rgb},${opacity})`);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 256, 256);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false }));
+  mesh.rotation.x = -Math.PI / 2;
+  return mesh;
+}
+
+/**
+ * Normals that make the housings round: a corner takes the mean of the faces that meet there within 35° of its
+ * own, so that edges stay sharp. An STL file knows only the flat triangles.
+ */
+function smooth(geometry) {
+  const at = geometry.attributes.position.array;
+  const faces = at.length / 9;
+  const flat = new Float32Array(faces * 3);           // the normal of each face, as long as the face is large
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const corners = new Map();
+  const keys = new Array(faces * 3);
+  for (let f = 0; f < faces; f++) {
+    a.fromArray(at, f * 9);
+    b.fromArray(at, f * 9 + 3).sub(a);
+    c.fromArray(at, f * 9 + 6).sub(a);
+    b.cross(c).toArray(flat, f * 3);
+    for (let k = 0; k < 3; k++) {
+      const i = f * 9 + k * 3;
+      const key = keys[f * 3 + k] = `${Math.round(at[i] * 1e5)},${Math.round(at[i + 1] * 1e5)},${Math.round(at[i + 2] * 1e5)}`;
+      if (corners.has(key)) corners.get(key).push(f);
+      else corners.set(key, [f]);
+    }
+  }
+  const normals = new Float32Array(at.length);
+  const near = Math.cos(THREE.MathUtils.degToRad(35));
+  for (let f = 0; f < faces; f++) {
+    a.fromArray(flat, f * 3).normalize();
+    for (let k = 0; k < 3; k++) {
+      c.set(0, 0, 0);
+      for (const other of corners.get(keys[f * 3 + k])) {
+        b.fromArray(flat, other * 3);
+        if (a.dot(b) >= near * b.length()) c.add(b);
+      }
+      c.normalize().toArray(normals, f * 9 + k * 3);
+    }
+  }
+  geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
 }
 
 function clear3(group) {

@@ -1,7 +1,7 @@
 // Small DOM helpers, inline SVG icons, formulas, toasts, modal dialogs and number formatting.
 
 import katex from "katex";
-import { MARK } from "./theme.js";
+import { MARK, PAPER } from "./theme.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -107,7 +107,7 @@ export function icon(name, size = 16, cls = "") {
   return svg;
 }
 
-/** The product mark: navy tile with a minimal arm wireframe and an axes triad. */
+/** The product mark: a tile with a minimal arm wireframe and an axes triad, as assets/icon.svg. */
 export function mark(size = 28) {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 64 64");
@@ -479,6 +479,20 @@ export function section(title, { aside, cls } = {}, ...children) {
     ? h("div.psec-head", h("h3.psec-title", mathText(title)), aside ? h("div.psec-aside", aside) : null)
     : null;
   return h(`section.psec${cls ? "." + cls : ""}`, head, h("div.psec-body", children));
+}
+
+/**
+ * A page of results in a frame: a sheet of paper on the dark ground of the software. The page itself, which is also
+ * printed, has a light ground; here only its sheet stays white. It shows once it is ready, so nothing flashes.
+ */
+export function paperFrame(cls, src, title) {
+  const frame = h(`iframe.${cls}`, { src, title });
+  frame.addEventListener("load", () => {
+    frame.contentDocument?.head.append(h("style", `html { background: ${PAPER.ground}; } body { border: 0; border-radius: 3px; }
+      ::-webkit-scrollbar-thumb { background-color: ${PAPER.scroll}; }`));
+    frame.classList.add("is-ready");
+  });
+  return frame;
 }
 
 export function progressBar(fraction) {

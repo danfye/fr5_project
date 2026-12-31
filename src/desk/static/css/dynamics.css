@@ -2,36 +2,37 @@
    Loaded after statics.css, whose styles for readings and stages it uses. */
 
 /* ============================================================ the push from the side */
+/* The sand by lamplight: the bed darkest, the wedge and what is heaped on it lighter. */
 .wd-box { display: grid; place-items: center; width: 100%; height: 100%; min-height: 0; }
 .wd { display: block; width: 100%; height: 100%; font-family: var(--font); }
-.wd-sand { fill: #F3EBDB; }
-.wd-wedge { fill: #E3CFA2; }
-.wd-heap { fill: #D3B676; stroke: #7C6A45; stroke-width: .7; }
-.wd-swept { fill: #fff; opacity: .82; }
-.wd-surface { fill: none; stroke: #7C6A45; stroke-width: .9; }
-.wd-slip { fill: none; stroke: #18212F; stroke-width: 1.4; stroke-dasharray: 5 3; }
-.wd-plate { fill: #AAB4C1; stroke: #2B3442; stroke-width: .9; }
-.wd-start { fill: none; stroke: #7A8492; stroke-width: .9; stroke-dasharray: 3 2.4; }
-.wd-level { fill: none; stroke: #6B7482; stroke-width: .6; stroke-dasharray: 1.4 1.8; }
-.wd-arc { fill: none; stroke: #18212F; stroke-width: .8; }
-.wd-shaft { fill: none; stroke-width: 1.1; stroke: #18212F; }
-.wd-head { stroke: none; fill: #18212F; }
+.wd-sand { fill: #3B342A; }
+.wd-wedge { fill: #6B5838; }
+.wd-heap { fill: #8C7244; stroke: #C9AC74; stroke-width: .7; }
+.wd-swept { fill: var(--surface); opacity: .8; }
+.wd-surface { fill: none; stroke: #C9AC74; stroke-width: .9; }
+.wd-slip { fill: none; stroke: var(--text); stroke-width: 1.4; stroke-dasharray: 5 3; }
+.wd-plate { fill: #9EA2A8; stroke: #E4E5E7; stroke-width: .9; }
+.wd-start { fill: none; stroke: #94979C; stroke-width: .9; stroke-dasharray: 3 2.4; }
+.wd-level { fill: none; stroke: #B6B8BC; stroke-width: .6; stroke-dasharray: 1.4 1.8; }
+.wd-arc { fill: none; stroke: var(--text); stroke-width: .8; }
+.wd-shaft { fill: none; stroke-width: 1.1; stroke: var(--text); }
+.wd-head { stroke: none; fill: var(--text); }
 .wd-dim .wd-shaft { stroke-width: .7; }
 .wd-push .wd-shaft { stroke-width: 1.8; }
-.wd-force .wd-shaft { stroke: #1F3A5F; stroke-width: 2; }
-.wd-force .wd-head { fill: #1F3A5F; }
-.wd-axis .wd-shaft { stroke: #2B579A; stroke-width: 1.4; }
-.wd-axis .wd-head { fill: #2B579A; }
-.wd-sensor { fill: #3A4250; }
+.wd-force .wd-shaft { stroke: var(--primary); stroke-width: 2; }
+.wd-force .wd-head { fill: var(--primary); }
+.wd-axis .wd-shaft { stroke: var(--axis-z); stroke-width: 1.4; }
+.wd-axis .wd-head { fill: var(--axis-z); }
+.wd-sensor { fill: #5C5F65; }
 .wd-text { font-size: 7.5px; fill: var(--text); }
-.wd-sym { font-size: 10px; fill: #18212F; }
-.wd-sym.wd-force { fill: #1F3A5F; }
-.wd-sym.wd-axis { fill: #2B579A; }
+.wd-sym { font-size: 10px; fill: var(--text); }
+.wd-sym.wd-force { fill: var(--primary); }
+.wd-sym.wd-axis { fill: var(--axis-z); }
 
 .wd-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; height: 100%; min-height: 0; }
 .wd-one { display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
 .wd-one .wd-box { flex: 1; }
-.wd-one.is-off { opacity: .55; }
+.wd-one.is-off { opacity: .7; }
 .wd-caption { flex: none; text-align: center; font-size: var(--fs-small); color: var(--text-2); }
 .wd-caption b { color: var(--text); font-weight: var(--fw-semibold); }
 .wd-slide { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; }
@@ -74,7 +75,7 @@ dl.notes.is-wide > div { display: grid; grid-template-columns: 4.6em minmax(0, 1
 .stage.is-run .stage-count { text-align: left; }
 .stage-value { font-variant-numeric: tabular-nums; margin-right: 10px; color: var(--text); }
 .push-far { display: flex; align-items: baseline; gap: 10px; }
-.push-far b { font-size: 25px; font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.push-far b { font-size: var(--fs-key); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
 .dock-split.is-check { grid-template-columns: minmax(0, 11fr) minmax(max-content, 7fr); }
 
 /* ============================================================ comparison */
@@ -90,7 +91,6 @@ dl.notes.is-wide > div { display: grid; grid-template-columns: 4.6em minmax(0, 1
   .pick-row { grid-template-columns: 78px minmax(0, 1fr); }
   .given-list { gap: 4px 12px; }
   .formulas.is-push { gap: 8px 22px; }
-  .push-far b { font-size: 20px; }
   .vp-speed { width: 140px; bottom: 8px; }
 }
 

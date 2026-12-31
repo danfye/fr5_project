@@ -202,6 +202,36 @@ class DeskHoldButtonTest(unittest.TestCase):
         page.click(".step[data-key='condition'] button")
         page.wait("window.fr5desk.snapshot.current_step === 'condition'")
 
+    def test_the_joint_angles_on_the_stage_follow_the_arm(self):
+        from fr5lab.model import JOINT_LIMITS_DEG
+
+        harness, page = self.harness, self.page
+        harness.walk("theory")
+        harness.post("/api/e2/theory")
+        page.load(harness.page_url)
+        page.wait("!!document.querySelector('.tl-range')")
+        angles = ("[...document.querySelectorAll('.vj-value')].map((e) => Number(e.textContent.replace('−', '-').replace('°', '')))")
+        slide = ("(() => {{ const r = document.querySelector('.tl-range'); r.value = {};"
+                 " r.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
+        condition = harness.get("/api/state")["condition"]
+        for place, wanted in (("0", condition["start_deg"]), ("r.max", condition["end_deg"])):
+            page.js(slide.format(place))
+            for value, angle in zip(page.json(angles), wanted):
+                self.assertAlmostEqual(value, angle, delta=0.051)
+        # The bars run from limit to limit of the joint.
+        bars = page.json("[...document.querySelectorAll('.vj-at')].map((e) => parseFloat(e.style.left))")
+        for bar, angle, (low, high) in zip(bars, condition["end_deg"], JOINT_LIMITS_DEG):
+            self.assertAlmostEqual(bar, 100 * (angle - low) / (high - low), delta=0.06)
+        # They stay clear of the emblem and the time slider, and leave a stage that is too low for them.
+        shown = "getComputedStyle(document.querySelector('.vp-joints')).visibility"
+        self.assertEqual(page.js(shown), "visible")
+        edges = page.json("['.vp-emblem', '.vp-joints', '.vp-foot'].map((s) => { const r = document.querySelector(s)"
+                          ".getBoundingClientRect(); return [r.top, r.bottom]; })")
+        self.assertLessEqual(edges[0][1], edges[1][0])
+        self.assertLessEqual(edges[1][1], edges[2][0])
+        page.drag(".divider-split", 0, -300)
+        page.wait(f"{shown} === 'hidden'", 3)
+
     def test_the_data_list_gives_the_values_of_the_curve_and_sets_the_time(self):
         harness, page = self.harness, self.page
         harness.walk("theory")

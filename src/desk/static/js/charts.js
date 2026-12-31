@@ -1,7 +1,7 @@
 // uPlot wrappers with the encoding of fr5lab.plotting (the group's paper style):
-// theory black dashed; simulation #0072B2 solid with filled circles; measured #D55E00 dashed
-// with open squares; raw measured pale; thresholds black (measured long-dash, simulation
-// dotted); error panels on a log axis.
+// theory dashed; simulation solid with filled circles; measured dashed with open squares; raw
+// measured pale; thresholds in the colour of the theory (measured long-dash, simulation dotted);
+// error panels on a log axis. The colours are those of the paper style made light for the dark ground (theme.js).
 
 import uPlot from "uplot";
 import { CHART } from "./theme.js";
@@ -419,7 +419,7 @@ function drawOverlay(u, handle, thresholds) {
   const ctx = u.ctx;
   const { left, top, width, height } = u.bbox;
   ctx.save();
-  // Threshold lines (black): measured long-dash, simulation dotted.
+  // Threshold lines: measured long-dash, simulation dotted.
   for (const t of thresholds) {
     const y = Math.round(u.valToPos(t.value, "y", true)) + 0.5;
     if (y < top || y > top + height) continue;

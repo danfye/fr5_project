@@ -49,7 +49,7 @@ PRESS_ESTOP = "如果机械臂还在运动，请立即按下急停按钮"
 NOT_AT_REST = "还没有确认机械臂已经停下，请立即按下急停按钮。"
 STOP_SENT = "已发出停止指令，请查看现场确认"
 ICON = config.STATIC_DIR / "assets" / "icon-256.png"
-BOOT_GROUND, BOOT_TEXT = "#F4F5F7", "#4C5563"      # before the page is there: --bg-app, --text-2 of tokens.css
+BOOT_GROUND, BOOT_TEXT = "#0F1011", "#B6B8BC"      # before the page is there: --bg-app, --text-2 of tokens.css
 MIN_SIZE = (1366, 768)
 # The window the page is laid out for. A larger one shows the page enlarged: a 4K screen without system
 # scaling (sjtu01) would otherwise give text of half the size and empty panes.
@@ -179,7 +179,7 @@ class Window(QMainWindow):
 
     @staticmethod
     def _boot_html(text: str, error: bool = False) -> str:
-        colour = "#C62828" if error else BOOT_TEXT     # --danger of tokens.css
+        colour = "#FF918A" if error else BOOT_TEXT     # --danger-text of tokens.css
         return (f"<html><body style='margin:0;display:flex;align-items:center;justify-content:center;height:100vh;"
                 f"background:{BOOT_GROUND};font-family:\"Noto Sans CJK SC\",sans-serif;color:{colour};font-size:16px'>"
                 f"<div>{config.APP_NAME}<br><br>{text}</div></body></html>")

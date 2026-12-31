@@ -1,5 +1,5 @@
 // The dividers of the frame: centre | step panel, and the 3D view above the curves.
-// Dragging one changes the CSS variable its panes are laid out with; the backend keeps the sizes for
+// They are the gaps between the consoles. Dragging one changes the CSS variable its panes are laid out with; the backend keeps the sizes for
 // the next start. A double click takes the standard size back (the value in tokens.css).
 
 import * as link from "./link.js";
@@ -36,7 +36,8 @@ export class Layout {
         style.removeProperty(css);
         continue;
       }
-      const room = key === "split" ? max : Math.min(max, window.innerWidth - CENTER_MIN);
+      const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gap"));
+      const room = key === "split" ? max : Math.min(max, window.innerWidth - CENTER_MIN - 2 * gap);
       style.setProperty(css, `${Math.round(Math.max(min, Math.min(room, size)) * 10) / 10}${unit}`);
     }
   }

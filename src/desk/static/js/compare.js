@@ -1,5 +1,5 @@
 // Step 三方对照 (spec §7): simulation and measurement are compared with the theory. One physical quantity per tab:
-// the values with their data list above, the errors (log axis, black limit lines) with theirs below; the largest
+// the values with their data list above, the errors (log axis, dashed limit lines) with theirs below; the largest
 // errors are at the side, with what the report has to say about them.
 
 import { h, clear, Region, banner, segmented, tabs, table, measure, limit, num, section, toast, SOURCES } from "./ui.js";
