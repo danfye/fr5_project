@@ -4,10 +4,10 @@
 import uPlot from "uplot";
 import {
   h, icon, clear, Region, button, busy, banner, chip, parseNumber, segmented, table,
-  num, vec, section, progressBar, mathText, tex, measure, limit, JOINTS, toast, isUserStop, SOURCES,
+  num, vec, section, progressBar, mathText, tex, measureNum, limit, JOINTS, toast, isUserStop, SOURCES,
 } from "./ui.js";
 import { lineChart, listedChart, jointColor } from "./charts.js";
-import { StepView, PrepareBase, Dock, Timeline, verdict } from "./step_view.js";
+import { StepView, PrepareBase, Dock, Timeline, figures } from "./step_view.js";
 import { AnswerSheet } from "./answers.js";
 import { realReady, readinessBlock, readinessKey } from "./arm.js";
 import { HoldButton } from "./hold.js";
@@ -19,6 +19,9 @@ const QUANTITIES = [
   { key: "velocity", tab: "速度", digits: DIGITS.velocity },
   { key: "acceleration", tab: "加速度", digits: DIGITS.acceleration },
 ];
+
+/** A quantity and its symbol. */
+const named = (name, symbol) => h("span", name, " ", tex(symbol));
 
 function presetFor(snap, key) {
   return (snap.presets || []).find((p) => p.key === key) || (snap.presets || [])[0];
@@ -570,25 +573,30 @@ class TheoryView extends StepView {
   }
 
   renderBody(node) {
-    if (this.snap.theory?.done) node.append(section(null, {}, this.readout));
+    const { theory } = this.snap;
+    if (!theory?.done) return;
+    const p = theory.peaks || {};
+    node.append(section("J4 的最大值", {}, figures([
+      { name: named("位移", "|\\Delta\\vec r|"), value: num(p.position_mm, DIGITS.position), unit: "mm" },
+      { name: named("速度", "|\\vec v|"), value: num(p.speed_mm_s, DIGITS.velocity), unit: "mm/s" },
+      { name: named("加速度", "|\\vec a|"), value: num(p.accel_mm_s2, DIGITS.acceleration), unit: "mm/s²" },
+    ])), section(null, {}, this.readout));
   }
 
-  /** J4 at the time of the slider next to the peak of the whole motion. */
+  /** J4 at the time of the slider. */
   updateReadout(t) {
     const s = this.series;
     clear(this.readout);
     if (!s) return;
     const i = nearestIndex(s.time_s, t);
     const c = s.curves || {};
-    const p = this.snap.theory?.peaks || {};
-    const row = (name, symbol, unit, now, peak) => [h("span", name, " ", tex(symbol)), now, peak, unit];
     const rows = [
-      row("位移", "|\\Delta\\vec r|", "mm", num(c.position?.theory?.[i], DIGITS.position), num(p.position_mm, DIGITS.position)),
-      row("速度", "|\\vec v|", "mm/s", num(c.velocity?.theory?.[i], DIGITS.velocity), num(p.speed_mm_s, DIGITS.velocity)),
-      row("加速度", "|\\vec a|", "mm/s²", num(c.acceleration?.theory?.[i], DIGITS.acceleration), num(p.accel_mm_s2, DIGITS.acceleration)),
-      ...movingJoints(this.snap).map((j) => row("转角", `q_${j + 1}`, "°", num(s.q_deg?.[i]?.[j], DIGITS.angle), "")),
+      [named("位移", "|\\Delta\\vec r|"), num(c.position?.theory?.[i], DIGITS.position), "mm"],
+      [named("速度", "|\\vec v|"), num(c.velocity?.theory?.[i], DIGITS.velocity), "mm/s"],
+      [named("加速度", "|\\vec a|"), num(c.acceleration?.theory?.[i], DIGITS.acceleration), "mm/s²"],
+      ...movingJoints(this.snap).map((j) => [named("转角", `q_${j + 1}`), num(s.q_deg?.[i]?.[j], DIGITS.angle), "°"]),
     ];
-    this.readout.append(table(["J4", { label: `${num(s.time_s[i], 3)} s 时`, num: true }, { label: "最大值", num: true }, "单位"], rows, { cls: "dtable-values" }));
+    this.readout.append(table(["J4", { label: `${num(s.time_s[i], 3)} s 时`, num: true }, "单位"], rows, { cls: "dtable-values" }));
   }
 
   renderDock(key, body) {
@@ -713,8 +721,9 @@ class SimulationView extends StepView {
     const judgements = sim.judgements || [];
     if (judgements.length) {
       node.append(section("与理论计算值的最大误差", {},
-        table(["J4", { label: "误差", num: true }, { label: "允许", num: true }, ""],
-          judgements.map((j) => [String(j.label).replace("仿真", ""), measure(j.value, j.unit), limit(j.threshold, j.unit), verdict(j.passed)])),
+        figures(judgements.map((j) => ({
+          name: `J4 ${String(j.label).replace("仿真", "")}`, value: measureNum(j.value, j.unit), unit: j.unit, note: `允许 ${limit(j.threshold, j.unit)}`, passed: j.passed,
+        }))),
         h("p.note", "误差以理论计算值的最大值的百分比表示。")));
     }
     if (sim.collision && !sim.collision.ok) node.append(section(null, {}, banner("warn", "机械臂会发生碰撞", sim.collision.message)));

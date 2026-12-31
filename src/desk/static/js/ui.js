@@ -88,6 +88,9 @@ const ICONS = {
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   redo: '<path d="M19 12a7 7 0 1 1-2.2-5.1"/><path d="M19.5 3.5V8H15"/>',
   cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/>',
+  restart: '<path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4 3.5V8h4.5"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2.9-1.2 1.8"/><path d="M12 16.7h.01"/>',
+  download: '<path d="M12 4v11"/><path d="M7.5 11L12 15.5l4.5-4.5"/><path d="M5 19.5h14"/>',
   dot: '<circle cx="12" cy="12" r="4" fill="currentColor"/>',
 };
 
@@ -107,7 +110,7 @@ export function icon(name, size = 16, cls = "") {
   return svg;
 }
 
-/** The product mark: navy tile with a minimal arm wireframe and an axes triad. */
+/** The product mark: a tile with a minimal arm wireframe and an axes triad. */
 export function mark(size = 28) {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 64 64");

@@ -1,42 +1,50 @@
-/* Design tokens of the FR5 desktop software (light engineering look).
+/* Design tokens of the FR5 desktop software, look 2: white cards on a cool light ground, one petrol accent.
    Red (--danger*) is reserved for safety signals: fault, e-stop, stop events, status level "error". */
 :root {
-  /* Surfaces: white panes on one light grey, separated by hairlines */
-  --bg-app: #F4F5F7;
+  /* Surfaces: the ground, the cards on it, and two steps for what lies inside a card */
+  --bg-app: #EDF1F3;
   --surface: #FFFFFF;
-  --surface-2: #F6F7F9;
-  --surface-3: #ECEEF2;
-  --border: #D9DDE3;
-  --border-strong: #B9C0CA;
-  --divider: #E7E9ED;
+  --surface-2: #F5F8F9;
+  --surface-3: #E8EDEF;
+  --border: #D7DEE2;
+  --border-strong: #A9B5BC;
+  --divider: #E6EBED;
 
   /* Text */
-  --text: #1C222B;
-  --text-2: #4C5563;
-  --text-3: #6B7482;
+  --text: #18222A;
+  --text-2: #46535C;
+  --text-3: #5B6871;
 
-  /* Primary blue, and the light orange that marks the step the student is at */
-  --primary: #2B579A;
-  --primary-hover: #3767AF;
-  --primary-pressed: #224881;
-  --primary-weak: #E8EEF7;
-  --focus: #3D6FA8;
-  --here: #FFD795;
-  --here-text: #1B3B6E;
+  /* The accent: what is chosen, where the student is, what to press next */
+  --primary: #0E6475;
+  --primary-hover: #14788C;
+  --primary-pressed: #0A4D5A;
+  --primary-weak: #E2EFF1;
+  --primary-line: #9CC3CB;
+  --focus: #14788C;
 
   /* Semantic */
-  --success: #2B7553;
-  --warning: #96590A;
-  --warning-weak: #FCF4E3;
-  --warning-line: #E9CF9C;
+  --success: #2C7A2F;
+  --warning: #935708;
+  --warning-weak: #FBF2DF;
+  --warning-line: #E6CC98;
   --danger: #C62828;
   --danger-weak: #FCECEC;
   --danger-line: #EFBDBD;
-  /* Disabled controls: dark grey on light grey, 4.9:1. */
-  --disabled-bg: #ECEEF2;
-  --disabled-text: #5E6775;
-  --motion: #0A74B5;
-  --motion-2: #08639B;
+  --disabled-bg: #E8EDEF;
+  --disabled-text: #5B6871;
+  /* The arm is moving: a blue of its own, not the accent. */
+  --motion: #0B5FC0;
+  --motion-2: #094E9E;
+
+  /* The three results, as theme.js paints them */
+  --theory: #18222A;
+  --simulation: #0072B2;
+  --measured: #D55E00;
+  --axis-x: #A8362E;
+  --axis-y: #24734A;
+  --axis-z: #2856A0;
+  --resultant: #7A1FA2;
 
   /* Type */
   --font: "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -47,23 +55,30 @@
   --fs-h3: 17px;
   --fs-h2: 19px;
   --fs-h1: 22px;
+  --fs-fig: 30px;                   /* the readings on the figure cards */
   --lh: 1.6;
   --fw-medium: 500;
   --fw-semibold: 600;
 
   /* Space */
-  --pad: 24px;
+  --gap: 12px;                      /* between the cards and around them */
+  --pad: 20px;                      /* inside a card */
   --pad-pane: 20px;
 
-  /* Shape */
-  --r: 4px;
-  --shadow-pop: 0 6px 24px rgba(20, 28, 40, .16);
+  /* Shape: a card, what lies in it, what lies in that */
+  --r-card: 12px;
+  --r: 8px;
+  --r-in: 6px;
+  --shadow-card: 0 1px 3px rgba(20, 40, 50, .08);
+  --shadow-pop: 0 8px 28px rgba(20, 40, 50, .18);
 
   /* Frame, laid out for 1760 × 990; the window enlarges the page beyond that (shell.py, page_zoom).
      The dividers change two of the sizes (layout.js): the width of the step panel and the height of the 3D view. */
+  --w-rail: 216px;
   --w-panel: 440px;
   --split: 56%;
-  --h-header: 58px;
+  --h-step: 44px;
+  --h-node: 26px;
   --h-status: 40px;
   --h-control: 36px;
   --h-row: 37px;
@@ -72,6 +87,7 @@
   --ease: cubic-bezier(.2, .7, .2, 1);
   --t-fast: 120ms;
   --t-med: 200ms;
+  --t-rail: 360ms;
 }
 
 /* 1366 × 768 and other short or narrow windows. */
@@ -83,11 +99,15 @@
     --fs-h3: 15px;
     --fs-h2: 16px;
     --fs-h1: 18px;
-    --pad: 16px;
+    --fs-fig: 28px;
+    --gap: 8px;
+    --pad: 14px;
     --pad-pane: 14px;
-    --h-header: 48px;
-    --h-status: 32px;
+    --w-rail: 136px;
     --w-panel: 360px;
+    --h-step: 40px;
+    --h-node: 22px;
+    --h-status: 32px;
     --h-control: 32px;
     --h-row: 30px;
     --h-tabs: 38px;

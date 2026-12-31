@@ -1,4 +1,4 @@
-// Application shell: header with the choice of the experiment, its steps and the help menu, arm status bar,
+// Application shell: the rail with the choice of the experiment, its steps and the help menu, arm status bar,
 // 3D view, step routing, the dialogs, session log, WS wiring, test hooks.
 
 import * as link from "./link.js";
@@ -49,7 +49,6 @@ class App {
       panel: $("panel"), boot: $("boot"),
     };
     this.dom.mnav = h("nav.mnav", { "aria-label": "维护页面" });
-    this.dom.workspace.insertBefore(this.dom.mnav, this.dom.center);
     this.snapshot = null;
     this.view = null;
     this.viewKey = null;
@@ -59,7 +58,7 @@ class App {
     this.live = { t: [], speed: [], q: [], j4: [] };
     this.seriesCache = new Map();
     this.handcalcInputs = {};       // per session and condition
-    this.menuOpen = null;           // "experiment" or "help"
+    this.helpOpen = false;
     this.resumeClosed = false;
 
     this.statusbar = new StatusBar(this.dom.status);
@@ -71,16 +70,17 @@ class App {
     this.scene = new Scene3D(this.dom.viewport);
     this.dividers = new Layout(this.dom.workspace, this.dom.center);
     hooks.webgl = this.scene.webgl;
+    this.dom.exp = h("div.hdr-exp", { role: "group", "aria-label": "选择实验" });
     this.dom.menus = h("div.hdr-menus");
     this.dom.hdr.append(
-      h("div.hdr-brand", mark(34), h("div.hdr-names", h("div.hdr-name", "机械臂理论力学实验平台"), this.dom.exp = h("div.hdr-exp"))),
-      this.dom.steps, h("div.hdr-spacer"), this.dom.demo = h("span.link-flag", { hidden: true }, "演示数据"), this.statusbar.flag, this.dom.menus);
+      h("div.hdr-brand", mark(36), h("div.hdr-name", "机械臂理论力学", h("wbr"), "实验平台")), this.dom.exp, this.dom.steps, this.dom.mnav,
+      h("div.hdr-foot", this.dom.demo = h("span.link-flag", { hidden: true }, "演示数据"), this.statusbar.flag, this.dom.menus));
     this.renderHeader();
     document.addEventListener("click", (e) => {
-      if (!e.target.closest(".menu-wrap")) this.closeMenu();
+      if (!e.target.closest(".menu-wrap")) this.openHelp(false);
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") this.closeMenu();
+      if (e.key === "Escape") this.openHelp(false);
     });
     document.addEventListener("visibilitychange", () => this.reportStopCall());
   }
@@ -122,7 +122,7 @@ class App {
         this.revisionFloor = null;
         this.stopCall = null;       // and it does not know what this page shows
       },
-      // The link comes back as a viewer: `control` renders the page read-only, the header says why.
+      // The link comes back as a viewer: `control` renders the page read-only, the rail says why.
       rejected: () => (this.readOnly = true),
       close: ({ rejected }) => {
         this.statusbar.setLink({ connected: false, control: false, rejected });
@@ -409,23 +409,26 @@ class App {
     return this.seriesCache.get(key);
   }
 
-  // ------------------------------------------------------------------ header
+  // ------------------------------------------------------------------ rail
+  /** The three experiments, 「重新开始」 and the help menu; the steps between them have their own class. */
   renderHeader() {
     const snap = this.snapshot;
     clear(this.dom.exp);
     clear(this.dom.menus);
     const locked = this.moving || this.readOnly || !!snap?.maintenance;
     if (snap) {
-      this.dom.exp.append(this.menu("experiment", this.experimentName(snap.experiment), snap.app.experiments.map(({ key }) => ({
-        label: this.experimentName(key),
-        note: key === snap.experiment ? "当前" : snap.begun.includes(key) ? "已开始" : "",
-        action: () => key !== snap.experiment && this.post("/api/experiment", { experiment: key }).catch((e) => toast("warn", e.message)),
-      })), { disabled: locked, title: "点击切换实验" }));
-      this.dom.menus.append(h("button.menu-btn.is-framed", {
+      this.dom.exp.append(...snap.app.experiments.map(({ key }) => {
+        const chosen = key === snap.experiment;
+        return h("button.exp-item", {
+          type: "button", disabled: locked, class: chosen ? "is-on" : "", "aria-pressed": String(chosen), title: chosen ? undefined : "点击切换实验",
+          on: { click: () => chosen || this.post("/api/experiment", { experiment: key }).catch((e) => toast("warn", e.message)) },
+        }, h("span", this.experimentName(key)), h("span.exp-note", chosen ? "当前" : snap.begun.includes(key) ? "已开始" : ""));
+      }));
+      this.dom.menus.append(h("button.menu-btn", {
         type: "button", disabled: locked || !(snap.begun.length || snap.students.length), on: { click: () => this.startOver() },
-      }, "重新开始"));
+      }, icon("restart", 18), h("span", "重新开始")));
     }
-    this.dom.menus.append(this.menu("help", "帮助", [
+    this.dom.menus.append(this.helpMenu([
       { label: "安全须知", action: () => this.safetyDialog() },
       { label: "运行日志", action: () => this.logDialog() },
       { label: "教师维护", action: () => this.enterMaintenance(), disabled: locked },
@@ -433,33 +436,27 @@ class App {
     ]));
   }
 
-  /** A button of the header with its menu; one menu is open at a time. */
-  menu(key, label, items, { disabled = false, title } = {}) {
-    const open = this.menuOpen === key && !disabled;
+  helpMenu(items) {
+    const open = this.helpOpen;
     return h("div.menu-wrap",
       h("button.menu-btn", {
-        type: "button", "aria-haspopup": "menu", "aria-expanded": String(open), class: open ? "is-open" : "", disabled, title,
-        on: {
-          click: () => {
-            this.menuOpen = open ? null : key;
-            this.renderHeader();
-          },
-        },
-      }, h("span", label), icon("chevronDown", 14)),
+        type: "button", "aria-haspopup": "menu", "aria-expanded": String(open), class: open ? "is-open" : "",
+        on: { click: () => this.openHelp(!open) },
+      }, icon("help", 18), h("span", "帮助")),
       open ? h("div.menu-pop", { role: "menu" }, items.map((item) => h("button.menu-item", {
         type: "button", role: "menuitem", disabled: !!item.disabled,
         on: {
           click: () => {
-            this.closeMenu();
+            this.openHelp(false);
             item.action();
           },
         },
-      }, h("span", item.label), item.note ? h("span.menu-note", item.note) : null))) : null);
+      }, item.label))) : null);
   }
 
-  closeMenu() {
-    if (!this.menuOpen) return;
-    this.menuOpen = null;
+  openHelp(open) {
+    if (open === this.helpOpen) return;
+    this.helpOpen = open;
     this.renderHeader();
   }
 
@@ -481,7 +478,7 @@ class App {
         exit.disabled = false;
       }
     });
-    bar.append(h("div.maint-inner", h("strong", this.snapshot.lift_only ? "抬出推板" : "教师维护"), h("span.hdr-spacer"), exit));
+    bar.append(h("div.maint-inner", h("strong", this.snapshot.lift_only ? "抬出推板" : "教师维护"), exit));
   }
 
   /** What the software was closed in the middle of, until something new is begun or the bar is closed. */

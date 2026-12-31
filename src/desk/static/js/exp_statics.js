@@ -3,10 +3,10 @@
 
 import {
   h, clear, Region, button, busy, banner, segmented, tabs, table, num, fixed, section, progressBar,
-  mathText, tex, measure, limit, judged, toast, SOURCES,
+  mathText, tex, measure, measureNum, limit, judged, toast, SOURCES,
 } from "./ui.js";
 import { lineChart } from "./charts.js";
-import { StepView, PrepareBase, Dock, verdict } from "./step_view.js";
+import { StepView, PrepareBase, Dock, figures, verdict } from "./step_view.js";
 import { AnswerSheet } from "./answers.js";
 import { CompareBase } from "./compare.js";
 import { errorBars } from "./bars.js";
@@ -399,7 +399,7 @@ class TheoryView extends CaseStep {
     this.f = this.frame("计算各工况的主矢、主矩和合力作用点，在三维视图中检查方向。");
     this.body = new Region(h("div"));
     this.f.body.append(this.body.node);
-    this.watchDock(1100, () => this.dock.refresh());
+    this.watchDock(1040, () => this.dock.refresh());
     this.dock = new Dock(this.app, this.prefix, this.dockItems(), "cases", (key, body) => this.renderDock(key, body));
   }
 
@@ -423,10 +423,11 @@ class TheoryView extends CaseStep {
 
   renderCase(node) {
     const item = this.case;
-    const rows = COMPONENTS.map(([symbol, unit, digits], i) => [tex(symbol), fixed(item.wrench[i], digits), unit]);
-    rows.push([tex("x_C"), fixed(item.point?.[0], 1), "mm"], [tex("y_C"), fixed(item.point?.[1], 1), "mm"]);
     node.append(section(null, {}, this.picker(), h("p.preset-sum", loadsText(item.loads))),
-      section(item.title, {}, table(["", { label: SOURCES.theory, num: true }, "单位"], rows, { cls: "dtable-values" })));
+      section(SOURCES.theory, {}, figures([
+        ...COMPONENTS.map(([symbol, unit, digits], i) => ({ name: tex(symbol), value: fixed(item.wrench[i], digits), unit })),
+        ...["x_C", "y_C"].map((symbol, i) => ({ name: tex(symbol), value: fixed(item.point?.[i], 1), unit: "mm" })),
+      ])));
   }
 
   renderDock(key, body) {
@@ -499,8 +500,10 @@ class SimulationView extends CaseStep {
     node.append(section(null, {}, this.picker(), h("p.preset-sum", loadsText(item.loads))),
       section(item.title, {}, table(["", { label: SOURCES.theory, num: true }, { label: SOURCES.simulation, num: true }, "单位"],
         COMPONENTS.map(([symbol, unit, digits], i) => [tex(symbol), fixed(item.wrench[i], digits), fixed(got[i], digits), unit]), { cls: "dtable-values" })),
-      section("与理论计算值的最大误差", {}, table(["工况", { label: "误差", num: true }, { label: "允许", num: true }, ""],
-        this.cases.map(({ key, title }) => [title, ...((j) => [measure(j.value, j.unit), limit(j.threshold, j.unit), verdict(j.passed)])(sim.cases[key].judgement)]))));
+      section("与理论计算值的最大误差", {}, figures(this.cases.map(({ key, title }) => {
+        const { value, unit, threshold, passed } = sim.cases[key].judgement;
+        return { name: short(title), value: measureNum(value, unit), unit, note: `允许 ${limit(threshold, unit)}`, passed };
+      }))));
   }
 
   renderChart(key, body) {

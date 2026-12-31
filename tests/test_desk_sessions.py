@@ -484,13 +484,12 @@ class HeadOfTheWindowTest(VisitCase):
                          [0, True])
 
         harness.post("/api/e1/quiz", {"answers": QUIZZES["e1"]})
-        self.menu("实验一", "实验二")
+        self.press(".exp-item", "实验二")
         page.wait("window.fr5desk.snapshot.experiment === 'e2'")
         harness.post("/api/e2/quiz", {"answers": QUIZZES["e2"]})
         page.wait("window.fr5desk.snapshot.begun.length === 2")
-        self.press(".menu-btn", "实验二")
-        self.assertEqual(self.labels(".menu-item"), ["实验一　静力学已开始", "实验二　运动学当前", "实验三　动力学"])
-        self.press(".menu-item", "实验一")
+        self.assertEqual(self.labels(".exp-item"), ["实验一　静力学已开始", "实验二　运动学当前", "实验三　动力学"])
+        self.press(".exp-item", "实验一")
         page.wait("window.fr5desk.snapshot.experiment === 'e1' && !!document.querySelector('.option.is-right')")
         self.press(".menu-btn", "重新开始")
         self.assertEqual(self.labels(".modal-actions .btn"), ["取消", "重做实验一", "换一组"])
@@ -505,7 +504,7 @@ class HeadOfTheWindowTest(VisitCase):
         self.assertIn("（实验一、实验二，", page.js("document.querySelector('#resume-bar').textContent"))
         page.js("document.querySelector('#resume-bar .icon-btn').click()")
         self.assertTrue(page.json("document.querySelector('#resume-bar').hidden"))
-        self.menu("实验一", "实验三")
+        self.press(".exp-item", "实验三")
         page.wait("window.fr5desk.snapshot.experiment === 'e3'")
         self.assertTrue(page.json("document.querySelector('#resume-bar').hidden"))      # it was closed
         page.load(harness.page_url + "&again")
@@ -529,7 +528,7 @@ class HeadOfTheWindowTest(VisitCase):
         page.js(fill.format(json.dumps(SECRET)))
         self.press(".modal-actions .btn", "进入")
         page.wait("window.fr5desk.snapshot.maintenance && document.querySelector('.mpage')?.textContent.includes('教师密码')")
-        self.assertTrue(page.json("document.querySelector('.hdr-exp .menu-btn').disabled"))
+        self.assertEqual(page.json("[...document.querySelectorAll('.exp-item')].map((b) => b.disabled)"), [True] * 3)
         page.errors.clear()         # the browser reports the refused request
 
 

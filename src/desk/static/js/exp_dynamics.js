@@ -6,7 +6,7 @@ import {
 } from "./ui.js";
 import { CHART } from "./theme.js";
 import { lineChart, dataList, destroyCharts } from "./charts.js";
-import { StepView, PrepareBase, Dock, Timeline, verdict } from "./step_view.js";
+import { StepView, PrepareBase, Dock, Timeline, figures, verdict } from "./step_view.js";
 import { AnswerSheet } from "./answers.js";
 import { CompareBase } from "./compare.js";
 import { groupBars } from "./bars.js";
@@ -432,10 +432,11 @@ class TheoryView extends PushStep {
     const { label } = FACTORS.find((item) => item.value === this.snap.condition.factor);
     const more = Math.abs(ratio - 1) < 0.005 ? "两个工况的水平阻力相同" : `工况 2 的水平阻力是工况 1 的 ${num(ratio, 2)} 倍`;
     node.append(section(null, {}, this.picker()),
+      section(`${label}的影响`, {}, figures(results.map((result, i) => ({ name: h("span", `工况 ${i + 1} 的 `, tex("H")), value: fixed(result.H, quantity("H").digits), unit: "N" })), 2),
+        h("p", `${more}。`),
+        h("p", `起步时的惯性力不到水平阻力的 ${num(Math.max(0.1, Math.ceil(1000 * Math.max(...results.map((r) => r.inertia / r.H))) / 10), 1)}%，推沙过程可以看作准静态过程。`)),
       section(SOURCES.theory, {}, table(["", { label: "工况 1", num: true }, { label: "工况 2", num: true }], rows, { cls: "dtable-values" }),
-        h("p.note", mathText(`$H$、$V$、$M$ 取推进 ${SHOWN_MM} mm 时的值，$W$ 是推进全程的值。`))),
-      section(`${label}的影响`, {}, h("p", `${more}。`),
-        h("p", `起步时的惯性力不到水平阻力的 ${num(Math.max(0.1, Math.ceil(1000 * Math.max(...results.map((r) => r.inertia / r.H))) / 10), 1)}%，推沙过程可以看作准静态过程。`)));
+        h("p.note", mathText(`$H$、$V$、$M$ 取推进 ${SHOWN_MM} mm 时的值，$W$ 是推进全程的值。`))));
   }
 
   renderDock(key, body) {
@@ -1056,14 +1057,20 @@ class CompareView extends CompareBase {
     const found = cmp.cases[this.chosen === "class" ? 0 : this.chosen];
     const index = cmp.cases.indexOf(found) + 1;
     const measured = (row, digits) => h("span", fixed(row.measured, digits), h("span.spread", `± ${fixed(row.spread, digits)}`));
-    const error = (value, passed) => (value == null ? "—" : h("div.err", { dataset: { state: passed === false ? "over" : "ok" } }, h("span.err-value", value < -100 ? "方向相反" : `${value > 0 ? "+" : ""}${num(value, 0)}%`)));
+    const error = (value) => (value == null ? ["—"] : value < -100 ? ["方向相反"] : [`${value > 0 ? "+" : ""}${num(value, 0)}`, "%"]);
+    const reading = (source, value, more) => ({ name: h("span", `${source}的 `, tex("H")), value: error(value)[0], unit: error(value)[1], ...more });
+    const [resistance, ...others] = found.rows;         // H comes first; it is the only one that is judged
+    const { passed } = resistance;
     node.append(section(`工况 ${index} 的结果`, {}, table(["", { label: "理论计算", num: true }, { label: "仿真计算", num: true }, { label: "实验测量", num: true }],
       found.rows.map((row) => {
         const { digits } = quantity(row.key);
         return [symbolOf(row), fixed(row.theory, digits), fixed(row.simulation, digits), measured(row, digits)];
       }), { cls: "dtable-triple" }), h("p.note", `实验测量值是 3 次的平均值，± 后是最大与最小之差的一半。`)),
-    section("与实验测量值相差", {}, table(["", { label: "理论计算", num: true }, { label: "仿真计算", num: true }, ""], found.rows.map((row) => [
-      h("span", `${row.name} `, tex(row.key)), error(row.theory_error), error(row.simulation_error, row.passed), verdict(row.passed)]), { cls: "dtable-triple" }),
+    section("与实验测量值相差", {}, figures([
+      reading("理论计算", resistance.theory_error),
+      reading("仿真计算", resistance.simulation_error, passed == null ? {} : { passed, note: `允许 ${limit(cmp.limits.simulation, "%")}` }),
+    ], 2), table(["", { label: "理论计算", num: true }, { label: "仿真计算", num: true }],
+      others.map((row) => [h("span", `${row.name} `, tex(row.key)), error(row.theory_error).join(""), error(row.simulation_error).join("")]), { cls: "dtable-triple" }),
     h("p.note", `仿真的水平阻力允许相差 ${cmp.limits.simulation}%。理论只要求量级一致，${found.same_order ? "这一工况符合" : "这一工况相差较大，请分析原因"}。`),
     cmp.notes.map((text) => h("p.note", text))));
   }

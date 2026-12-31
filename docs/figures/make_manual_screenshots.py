@@ -221,8 +221,7 @@ def kinematics(camera: Camera, work: Path) -> None:
         harness.walk("prepare", preset="A", students=("2026101", "2026102"))
         open_step(page, harness, "prepare")
         camera.shot("e2_window")
-        page.click(".hdr-exp .menu-btn")
-        camera.shot("e2_switch", ".hdr-exp", ".hdr-exp .menu-pop")
+        camera.shot("e2_switch", ".hdr-exp")
         page.unload()
 
         harness.walk_on("condition")

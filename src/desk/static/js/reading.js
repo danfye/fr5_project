@@ -5,6 +5,7 @@
 import { h, clear, Region, button, busy, fixed, progressBar, tex } from "./ui.js";
 import { HoldButton } from "./hold.js";
 import { realReady } from "./arm.js";
+import { figures } from "./step_view.js";
 
 const SLOW = { swinging: "砝码摆动较久时，用手轻轻扶稳再松开。", moving: "机械臂应当停着不动，请告诉老师。" };
 
@@ -16,13 +17,14 @@ export class LiveLoad {
     this.values = {};
     const cell = (index) => {
       const [symbol, unit, digits] = CHANNELS[index];
-      const value = h("span.live-value", "—");
+      const value = h("span", "—");
       this.values[index] = { value, digits };
-      return h("div.live-cell", h("span.live-name", tex(symbol)), value, h("span.live-unit", unit));
+      return { name: tex(symbol), value, unit };
     };
+    const small = ({ name, value, unit }) => h("div.live-cell", name, value, h("span.live-unit", unit));
     this.note = h("p.note", { hidden: true }, note);
     this.node = h("div.live",
-      h("div.live-main", main.map(cell)), h("div.live-rest", CHANNELS.map((_, i) => i).filter((i) => !main.includes(i)).map(cell)), this.note);
+      figures(main.map(cell)), h("div.live-rest", CHANNELS.map((_, i) => i).filter((i) => !main.includes(i)).map(cell).map(small)), this.note);
   }
 
   show(sensor) {

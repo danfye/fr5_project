@@ -39,7 +39,7 @@ export class ReportView extends StepView {
 
   renderFiles(node, report) {
     const row = (name, what, href) => h(href ? "a.file-row" : "div.file-row", href ? { href, download: "" } : {},
-      h("span", h("span.file-name", name), h("span.file-what", what)), href ? icon("chevronRight", 14) : null);
+      h("span", h("span.file-name", name), h("span.file-what", what)), href ? icon("download", 18) : null);
     const files = report?.files;
     if (!files?.zip) {
       node.append(section("导出的内容", {}, h("div.file-list",
@@ -51,6 +51,6 @@ export class ReportView extends StepView {
       done: row("结果汇总", "PDF 文件", files.pdf) }[report.pdf] || row("结果汇总", "网页文件", files.html);
     node.append(section("保存到 U 盘", {}, h("div.file-list",
       row("全部数据", "压缩包，包括数据表、曲线图和结果汇总", files.zip), row("数据表", "Excel 文件", files.xlsx), page),
-    h("p.note", "换一组做实验时，请点右上角的「重新开始」。")));
+    h("p.note", "换一组做实验时，请点左下角的「重新开始」。")));
   }
 }

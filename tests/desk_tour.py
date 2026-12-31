@@ -59,9 +59,9 @@ class Tour:
             page.wait("window.fr5desk.snapshot.experiment === 'e2' && window.fr5desk.snapshot.current_step === 'real'")
             pump(1.0)
         if self.wants("x.menu"):
-            page.js("document.querySelector('.hdr-exp .menu-btn').click()")
+            page.js("document.querySelector('.menu-wrap .menu-btn').click()")
             self.shot("x.menu")
-            page.js("document.querySelector('.hdr-exp .menu-btn').click()")
+            page.js("document.querySelector('.menu-wrap .menu-btn').click()")
         if self.wants("x.dialog"):
             page.js("[...document.querySelectorAll('.hdr-menus .menu-btn')].find((b) => b.textContent.includes('重新开始')).click()")
             pump(0.4)

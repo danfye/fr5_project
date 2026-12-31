@@ -5,7 +5,7 @@
 import * as link from "./link.js";
 import { h } from "./ui.js";
 
-const CENTER_MIN = 640;     // the 3D view keeps at least this width
+const CENTER_MIN = 642;     // the 3D view keeps at least 640 px inside the edge of its card
 const DIVIDERS = {
   panel: { css: "--w-panel", unit: "px", min: 340, max: 800, hint: "拖动调整宽度，双击恢复" },
   split: { css: "--split", unit: "%", min: 25, max: 75, hint: "拖动调整高度，双击恢复" },
@@ -36,9 +36,15 @@ export class Layout {
         style.removeProperty(css);
         continue;
       }
-      const room = key === "split" ? max : Math.min(max, window.innerWidth - CENTER_MIN);
+      const room = key === "split" ? max : Math.min(max, this.width() - CENTER_MIN);
       style.setProperty(css, `${Math.round(Math.max(min, Math.min(room, size)) * 10) / 10}${unit}`);
     }
+  }
+
+  /** What the 3D view and the step panel share: the workspace without the gaps around and between them. */
+  width() {
+    const { paddingLeft, paddingRight, columnGap } = getComputedStyle(this.workspace);
+    return this.workspace.clientWidth - [paddingLeft, paddingRight, columnGap].reduce((sum, gap) => sum + parseFloat(gap), 0);
   }
 
   divider(key) {
@@ -50,7 +56,7 @@ export class Layout {
       return ((e.clientY - pane.top) / pane.height) * 100;
     };
     const edge = () => {
-      if (key === "panel") return this.center.nextElementSibling.offsetWidth;
+      if (key === "panel") return this.workspace.querySelector(".panel").offsetWidth;
       return (this.center.firstElementChild.offsetHeight / this.center.offsetHeight) * 100;
     };
     node.addEventListener("pointerdown", (e) => {

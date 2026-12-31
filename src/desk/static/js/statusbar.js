@@ -1,7 +1,7 @@
 // The arm's status bar: live data (20004), arm link, mode, enable, faults and e-stop. It is
 // shown on the real-arm step, and on any step while the arm moves or is armed, or when a
 // fault or the e-stop is reported. `moving` turns the whole bar blue with 「运动中」; level
-// "error" is the only red. The link flag (reconnecting, read-only) lives in the header.
+// "error" is the only red. The link flag (reconnecting, read-only) lives in the rail.
 
 import { h, clear } from "./ui.js";
 

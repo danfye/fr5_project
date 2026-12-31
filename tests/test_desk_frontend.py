@@ -181,7 +181,7 @@ class DeskHoldButtonTest(unittest.TestCase):
         self.assertEqual(page.js("document.querySelector('.hc-input').value"), "12.5")
         self.assertFalse(harness.get("/api/state")["handcalc"]["unlocked"])
 
-    def test_the_steps_in_the_head_show_the_way_and_fit(self):
+    def test_the_steps_in_the_rail_show_the_way_and_fit(self):
         harness, page = self.harness, self.page
         harness.walk("theory")
         for window in ((1366, 768), (3840, 2160)):
@@ -190,11 +190,21 @@ class DeskHoldButtonTest(unittest.TestCase):
             page.wait("!!document.querySelector('.step.is-current')")
             self.assertEqual(page.json("[...document.querySelectorAll('.step')].map((e) => e.dataset.state)"),
                              ["done", "done", "done", "active", "locked", "locked", "locked", "locked"])
-            ends = page.json("[document.querySelector('.step:last-child').getBoundingClientRect().right,"
-                             " document.querySelector('.hdr-menus').getBoundingClientRect().left,"
-                             " document.querySelector('.hdr-menus').getBoundingClientRect().right, window.innerWidth]")
+            ends = page.json("[document.querySelector('.step:last-child').getBoundingClientRect().bottom,"
+                             " document.querySelector('.hdr-menus').getBoundingClientRect().top,"
+                             " document.querySelector('.hdr-menus').getBoundingClientRect().bottom, window.innerHeight]")
             self.assertLess(ends[0], ends[1])
             self.assertLessEqual(ends[2], ends[3])
+            # Every name is read in full, and the rail does not reach into the 3D view.
+            self.assertEqual(page.json("[...document.querySelectorAll('.step-name, .exp-item > span:first-child')]"
+                                       ".filter((e) => e.scrollWidth > e.clientWidth && e.clientWidth || e.getBoundingClientRect().right >"
+                                       " document.querySelector('.hdr').getBoundingClientRect().right).map((e) => e.textContent)"), [])
+            self.assertLess(*page.json("[document.querySelector('.hdr').getBoundingClientRect().right,"
+                                       " document.querySelector('#viewport').getBoundingClientRect().left]"))
+            # The line is solid from the steps that are done to the next one, and from no other.
+            page.wait("getComputedStyle(document.querySelector('.step'), '::after').transform === 'matrix(1, 0, 0, 1, 0, 0)'", 3)
+            self.assertEqual(page.json("[...document.querySelectorAll('.step:not(:last-child)')].map((e) =>"
+                                       " getComputedStyle(e, '::after').transform === 'matrix(1, 0, 0, 1, 0, 0)')"), [True] * 3 + [False] * 4)
         page.click(".step[data-key='report'] button")           # locked: it says why and stays
         state = harness.get("/api/state")
         self.assertEqual(page.js("document.querySelector('.toast').textContent"), state["steps"][-1]["reason"])

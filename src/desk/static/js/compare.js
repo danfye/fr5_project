@@ -2,9 +2,9 @@
 // the values with their data list above, the errors (log axis, black limit lines) with theirs below; the largest
 // errors are at the side, with what the report has to say about them.
 
-import { h, clear, Region, banner, segmented, tabs, table, measure, limit, num, section, toast, SOURCES } from "./ui.js";
+import { h, clear, Region, banner, segmented, tabs, table, measureNum, limit, num, section, toast, SOURCES } from "./ui.js";
 import { lineChart, dataList, destroyCharts } from "./charts.js";
-import { StepView } from "./step_view.js";
+import { StepView, verdict } from "./step_view.js";
 
 const QUANTITIES = [
   { key: "position", tab: "位移", name: "位移 |Δr|", digits: 2 },
@@ -141,8 +141,8 @@ export class CompareView extends CompareBase {
     if (!cmp?.rows?.length) return;
     const cell = (r) => (r
       ? h("div.err", { dataset: { state: r.passed === false ? "over" : "ok" } },
-        h("span.err-value", measure(r.value, r.unit)),
-        h("span.err-limit", r.passed == null ? "不作判定" : `${r.passed ? "允许" : "超过"} ${limit(r.threshold, r.unit)}`))
+        h("span.err-value", measureNum(r.value, r.unit), h("span.fig-unit", r.unit)),
+        verdict(r.passed), h("span.err-limit", r.passed == null ? "不作判定" : `${r.passed ? "允许" : "超过"} ${limit(r.threshold, r.unit)}`))
       : "—");
     const pick = (source, quantity) => cmp.rows.find((r) => r.source === source && String(r.quantity).replace(source, "") === quantity);
     const rows = QUANTITIES.map((q) => [q.tab, cell(pick("仿真", q.tab)), cell(pick("实测", q.tab))]);

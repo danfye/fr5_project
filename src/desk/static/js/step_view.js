@@ -222,6 +222,19 @@ export function verdict(passed) {
 }
 
 /**
+ * Results as large readings: the name, the value with its unit, below it the verdict and the limit.
+ * items: [{name, value, unit, note, passed}], `columns` of them in a row. With three in a row only a percent sign
+ * has room beside the number.
+ */
+export function figures(items, columns = 3) {
+  const beside = (unit) => unit === "%" || columns < 3;
+  return h("div.figs", { style: { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } }, items.map(({ name, value, unit, note, passed }) => h("div.fig",
+    { dataset: { state: passed === false ? "over" : "ok" } }, h("div.fig-name", name),
+    h("div.fig-value", value, beside(unit) ? h("span.fig-unit", unit) : null), beside(unit) ? null : h("div.fig-unit", unit),
+    note ? h("div.fig-note", verdict(passed), note) : null)));
+}
+
+/**
  * Step 1 of an experiment: the text to read and the questions, which are answered once. The experiment
  * adds what the 3D view and the pane below it show: setScene(), dockItems(), renderDock(key, body).
  */
