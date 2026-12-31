@@ -511,6 +511,7 @@ class SimulationView extends PushStep {
     this.loadedFor = this.stateOf(simulation);
     this.series = null;
     this.empty = done ? "正在读取…" : "查看仿真结果后显示曲线";
+    this.dock.refresh();
     const found = await this.latest(done ? Promise.all([this.app.series("simulation"), this.app.series("theory")]) : []);
     if (!found) return;
     [this.series, this.theory] = found;
