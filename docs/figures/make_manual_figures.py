@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from fr5lab.experiments.dynamics import hand, wedge  # noqa: E402
 from fr5lab.experiments.dynamics.presets import CASES  # noqa: E402
-from fr5lab.experiments.kinematics.presets import PRESETS  # noqa: E402
+from fr5lab.experiments.kinematics.presets import START_DEG  # noqa: E402
 from fr5lab.model import forward_kinematics  # noqa: E402
 from fr5lab.plotting import style as curve_style  # noqa: E402
 from fr5lab.rigid_body import point_motion, single_joint_terms  # noqa: E402
@@ -92,9 +92,8 @@ def figure_base_point():
     """J4 moved by J2 and J3 (seen along their axes) and by J1 (seen from above), at real poses."""
     fig, (side, top) = canvas(6.2, 3.0, (1.15, 1))
 
-    # (a) Condition B at 0.68 s, seen along k2 = k3 with the arm to the left as in the software's view.
-    trajectory = PRESETS["B"]
-    motion = cycloidal_trajectory(trajectory.start_deg, trajectory.delta_deg, trajectory.duration_s)
+    # (a) J2 −15° and J3 +10° in 2 s, at 0.68 s, seen along k2 = k3 with the arm to the left as in the software's view.
+    motion = cycloidal_trajectory(START_DEG, [0, -15, 10, 0, 0, 0], 2.0)
     index = int(round(0.68 / motion.sample_period))
     pose = forward_kinematics(motion.q_deg[index])
     k = np.asarray(pose.axes[1])
@@ -136,9 +135,8 @@ def figure_base_point():
     side.set_ylim(-150, 900)
     side.text(np.mean(side.get_xlim()), -118, "(a) 沿 $J_2$、$J_3$ 轴线方向看", ha="center", fontsize=10.5)
 
-    # (b) Condition A at the same instant, from above (z0 towards the viewer).
-    preset = PRESETS["A"]
-    motion = cycloidal_trajectory(preset.start_deg, preset.delta_deg, preset.duration_s)
+    # (b) J1 +15° in 2 s at the same instant, from above (z0 towards the viewer).
+    motion = cycloidal_trajectory(START_DEG, [15, 0, 0, 0, 0, 0], 2.0)
     pose = forward_kinematics(motion.q_deg[index])
     qd, qdd = motion.qd_deg_s[index][0], motion.qdd_deg_s2[index][0]
     terms = single_joint_terms(pose, 0, qd, qdd, "J4")

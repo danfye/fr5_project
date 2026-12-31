@@ -16,7 +16,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen ~/miniconda3/envs/fr
 
 依赖都在 `src/sim/requirements.txt` 里（numpy、matplotlib、Pillow、pybullet），内部图另用 scipy，生成 docx 另用 python-docx，排 PDF 另用 tectonic（一个可执行文件，第一次运行时下载 LaTeX 宏包）和 poppler（`pdfinfo`、`pdftotext`），字体用系统里的 Times New Roman、Noto Serif CJK SC、Noto Sans CJK SC。这些只是文档工具，不在依赖文件里，需要时自行安装。
 
-曲线图（内部分析用图和正式总纲的图 5）按课题组 SPH-ANCF 论文的曲线风格画，样式在 `src/fr5lab/plotting/style.py`：8 × 6 in、300 dpi、固定坐标框，Times 类粗体衬线字体（中文逐字退回 Noto Serif CJK），坐标轴标签和图例 21 pt、刻度 19 pt，线宽 2.6，点状浅灰网格，图例在坐标框内且不压数据。理论为黑色虚线，仿真为蓝色实线加实心圆，实测为橙色虚线加空心方块。含中文的标签不用 `$…$` 公式（matplotlib 的公式排版不会退回中文字体），符号直接用 Unicode（|a|、mm/s²、×10⁻⁵）。三方对照图由 `src/fr5lab/plotting/kinematics.py` 生成，运行结果的 `comparison/` 和桌面软件用同一份代码。正式指导书的示意图（结构、静力学、动力学、软件流程）不是曲线图，仍用无衬线中文字体。
+曲线图（内部分析用图和正式总纲的图 5）按课题组 SPH-ANCF 论文的曲线风格画，样式在 `src/fr5lab/plotting/style.py`：8 × 6 in、300 dpi、固定坐标框，Times 类粗体衬线字体（中文逐字退回 Noto Serif CJK），坐标轴标签和图例 21 pt、刻度 19 pt，线宽 2.6，点状浅灰网格，图例在坐标框内且不压数据。图例和表头统一写理论计算值、仿真计算值、实验测量值：理论计算值为黑色虚线，仿真计算值为蓝色实线加实心圆，实验测量值为橙色虚线加空心方块。图例太长时自动缩小字号，不超出坐标框。含中文的标签不用 `$…$` 公式（matplotlib 的公式排版不会退回中文字体），符号直接用 Unicode（|a|、mm/s²、×10⁻⁵）。三方对照图由 `src/fr5lab/plotting/kinematics.py` 生成，运行结果的 `comparison/` 和桌面软件用同一份代码。正式指导书的示意图（结构、静力学、动力学、软件流程）不是曲线图，仍用无衬线中文字体。
 
 ## 正式指导书用图
 
@@ -28,7 +28,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen ~/miniconda3/envs/fr
 | `fr5_structure_cad.png` | CAD 渲染：(a) 整臂与基座坐标系 Oxyz、J1–J3 轴线；(b) 腕部 J4–J6、法兰中心、传感器坐标原点 O<sub>s</sub> 与 z<sub>s</sub> | `src/sim/assets/` 的 STL，`fr5lab.model.forward_kinematics` 求关节中心；起始位姿与实验二工况 A 相同 |
 | `statics_hanging_weights.png` | 实验一：传感器下的开孔透明板挂砝码，侧视与俯视，合力作用点 C、新简化中心 O′ | 示意：孔距 20 mm、孔位 ±60 mm，两只砝码为例；俯视图 y<sub>s</sub> 朝下（z<sub>s</sub> 指向纸内，右手系） |
 | `dynamics_plate_sand.png` | 实验三：推板推沙侧视（推进 40 mm 时的破坏楔体、堆沙、合力 F、推进方向）与俯视（插入—推进—抬出路径） | 由 `fr5lab.experiments.dynamics.wedge` 按 φ = 35°、δ = 17.5°、α = 60°（后仰）、d = 50 mm 计算；堆沙按扫过的面积画成三角形；起点距后壁 100 mm |
-| `software_steps.png` | 实验软件的八步流程与“先仿真后实机”约束 | 示意 |
+| `software_steps.png` | 实验软件的八步流程与“先仿真计算、后实验测量”的约束 | 示意 |
 
 传感器为 D82 × 28 mm 圆柱，按实物尺寸画在法兰上；厂家 STEP 模型里没有传感器。
 
@@ -42,7 +42,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen ~/miniconda3/envs/fr
 | `e2_base_point.png` | 实验二：J4 的位置矢量、速度贡献和切向、法向加速度 |
 | `e3_setup.png`、`e3_wedge.png`、`e3_push_curve.png` | 实验三：推沙过程、楔体与推板受力、算例的阻力曲线（曲线图用论文风格） |
 | `e1_condition.png`、`e1_handcalc.png`、`e1_calibration.png` | 软件截图，由 `make_manual_screenshots.py e1` 截取；标定图中的读数来自模拟的传感器，图题已注明，装置到位后换成实测 |
-| `e2_*.png`（其余） | 软件截图，由 `make_manual_screenshots.py e2` 截取：在虚拟控制器上走完工况 A，三方对照中的实测数据换成 2026-12-19 的实机记录 `work/verified/real_arm_20261219/accel_j1_cycloid_r4`。改了界面后要重截 |
+| `e2_*.png`（其余） | 软件截图，由 `make_manual_screenshots.py e2` 截取：在虚拟控制器上走完工况 A；三方对照和实验结果汇总用 2026-12-19 的实机记录 `work/verified/real_arm_20261219/accel_j1_cycloid_r4`，工况因此是当时的 J1 +15°、2 s，图题已注明。改了界面后要重截 |
 | `e3_condition.png`、`e3_handcalc.png`、`e3_simulation.png`、`e3_check.png`、`e3_real_push.png`、`e3_compare.png` | 软件截图，由 `make_manual_screenshots.py e3` 截取；自检、推沙和三方对照的读数来自模拟的传感器和沙，图题已注明 |
 
 ## 内部分析用图
@@ -51,7 +51,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen ~/miniconda3/envs/fr
 
 | 图 | 内容 | 数据 |
 |---|---|---|
-| `kinematics_j4_position_three_way.png`、`kinematics_j4_velocity_three_way.png`、`kinematics_j4_acceleration_three_way.png` | J1 摆线 +15°/2 s 时 J4 中心的位移 \|Δr\|、速度 \|v\|、加速度 \|a\|，每个量一张图：上栏理论（基点法）、Chrono、实测 r1–r6 的均值与范围（±144 ms 局部二次拟合、按滞后对齐），下栏为对理论的误差（对数坐标）与判据线，实测统计量（RMS，位置为最大误差）画成细线或范围带，图例把统计量与判据配对 | `accel_j1_cycloid_r1..r6/actual_state_20004.csv`；Chrono 用 `src/sim/chrono_solve.py` 现算，不可用时省略 |
+| `kinematics_j4_position_three_way.png`、`kinematics_j4_velocity_three_way.png`、`kinematics_j4_acceleration_three_way.png` | J1 摆线 +15°/2 s 时 J4 中心的位移 \|Δr\|、速度 \|v\|、加速度 \|a\|，每个量一张图：上栏理论计算值（基点法）、仿真计算值（Chrono）、实验测量值 r1–r6 的均值与范围（±144 ms 局部二次拟合、按滞后对齐），下栏为对理论的误差（对数坐标）与判据线，实测统计量（RMS，位置为最大误差）画成细线或范围带，图例把统计量与判据配对 | `accel_j1_cycloid_r1..r6/actual_state_20004.csv`；Chrono 用 `src/sim/chrono_solve.py` 现算，不可用时省略 |
 | `accel_fit_window_sweep.png` | 拟合半窗 0–240 ms 的误差 RMS：对理论（偏差 + 噪声）与对同样滤波的理论（只含噪声） | `accel_j1_cycloid_check_r1-6/acceleration_check.csv` |
 | `sampling_time_jitter.png` | 关节角对 ±48 ms 局部二次拟合的残差随角速度线性增大，折算的采样时刻偏差分布 | r1–r6 状态 CSV |
 | `lag_model.png` | 指令到实测 q<sub>1</sub> 的滞后：纯延时与“延时 + 一阶低通”两种模型的残差 | r1–r6 的 `trajectory.txt` 与状态 CSV |

@@ -5,9 +5,9 @@
 Runs the desk software on the virtual controller, walks the experiment and saves the parts of the
 window each step of the manual talks about, cropped so that the text stays legible on an A4 page.
 
-- Experiment 2, condition A (tests/_desk_harness.py): the virtual arm only provides the operation;
-  the measured data shown are a run of the real arm under the same condition
-  (work/verified/real_arm_20261219/accel_j1_cycloid_r4).
+- Experiment 2, condition A (tests/_desk_harness.py): the virtual arm only provides the operation. The
+  comparison and the results are made with J1 +15° in 2 s, because the measured data shown are a run of the
+  real arm with that motion (work/verified/real_arm_20261219/accel_j1_cycloid_r4).
 - Experiment 1 (tests/_statics_harness.py): the readings are those of a simulated sensor, and the
   manual says so; no real sensor has carried weights yet.
 - Experiment 3 (tests/_dynamics_harness.py): likewise a simulated sensor and simulated sand on the arm; the
@@ -38,6 +38,7 @@ from _statics_harness import StaticsHarness  # noqa: E402
 
 OUT = HERE / "manual"
 REAL_RUN = ROOT / "work" / "verified" / "real_arm_20261219" / "accel_j1_cycloid_r4"
+REAL_RUN_CONDITION = {"preset": "A", "amplitudes_deg": [15], "duration_s": 2}
 CSS_SIZE = (1366, 860)      # the compact layout: the largest text for the printed width
 SCALE = 2                   # device pixels per CSS pixel
 DPI = 250                   # printed size of a part of the window: its 14 px text at 8 pt
@@ -217,14 +218,11 @@ def dynamics(camera: Camera, work: Path) -> None:
 def kinematics(camera: Camera, work: Path) -> None:
     page, harness = camera.page, DeskHarness(work)
     try:
-        page.load(harness.page_url)
-        pump(1.5)
-        camera.shot("e2_start", ".modal")
-        page.unload()
-
         harness.walk("prepare", preset="A", students=("2026101", "2026102"))
         open_step(page, harness, "prepare")
         camera.shot("e2_window")
+        page.click(".hdr-exp .menu-btn")
+        camera.shot("e2_switch", ".hdr-exp", ".hdr-exp .menu-pop")
         page.unload()
 
         harness.walk_on("condition")
@@ -271,9 +269,10 @@ def kinematics(camera: Camera, work: Path) -> None:
         page.release("button.hold")
         pump(1.0)
         page.unload()
-        put_real_data(harness)
 
+        harness.post("/api/e2/condition", REAL_RUN_CONDITION)
         harness.walk_on("compare")
+        put_real_data(harness)
         open_step(page, harness, "compare")
         page.wait("!!document.querySelector('.dtable-err')")
         pump(1.5)
@@ -282,7 +281,7 @@ def kinematics(camera: Camera, work: Path) -> None:
 
         harness.walk_on("report")
         open_step(page, harness, "report")
-        camera.shot("e2_report")
+        camera.shot("e2_results")
         page.unload()
     finally:
         harness.close()

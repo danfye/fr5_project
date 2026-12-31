@@ -280,7 +280,7 @@ def figure_clearance(path: Path) -> None:
     azimuth, reach = reach_by_azimuth()
     far = azimuth[reach > 0.35]
     print(f"学生能用的范围内，机械臂离立柱轴线最远 {reach.max():.2f} m；0.35 m 以外的部分在方位角 {far.min()}°～{far.max()}°")
-    work = (120.0, 300.0)
+    work = (120.0, 320.0)       # the far part with more than 20° on either side
     with plt.rc_context({"font.family": ["Noto Sans CJK SC", "Noto Sans CJK JP", "WenQuanYi Micro Hei", "DejaVu Sans"],
                          "axes.unicode_minus": False, "font.size": 13}):
         fig, ax = plt.subplots(figsize=(8.6, 7.4))

@@ -11,7 +11,7 @@
 | [机械臂理论力学实验.md](../机械臂理论力学实验.md)（仓库根目录） | 实验总纲：实验平台与三个实验的内容、目的、装置、工况、软件步骤、理论方法、判据 |
 | [experiments/机械臂理论力学实验.docx](experiments/机械臂理论力学实验.docx) | 由总纲 md 生成：`python3 docs/figures/build_formal_docx.py`，不手改 |
 | [实验指导书 v14（docx）](experiments/实验指导书_汇总版_公式推导与实验结合增强版_v14_加速度截图完整修订版.docx) / [pdf](experiments/实验指导书_汇总版_公式推导与实验结合增强版_v14_加速度截图完整修订版.pdf) | 实验二细化指导书，保留不改；界面改版后另存 v15 |
-| [4.3 实验一（静力学）](experiments/实验手册/实验一_静力学.docx)、[4.2 实验二（运动学）](experiments/实验手册/实验二_运动学.docx)、[4.4 实验三（动力学）](experiments/实验手册/实验三_动力学.docx)，同名 `.pdf` 供打印和发给学生 | 三份实验手册：目的、装置、原理、步骤、记录表、报告要求、思考题。docx 和 PDF 都由同名 md 生成（`build_manuals.py`、`build_manual_pdfs.py`，见[配图说明](figures/README.md)），不手改 |
+| [4.3 实验一（静力学）](experiments/实验手册/实验一_静力学.docx)、[4.2 实验二（运动学）](experiments/实验手册/实验二_运动学.docx)、[4.4 实验三（动力学）](experiments/实验手册/实验三_动力学.docx)，同名 `.pdf` 供打印和发给学生 | 三份实验手册：目的、装置、原理、步骤、记录表、报告要求、思考题；学生按手册手写报告，数据和曲线图由软件导出。docx 和 PDF 都由同名 md 生成（`build_manuals.py`、`build_manual_pdfs.py`，见[配图说明](figures/README.md)），不手改 |
 
 ## 内部文档（开发者）
 

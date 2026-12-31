@@ -404,10 +404,10 @@ STEPS = [
     ("2 选工况", "从预设工况中选择，\n在限值内调参数"),
     ("3 手算录入", "课上手算指定时刻\n的结果，软件核对"),
     ("4 理论计算", "软件按同一工况\n给出理论曲线"),
-    ("5 仿真", "Chrono / SPH 计算，\n三维动画预览"),
-    ("6 实机", "按住「运行」才运动，\n松开即减速停止"),
+    ("5 仿真计算", "Chrono / SPH 计算，\n三维动画预览"),
+    ("6 实验测量", "按住「运行」才运动，\n松开即减速停止"),
     ("7 三方对照", "理论为基线，显示\n容差带与合格标记"),
-    ("8 报告", "自动汇总数据、曲线\n与结论，导出报告"),
+    ("8 实验结果汇总", "数据、误差与曲线图，\n导出后手写报告"),
 ]
 
 
@@ -425,9 +425,9 @@ def figure_steps(path):
         if index < len(STEPS) - 1:
             arrow(ax, (x + width + 0.02, 0.75), (x + width + gap - 0.02, 0.75), GREY)
     x5 = 5 * (width + gap)
-    ax.annotate("同一工况的仿真完成后\n才能进入实机步骤", (x5 + width / 2, 1.55), (x5 + width / 2 - 1.6, 2.25),
+    ax.annotate("同一工况的仿真完成后\n才能进行实验测量", (x5 + width / 2, 1.55), (x5 + width / 2 - 1.6, 2.25),
                 fontsize=10, color=RED, ha="center", arrowprops=dict(arrowstyle="-|>", color=RED))
-    ax.text(0, -0.35, "顶部状态栏始终显示：工位、连接、模式（自动/手动）、使能、故障码、力传感器状态", fontsize=10, color=GREY)
+    ax.text(0, -0.35, "实验测量时，页面顶部显示控制器、机械臂的连接、模式（自动/手动）、使能、故障和急停", fontsize=10, color=GREY)
     ax.set_xlim(-0.1, len(STEPS) * (width + gap))
     ax.set_ylim(-0.5, 2.6)
     ax.set_axis_off()
