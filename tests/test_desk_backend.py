@@ -90,7 +90,7 @@ class BackendProcessTest(unittest.TestCase):
 
         ``first(messages)`` runs before that; messages() are the lines for the shell so far.
         """
-        env = dict(os.environ, PYTHONPATH=str(REPO_ROOT / "src" / "desk"))
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(REPO_ROOT / "src" / "desk"), str(REPO_ROOT / "src"))))
         with (self.tmp / "backend.log").open("w") as log:
             process = subprocess.Popen(
                 [sys.executable, str(self.tmp / "holding.py"), "--shell-pipe", "--port", "0", "--work-dir",
