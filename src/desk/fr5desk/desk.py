@@ -15,7 +15,7 @@ import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 from aiohttp import web
@@ -26,7 +26,7 @@ from fr5desk.experiments import EXPERIMENTS
 from fr5desk.records import Session, last_visit
 from fr5desk.sensing import Cancelled, Reading, Sensor
 from fr5desk.station import Station
-from fr5lab import frames
+from fr5lab import frames, ft
 from fr5lab.experiments.statics import calibration as sensor_limits
 from fr5lab.model import forward_kinematics
 from fr5lab.rigid_body import point_motion
@@ -42,6 +42,7 @@ ZERO_RATES = (0.0,) * 6
 MODE_NAMES = {0: "自动", 1: "手动"}
 REAL_IDLE = {"connected": False, "reasons": [], "needs_enable": None, "needs_auto": None, "start_reached": False}
 READING = "读数"
+STILL_THERE = f"{calibration.LOADED}；确实没有砝码时请告诉老师"
 LEFT_DOWN = "推板还停在沙箱里，请老师在「教师维护」的「传感器标定」里抬出"
 
 log = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ class DeskApp:
                  sessions_root: Optional[Path] = None):
         self.motion_factory = motion_factory
         self.motion = motion_factory(station)
+        self.sessions: Dict[str, Session] = {}
         self.token = token
         self.shell_attached = shell_attached
         self.shell_send = shell_send
@@ -75,7 +77,6 @@ class DeskApp:
         self.sensor = Sensor(lambda seconds: self.motion.recent_frames(seconds))
         self._reading: Optional[asyncio.Task] = None
         self.sensor_found: Optional[List[int]] = None   # its settings in the controller, asked for on connecting
-        self.sessions: Dict[str, Session] = {}
         self.steps_at: Dict[str, str] = {}      # the step each experiment is at
         self.students: List[str] = []           # optional; the same in all three
         self.start_over(config.STEPS)
@@ -157,6 +158,9 @@ class DeskApp:
 
     def use_station(self, station: Station) -> None:
         self.station = station
+        for session in self.sessions.values():
+            if not session.begun:           # it will be done under these settings
+                session.data.update(station=station.id, station_config_sha256=station.sha256)
         self.use_calibration()
 
     def use_calibration(self) -> None:
@@ -341,6 +345,15 @@ class DeskApp:
         return bool(q_deg is not None and self._in_sand.exists() and pushing.low(q_deg, self.place)
                     and pushing.held_case(q_deg, self.place))
 
+    def _plate_askew(self) -> bool:
+        """The same, but the plate was turned since: it cannot be lifted out along itself.
+
+        The mark can be an old one, so this counts only where no motion of experiment 1 or 2 may begin anyway.
+        """
+        q_deg = self.raw_status().get("q_deg")
+        return bool(q_deg is not None and self._in_sand.exists() and pushing.low(q_deg, self.place)
+                    and any(not low <= q <= high for q, (low, high) in zip(q_deg, calibration.travel_range_deg())))
+
     def _sensor_status(self, q_deg: Optional[Sequence[float]]) -> Optional[Dict[str, object]]:
         """What the force sensor shows now; ``load`` is without the plate once an unloaded reading was taken."""
         if not self.reads():
@@ -435,6 +448,8 @@ class DeskApp:
             raise ValueError("机械臂未连接，请先点「连接机械臂」")
         if not lifting and self.plate_left_down():
             raise ValueError(pushing.IN_BOX if self.maintenance or self.attachment is calibration.PUSH else LEFT_DOWN)
+        if not lifting and self._plate_askew():
+            raise ValueError(pushing.ASKEW)
         blocked = gating.arming_reason(self.gate_inputs()) if not self.maintenance else "；".join(self.status()["problems"])
         if blocked:
             raise conflict(blocked)
@@ -488,13 +503,33 @@ class DeskApp:
             return self.attachment.missing
         if live is None:
             return f"{calibration.NO_SENSOR_DATA}，请告诉老师"
-        load, limit = self.experiment.load_now(self.session, live), calibration.STILL_LOADED_N
-        if load is None:        # no unloaded reading yet: against the teacher's, whose zero may have drifted
-            load = self.calibration.fit.zero_change(live["q_deg"], self.calibration.wrench(live["raw"]), self.experiment.gravity)
-            limit = sensor_limits.ZERO_FORCE_N
-        if float(np.linalg.norm(load[:3])) <= limit:
+        load, limit = self._pull(self.opened, live)
+        return None if float(np.linalg.norm(load[:3])) <= limit else STILL_THERE
+
+    def _pull(self, key: str, live: Mapping[str, np.ndarray]) -> Tuple[np.ndarray, float]:
+        """What hangs on the plate of an experiment now, in S, and how much of it (N) may be an error."""
+        experiment, sensor = self.experiments[key], self.calibrations[self.experiments[key].attachment.key]
+        load = experiment.load_now(self.sessions[key], live)
+        if load is not None:
+            return load, calibration.STILL_LOADED_N
+        # No unloaded reading yet: against the teacher's, whose zero may have drifted.
+        return sensor.fit.zero_change(live["q_deg"], sensor.wrench(live["raw"]), experiment.gravity), sensor_limits.ZERO_FORCE_N
+
+    def weights_left(self) -> Optional[str]:
+        """Why the arm may not move in experiment 2, which needs neither plate nor sensor: weights of experiment 1 hang there.
+
+        They pull downwards; a plate that was taken off pulls less than before, which is as it should be. Without a
+        calibration no weights were hung for experiment 1, and none could be told.
+        """
+        sensor, live = self.calibrations[calibration.HOLES.key], self.sensor.live()
+        if sensor is None:
             return None
-        return f"{calibration.LOADED}；确实没有砝码时请告诉老师"
+        if live is None:
+            begun = self.experiments["e1"].has_zero(self.sessions["e1"])
+            return f"{calibration.NO_SENSOR_DATA}，请告诉老师" if begun else None
+        load, limit = self._pull("e1", live)
+        down = ft.gravity_in_sensor(live["q_deg"], sensor.frame.psi0_deg, 1.0)
+        return STILL_THERE if float(load[:3] @ down) > limit else None
 
     # --- gating --------------------------------------------------------------------------------
 

@@ -215,6 +215,15 @@ class Session:
             self.progress(fingerprint).update(values)
             self._save()
 
+    def drop_exports(self) -> None:
+        """What was exported for any condition no longer shows what the page does; its files stay on the disk."""
+        with self._lock:
+            exported = [progress for progress in self.data["progress"].values() if progress.get("report")]
+            for progress in exported:
+                progress["report"] = None
+            if exported:
+                self._save()
+
     def real_runs(self, fingerprint: Optional[str] = None) -> List[Dict[str, object]]:
         return list(self.progress(fingerprint).get("runs", []))
 
@@ -264,7 +273,8 @@ def last_visit(sessions_root: Path) -> List[Session]:
             session = Session.load(directory)
             if session.demo != config.demo() or not session.data.get("quiz"):
                 continue
-            done = bool(session.progress().get("report"))
+            exported = session.progress().get("report")
+            done = bool(exported) and exported.get("pdf") != "pending"      # going on puts the last file into the zip
         except Exception as error:      # whatever is wrong with the file, the software has to start
             log.warning("上次的实验不能继续：%s", error)
             break

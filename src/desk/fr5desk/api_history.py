@@ -10,7 +10,7 @@ from typing import List
 from aiohttp import web
 
 from fr5desk import history
-from fr5desk.desk import DeskApp, body_of, desk_of, reply, teacher
+from fr5desk.desk import DeskApp, body_of, reply, teacher
 
 routes = web.RouteTableDef()
 BASE = "/api/maintenance/history"
@@ -83,7 +83,7 @@ async def pack(request: web.Request) -> web.Response:
 
 @routes.get(BASE + "/zip/{name}")
 async def saved(request: web.Request) -> web.StreamResponse:
-    folder = zip_dir(desk_of(request))
+    folder = zip_dir(teacher(request))
     path = folder / request.match_info["name"]
     if path.parent != folder or path.suffix != ".zip" or not path.is_file():
         raise web.HTTPNotFound()

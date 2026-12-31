@@ -462,6 +462,7 @@ def add_calibration(session: Session, station: Station, key: str, reading: Readi
             readings.pop(later, None)
     readings[key] = taken
     stored["answers"] = {}
+    session.drop_exports()
     session.event("calibration_reading", step=key, wrench=taken["wrench"])
 
 
@@ -474,6 +475,7 @@ def clear_calibration(session: Session, group: str) -> None:
     for key in [key for key in stored["readings"] if _group_of(key) in groups]:
         del stored["readings"][key]
     stored["answers"] = {}
+    session.drop_exports()
     session.event("calibration_cleared", group=group)
 
 
@@ -499,6 +501,7 @@ def submit_calibration(session: Session, station: Station, values: Mapping[str, 
                           *_constants(session, station))
     for key, passed in judged.items():
         exercises.record(stored["answers"], key, accepted[key], passed)
+    session.drop_exports()
     session.event("calibration_answers", items={key: {"value": accepted[key][0], "passed": judged[key]} for key in judged})
     if calibration_done(session):
         session.complete_step("calibration")

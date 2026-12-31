@@ -242,9 +242,13 @@ async def set_students(request: web.Request) -> web.Response:
     given = (await body_of(request)).get("students")
     if not isinstance(given, list):
         raise ValueError("学号应为列表")
-    desk.students = list(dict.fromkeys(str(item).strip()[:32] for item in given if str(item).strip()))[:12]
+    students = list(dict.fromkeys(str(item).strip()[:32] for item in given if str(item).strip()))[:12]
+    if students == desk.students:
+        return ok(desk)
+    desk.students = students
     for session in desk.sessions.values():
-        session.data["students"] = list(desk.students)
+        session.data["students"] = list(students)
+        session.drop_exports()          # they show the numbers of before
         session.save()
     return ok(desk)
 
@@ -264,6 +268,8 @@ async def set_step(request: web.Request) -> web.Response:
     if desk.current_step in gating.ARM_STEPS and key not in gating.ARM_STEPS:
         not_moving(desk)
         await desk.release_arm()
+    if desk.session is not session:         # another experiment was opened meanwhile: the click was not for that one
+        return ok(desk)
     desk.current_step = key
     session.enter_step(key)
     if key == "compare":
@@ -384,11 +390,15 @@ async def real_arm(request: web.Request) -> web.Response:
     if phase not in ("start", "trajectory"):
         raise ValueError("phase 只能是 start 或 trajectory")
     desk.may_arm()
+    refused = desk.weights_left()
+    if refused:
+        raise ValueError(refused)
     fingerprint = session.fingerprint
     item = kinematics.planned(session, fingerprint)
     run_dir = session.next_run_dir(fingerprint) if phase == "trajectory" else session.next_start_dir(fingerprint)
     await asyncio.to_thread(desk.motion.arm, phase, item.trajectory, run_dir,
-                            desk.run_finished_callback(session, fingerprint, phase), epoch)
+                            desk.run_finished_callback(session, fingerprint, phase), epoch,
+                            may_move=lambda q_deg: desk.weights_left())      # looked for again when the button is pressed
     session.event("armed", phase=phase)
     desk.note("准备" + ("移到起点" if phase == "start" else "执行轨迹"))
     return ok(desk)

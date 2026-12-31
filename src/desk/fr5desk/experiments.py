@@ -193,6 +193,10 @@ class Statics(_WithSensor):
         """What pulls on the plate now, None before the first unloaded reading."""
         return statics.load_now(session, self.sensor, live, self.gravity)
 
+    def has_zero(self, session: Session) -> bool:
+        """Whether readings began on this plate: from then on weights may hang on it."""
+        return self.sensor is not None and statics.last_zero(session, self.sensor.origin) is not None
+
     def run_simulation(self, session: Session, fingerprint: str, progress: Progress) -> None:
         statics.run_simulation(session, fingerprint, progress, self.sensor)
 

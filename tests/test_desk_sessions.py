@@ -4,9 +4,11 @@ numbers, the teacher's password with the way around it for a plate in the sand, 
 import json
 import os
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
+from concurrent import futures
 from pathlib import Path
 from unittest import mock
 
@@ -89,6 +91,44 @@ class SwitchingTest(VisitCase):
         visits = {json.loads(path.read_text(encoding="utf-8"))["visit"] for path in self.root.glob("sessions/*/*/session.json")}
         self.assertEqual(len(visits), 2)
 
+    def test_a_click_that_comes_while_the_experiment_is_changed(self):
+        """The step was meant for the experiment that is just being left."""
+        harness = self.harness()
+        harness.walk("real")
+        harness.post("/api/e2/real/prepare")
+        disconnect, leaving, go_on = harness.desk.motion.disconnect, threading.Event(), threading.Event()
+
+        def slowly():
+            leaving.set()
+            go_on.wait(10)
+            return disconnect()
+
+        with mock.patch.object(harness.desk.motion, "disconnect", slowly), futures.ThreadPoolExecutor(2) as pool:
+            switched = pool.submit(self.open, harness, "e1")
+            self.assertTrue(leaving.wait(10))
+            clicked = pool.submit(harness.post, "/api/step", {"step": "simulation"})
+            time.sleep(0.3)
+            go_on.set()
+            switched.result(20)
+            clicked.result(20)
+        state = harness.get("/api/state")
+        self.assertEqual((state["experiment"], state["current_step"]), ("e1", "prepare"))
+        self.assertIn(self.open(harness, "e2")["current_step"], ("real", "simulation"))
+
+    def test_new_settings_hold_for_what_begins_after_them(self):
+        from fr5desk import station
+
+        harness = self.harness()
+        harness.post("/api/e1/quiz", {"answers": QUIZZES["e1"]})
+        path = harness.desk.station.path
+        path.write_text(path.read_text(encoding="utf-8").replace('id = "03"', 'id = "07"'), encoding="utf-8")
+        changed = station.load(path)
+        harness.desk.loop.call_soon_threadsafe(harness.desk.use_station, changed)
+        self.open(harness, "e2")
+        harness.post("/api/e2/quiz", {"answers": QUIZZES["e2"]})
+        self.assertEqual(self.folders(), ["03_e1", "07_e2"])
+        self.assertEqual(harness.desk.session.data["station_config_sha256"], changed.sha256)
+
     def test_nothing_changes_while_something_is_going_on(self):
         harness = self.harness()
         self.two_begun(harness)
@@ -119,6 +159,18 @@ class SwitchingTest(VisitCase):
         self.assertEqual(harness.desk.session.data["students"], ["2026102", "2026101"])
         self.assertIn("学号", self.refused(harness, "/api/students", {"students": "2026101"}))
         self.assertEqual(harness.post("/api/students", {"students": []})["students"], [])
+
+    def test_the_numbers_are_on_what_is_exported(self):
+        harness = self.harness()
+        state = harness.walk("end", students=())
+        name = state["report"]["base_name"]
+        self.assertEqual(harness.post("/api/students", {"students": []})["report"]["base_name"], name)
+        state = harness.post("/api/students", {"students": ["2026101"]})
+        self.assertIsNone(state["report"])                      # it has to be exported again
+        self.assertFalse(next(step for step in state["steps"] if step["key"] == "report")["done"])
+        state = harness.post("/api/e2/results/export")
+        page = harness.desk.session.directory / state["report"]["files"]["html"].removeprefix("/files/")
+        self.assertIn("2026101", page.read_text(encoding="utf-8"))
 
 
 @NEEDS_DESK
@@ -271,6 +323,22 @@ class PlateInTheSandTest(unittest.TestCase):
         self.assertEqual((state["maintenance"], state["lift_only"], state["entry"]["lift"]), (False, False, False))
         self.assertIn("密码不对", harness.post("/api/maintenance/enter", {"lift": True}, expect=(400,))["error"])
 
+    def test_a_plate_turned_in_the_sand(self):
+        """Moved by hand, it cannot be lifted out along itself; nobody is told to go to the start from there."""
+        from fr5desk import pushing
+
+        harness = self.harness
+        self.push_and_stop()
+        harness.post("/api/experiment", {"experiment": "e2"})
+        standing = list(harness.controller.q)
+        standing[4] += 3.0
+        harness.controller.q = standing
+        harness.wait_state(lambda s: abs(s["status"]["q_deg"][4] - standing[4]) < 0.01, 5)
+        self.assertFalse(harness.desk.plate_left_down())
+        harness.desk.real["connected"] = True
+        with self.assertRaisesRegex(ValueError, pushing.ASKEW):
+            harness.desk.may_arm()
+
     @unittest.skipUnless(HAVE_QT, "needs PySide6")
     def test_on_the_page(self):
         from test_desk_dynamics_page import DynamicsPageCase
@@ -342,6 +410,14 @@ class PrintedResultsTest(VisitCase):
         self.done(harness, path, True)
         self.assertEqual(self.packed(), [".pdf", ".xlsx"])
         self.assertEqual(json.loads((path.parent.parent / "session.json").read_text(encoding="utf-8"))["events"][-1]["state"], "done")
+
+    def test_an_export_still_printed_is_not_finished(self):
+        self.exported(self.harness())
+        harness = self.harness()
+        self.assertEqual(harness.get("/api/state")["resume"]["experiments"], ["e2"])
+        harness.post("/api/session/resume")
+        self.assertEqual(self.packed(), [".html", ".xlsx"])
+        self.assertIsNone(self.harness().get("/api/state")["resume"])
 
     def test_the_software_ends_while_it_is_printed(self):
         for written in (True, False):

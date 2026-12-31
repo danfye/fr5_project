@@ -240,6 +240,23 @@ class MeasurementTest(BenchTest):
         bench.take("measure", "s2")
         self.assertIsNone(self.session.progress()["report"])
 
+    def test_an_export_belongs_to_the_calibration_of_the_students(self):
+        bench = self.bench
+        bench.take_all("measure")
+
+        def dropped():
+            gone = self.session.progress()["report"] is None
+            self.session.update_progress(report={"base_name": "x"})
+            return gone
+
+        dropped()
+        statics.clear_calibration(self.session, "force")
+        self.assertTrue(dropped())
+        bench.take_all("calibration")
+        self.assertTrue(dropped())
+        bench.answers()
+        self.assertTrue(dropped())
+
     def test_the_results_have_every_number_of_the_comparison(self):
         bench = self.bench
         bench.take_all("measure")

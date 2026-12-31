@@ -283,7 +283,9 @@ class HistoryRoutesTest(unittest.TestCase):
         self.assertEqual(self.fetch(made["url"])[:2], b"PK")            # still there to be saved
         harness.post("/api/maintenance/exit")
         self.assertFalse((self.root / ".export").exists())
-        self.assertEqual(self.status(made["url"]), 404)
+        (self.root / ".export").mkdir()
+        (self.root / ".export" / made["name"]).write_bytes(b"PK")       # had it been left there
+        self.assertEqual(self.status(made["url"]), 400)
 
     def test_a_disk_that_fails_does_not_keep_the_software_from_starting_or_leaving(self):
         from _desk_harness import DeskHarness

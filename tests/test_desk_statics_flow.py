@@ -235,6 +235,79 @@ class StudentsTest(StaticsFlowCase):
         harness.move(armed=pause_and_hang, until=lambda s: not s["status"]["armed"])
         self.assertGreater(self.moved_deg(), 1.0)
 
+    def test_weights_left_hanging_in_experiment_2(self):
+        """Experiment 2 needs neither plate nor sensor, but the weights of experiment 1 must be off before it moves."""
+        from _desk_harness import QUIZ, DeskHarness
+        from fr5desk import kinematics
+        from fr5lab.experiments.kinematics import handcalc
+
+        harness, sensor, desk = self.harness, self.harness.sensor, self.harness.desk
+
+        def arm(phase="start"):
+            return self.refused("/api/e2/real/arm", {"phase": phase})
+
+        harness.walk("calibration")
+        harness.to_pose()
+        harness.post("/api/experiment", {"experiment": "e2"})
+        harness.post("/api/e2/quiz", {"answers": QUIZ})
+        harness.post("/api/e2/condition", {"preset": "B"})
+        DeskHarness._handcalc(harness, kinematics, handcalc)
+        harness.post("/api/e2/theory")
+        DeskHarness._simulation(harness)
+        harness.post("/api/step", {"step": "real"})
+        harness.post("/api/e2/real/prepare")
+        standing = list(harness.controller.q)
+
+        def armed(state):
+            return state["status"]["armed"]
+
+        # Against the teacher's calibration, before anything was read for experiment 1.
+        sensor.hang((1000, (40, 20)), (1000, (-40, -20)))
+        self.assertTrue(wait(lambda: desk.weights_left()))
+        self.assertIn("可能还挂着砝码", arm())
+        sensor.active = 0                       # this experiment does without the sensor, as long as nothing was hung
+        self.assertTrue(wait(lambda: desk.weights_left() is None))
+        sensor.active = 1
+        sensor.hang()
+        self.assertTrue(wait(lambda: desk.sensor.live() is not None and desk.weights_left() is None))
+
+        # Against the unloaded reading of the group: the lightest weight is seen, and a silent sensor is no answer.
+        harness.post("/api/experiment", {"experiment": "e1"})
+        harness.post("/api/e1/real/prepare")
+        harness.read("/api/e1/reading", {"key": "zero"})
+        harness.post("/api/experiment", {"experiment": "e2"})
+        harness.post("/api/e2/real/prepare")
+        sensor.hang((100, (0, 0)))
+        self.assertTrue(wait(lambda: desk.weights_left()))
+        self.assertIn("可能还挂着砝码", arm())
+        sensor.hang()
+        sensor.active = 0
+        self.assertTrue(wait(lambda: "没有数据" in str(desk.weights_left())))
+        self.assertIn("传感器没有数据", arm())
+        sensor.active = 1
+        self.assertTrue(wait(lambda: desk.weights_left() is None))
+
+        # Hung after arming: the arm does not start, neither to the start nor on the trajectory.
+        def hang():
+            sensor.hang((500, (0, 0)))
+            self.assertTrue(wait(lambda: desk.weights_left()))
+
+        state = harness.move("/api/e2/real/arm", {"phase": "start"}, armed=hang, until=lambda s: not armed(s))
+        self.assertIn("可能还挂着砝码", state["messages"][-1]["text"])
+        self.assertEqual(list(harness.controller.q), standing)
+
+        # With the plate taken off the sensor is pulled less than with the empty plate: that is how it should be.
+        sensor.hang()
+        sensor.plate_kg = 0.0
+        self.assertTrue(wait(lambda: desk.weights_left() is None))
+        state = harness.move("/api/e2/real/arm", {"phase": "start"}, until=lambda s: s["status"]["phase"] == "at_start" and not armed(s))
+        self.assertEqual(state["real"]["phase"], "at_start")
+        there = list(harness.controller.q)
+        harness.move("/api/e2/real/arm", {"phase": "trajectory"}, armed=lambda: (setattr(sensor, "plate_kg", PLATE_KG), hang()),
+                     until=lambda s: not armed(s))
+        self.assertEqual(list(harness.controller.q), there)
+        self.assertEqual(self.harness.get("/api/state")["real"]["runs"], [])
+
     async def hold_until(self, reached):
         """Hold on the connection that has the button already; let go once ``reached()``."""
         motion = self.harness.desk.motion
