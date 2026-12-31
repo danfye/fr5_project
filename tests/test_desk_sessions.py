@@ -13,10 +13,9 @@ from pathlib import Path
 from unittest import mock
 
 import test_desk_flow as flow
+from _support import QUIZZES
 
 NEEDS_DESK, HAVE_QT = flow.NEEDS_DESK, flow.HAVE_QT
-QUIZZES = {"e1": {"q1": "a", "q2": "b", "q3": "c", "q4": "a", "q5": "b"}, "e2": {"q1": "a", "q2": "b", "q3": "a", "q4": "b"},
-           "e3": {"q1": "b", "q2": "a", "q3": "b", "q4": "c"}}
 SECRET = "only-for-this-test"
 
 
@@ -469,7 +468,7 @@ class HeadOfTheWindowTest(VisitCase):
     def test_from_one_experiment_to_another_and_back_to_the_beginning(self):
         page, harness = self.page, self.harness()
         page.load(harness.page_url)
-        self.assertEqual(page.json("[window.fr5desk.snapshot.experiment, document.querySelectorAll('.question').length]"), ["e1", 5])
+        self.assertEqual(page.json("[window.fr5desk.snapshot.experiment, document.querySelectorAll('.question').length]"), ["e1", 10])
         self.assertTrue(page.json("[...document.querySelectorAll('.hdr-menus .menu-btn')].find((b) => b.textContent === '重新开始').disabled"))
         page.js("document.querySelectorAll('.question').forEach((q) => q.querySelector('.option').click())")
         page.js("document.querySelectorAll('.question').forEach((q, i) => document.querySelectorAll('.question')[i].querySelector('.option').click())")

@@ -210,12 +210,12 @@ export function tex(source, { display = false } = {}) {
 }
 
 /**
- * Text with formulas: $…$ is LaTeX; the plain notation of the guide's tables (q̇_i, v_2, a_t2,
- * r_ix, e_i⁺) is turned into LaTeX too, so every symbol on the page is set in the same font.
+ * Text with formulas: $…$ is LaTeX; the plain notation of the guide's tables (q̇_i, v_2, a_α2,
+ * ρ_ix, e_i⁺) is turned into LaTeX too, so every symbol on the page is set in the same font.
  */
-const MATH = /\$([^$]+)\$|([A-Za-z\u0394\u03b1-\u03c9])([\u0307\u0308]?)(?:_([A-Za-z0-9]+)|([\u1d62\u2c7c]))?([\u207a\u00b2]?)/gu;
+const MATH = /\$([^$]+)\$|([A-Za-z\u0394\u03b1-\u03c9])([\u0307\u0308]?)(?:_([A-Za-z0-9\u03b1\u03c9]+)|([\u1d62\u2c7c]))?([\u207a\u00b2]?)/gu;
 const SUPER = { "\u207a": "^{+}", "\u00b2": "^{2}" };
-const LETTERS = { "\u0394": "\\Delta ", "\u03b5": "\\varepsilon ", "\u03c9": "\\omega " };
+const LETTERS = { "\u0394": "\\Delta ", "\u03b1": "\\alpha ", "\u03b5": "\\varepsilon ", "\u03c1": "\\rho ", "\u03c9": "\\omega " };
 export function mathText(text) {
   const str = String(text ?? "");
   const frag = document.createDocumentFragment();
@@ -239,11 +239,11 @@ export function mathText(text) {
   return frag;
 }
 
-/** J4 upright, t / n (tangential, normal) upright before the index, single indices italic. */
+/** J4 upright; α, ω before the index: the tangential and the centripetal part of an acceleration. */
 function subscript(sub) {
   if (!sub) return "";
   if (/^J\d$/.test(sub)) return `_{J_${sub[1]}}`;
-  if (/^[tn]./.test(sub)) return `_{\\mathrm{${sub[0]}}${sub.slice(1)}}`;
+  if (/^[\u03b1\u03c9]/.test(sub)) return `_{${LETTERS[sub[0]]}${sub.slice(1)}}`;
   return `_{${sub}}`;
 }
 

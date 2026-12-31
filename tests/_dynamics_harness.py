@@ -11,11 +11,12 @@ import numpy as np
 
 from _desk_harness import STATION_TOML
 from _statics_harness import StaticsHarness, wait
+from _support import QUIZZES
 from _virtual_controller import make_frame
 from _virtual_sensor import taught
 from fr5desk.calibration import PUSH
 
-QUIZ = {"q1": "b", "q2": "a", "q3": "b", "q4": "c"}
+QUIZ = QUIZZES["e3"]
 ORDER = ("prepare", "condition", "handcalc", "theory", "simulation", "real", "compare", "report")
 PAIR = ["d50_a90_v30", "d50_a60_v30"]       # both are in every version of the library
 

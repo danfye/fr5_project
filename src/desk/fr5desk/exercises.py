@@ -15,6 +15,8 @@ Records = Dict[str, Dict[str, object]]
 
 def quiz_payload(intro: Sequence[str], questions: Sequence[Mapping[str, object]], session: Optional[Session]) -> Dict[str, object]:
     stored = session.data.get("quiz") if session else None
+    if stored and set(stored["answers"]) != {item["key"] for item in questions}:
+        stored = None               # answered in an earlier version, which had other questions
     public = [{key: value for key, value in item.items() if key != "answer"} for item in questions]
     return {"intro": list(intro), "questions": public, "answers": stored["answers"] if stored else None,
             "solutions": {item["key"]: item["answer"] for item in questions} if stored else None,

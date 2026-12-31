@@ -104,7 +104,7 @@ class PrepareView extends PrepareBase {
       ["坐标系", "原点 $O_s$ 在传感器下端面的中心，$z_s$ 轴垂直于板面，测量时竖直向下"],
       ["俯视图", "$z_s$ 轴指向纸内，$x_s$ 轴向右时 $y_s$ 轴向下"],
       ["孔的位置", `用坐标 $(x,\\,y)$ 表示，相邻两孔相距 ${pitch} mm`],
-      ["读数", "砝码对传感器的作用力系向 $O_s$ 简化的结果"],
+      ["读数", "砝码对传感器的作用力系的主矢，以及对 $O_s$ 的主矩"],
       hook ? ["挂钩", `每个挂钩 ${hook} g，计算时与砝码的质量相加`] : null,
       ["单位", "力 N，力矩 N·m，长度 mm"],
     ].filter(Boolean);
@@ -349,11 +349,11 @@ class HandcalcView extends PlateStep {
 
   formulas() {
     return h("div.formulas.is-statics",
-      tex("F_z=\\sum_i m_ig"),
-      tex("M_x=\\sum_i m_ig\\,y_i,\\qquad M_y=-\\sum_i m_ig\\,x_i"),
+      tex("F_z=\\sum_{i=1}^{n}m_ig"),
+      tex("M_x=\\sum_{i=1}^{n}m_ig\\,y_i,\\qquad M_y=-\\sum_{i=1}^{n}m_ig\\,x_i"),
       tex("x_C=-\\dfrac{M_y}{F_z},\\qquad y_C=\\dfrac{M_x}{F_z}"),
       tex("M_x^\\prime=M_x-y^\\prime F_z,\\qquad M_y^\\prime=M_y+x^\\prime F_z"),
-      h("p", mathText("后一行由 $\\mathbf M_{O^\\prime}=\\mathbf M_{O_s}+\\overrightarrow{O^\\prime O_s}\\times\\mathbf F_R$ 写成分量得到。计算力矩时，坐标的单位先换成 m。")));
+      h("p", mathText("后一行由 $\\vec M_{O^\\prime}=\\vec M_{O_s}+\\vec r_{O^\\prime O_s}\\times\\vec F_{\\mathrm R}$ 写成坐标式得到，$\\vec r_{O^\\prime O_s}$ 从 $O^\\prime$ 指向 $O_s$。计算力矩时，坐标的单位先换成 m。")));
   }
 }
 

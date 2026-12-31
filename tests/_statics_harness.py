@@ -11,11 +11,12 @@ import time
 from unittest import mock
 
 from _desk_harness import STATION_TOML, TOKEN, DeskHarness
+from _support import QUIZZES
 from _virtual_sensor import VirtualSensor, taught
 from fr5desk.calibration import HOLES
 from fr5lab import ft
 
-QUIZ = {"q1": "a", "q2": "b", "q3": "c", "q4": "a", "q5": "b"}
+QUIZ = QUIZZES["e1"]
 ORDER = ("prepare", "condition", "handcalc", "theory", "simulation", "calibration", "real", "compare", "report")
 QUICK = {"QUIET_FOR_S": 0.3, "READ_FOR_S": 0.3}
 

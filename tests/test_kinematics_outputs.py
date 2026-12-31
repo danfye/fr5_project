@@ -63,8 +63,8 @@ class TablesTest(unittest.TestCase):
         self.assertEqual([position[f"{axis}_J4"][0] for axis in "xyz"], ["-490.584", "0.000", "461.802"])
         velocity = read_table(directory, 4)
         self.assertEqual([velocity[f"v_{axis}"][0] for axis in "xyz"], ["-16.221", "0.000", "-25.687"])
-        self.assertEqual(velocity["‖v_J4‖"][0], "30.380")
-        self.assertEqual(velocity["‖v_J4‖"][1], "—")
+        self.assertEqual(velocity["v_J4"][0], "30.380")
+        self.assertEqual(velocity["v_J4"][1], "—")
         raw = read_table(directory, 5)
         self.assertEqual(raw["J2"][3], "580.215")
         terms = read_table(directory, 6)
@@ -72,7 +72,7 @@ class TablesTest(unittest.TestCase):
         self.assertEqual(terms["J1"][:2], ["0.000", "0.000"])
         check = read_table(directory, 7)
         self.assertEqual([check[f"a_{axis}"][0] for axis in "xyz"], ["1.345", "0.000", "-0.849"])
-        self.assertEqual(check["‖a_J4‖"][:2], ["1.591", "1.591"])
+        self.assertEqual(check["a_J4"][:2], ["1.591", "1.591"])
         self.assertEqual(check["耦合项"][0], "(0.000, 0.000, 0.000)")
         self.assertIn("单关节模式", markdown)
 
@@ -80,9 +80,9 @@ class TablesTest(unittest.TestCase):
         directory, markdown = self.write(platform_table=shifted(self.theory, LAG_S), platform_label="实测", lag_s=LAG_S)
         self.assertIn("t_k + 0.120 s = 5.136 s", markdown)
         position = read_table(directory, 1)
-        self.assertEqual(position["Δp"][2], "0.000")
+        self.assertEqual(position["Δr"][2], "0.000")
         velocity = read_table(directory, 4)
-        self.assertEqual(velocity["‖v_J4‖"][:2], ["30.380", "30.380"])
+        self.assertEqual(velocity["v_J4"][:2], ["30.380", "30.380"])
         self.assertEqual(velocity["Δv"][0], "0.000")
         self.assertEqual(velocity["ε_v"][0], "0.00")
         self.assertIn("平台实测速度三帧中心差分", markdown)
@@ -90,13 +90,13 @@ class TablesTest(unittest.TestCase):
     def test_platform_without_the_instant_leaves_the_column_empty(self):
         late = shifted(self.theory, 20.0)
         directory, markdown = self.write(platform_table=late)
-        self.assertEqual(read_table(directory, 4)["‖v_J4‖"][1], "—")
+        self.assertEqual(read_table(directory, 4)["v_J4"][1], "—")
         self.assertIn("平台列留空", markdown)
 
     def test_platform_without_acceleration_keeps_position_and_velocity(self):
         no_acceleration = dataclasses.replace(shifted(self.theory, LAG_S), qdd_deg_s2=None, accelerations_mm_s2=None)
         directory, markdown = self.write(platform_table=no_acceleration, lag_s=LAG_S)
-        self.assertEqual(read_table(directory, 4)["‖v_J4‖"][1], "30.380")
+        self.assertEqual(read_table(directory, 4)["v_J4"][1], "30.380")
         self.assertIn("理论速度三帧中心差分（平台实测数据没有加速度列）", markdown)
 
     def test_unknown_lag_reads_the_platform_at_t_k(self):

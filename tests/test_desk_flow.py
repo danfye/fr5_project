@@ -19,7 +19,7 @@ from unittest import mock
 
 import numpy as np
 
-from _support import REPO_ROOT
+from _support import QUIZZES, REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT / "src" / "desk"))
 
@@ -31,7 +31,7 @@ HAVE_QT = importlib.util.find_spec("PySide6") is not None
 def printed_matrix(q: np.ndarray) -> np.ndarray:
     """The forearm's direction cosines by the formula the page prints (joint angles in radians)."""
     source = (REPO_ROOT / "src" / "desk" / "static" / "js" / "exp_kinematics.js").read_text(encoding="utf-8")
-    body = re.search(r"\\mathbf A=\\begin\{bmatrix\}(.*?)\\end\{bmatrix\}", source.replace("\\\\", "\\")).group(1)
+    body = re.search(r"\\boldsymbol A=\\begin\{pmatrix\}(.*?)\\end\{pmatrix\}", source.replace("\\\\", "\\")).group(1)
     values = {"s_1": np.sin(q[0]), "c_1": np.cos(q[0]), "s_{23}": np.sin(q[1] + q[2]), "c_{23}": np.cos(q[1] + q[2])}
 
     def entry(text: str) -> float:
@@ -113,13 +113,29 @@ class GivenQuantitiesTest(unittest.TestCase):
         for value in j4:
             self.assertNotIn(f"{abs(value):.1f}"[:-1], text)
 
-    def test_a_session_with_three_answered_questions_stays_valid(self):
-        """Sessions from before the fourth question open with their answers."""
+    def test_a_session_answered_before_the_questions_changed(self):
+        """Its answers belong to other questions: they are not shown, and the new ones can be answered."""
         kinematics, session = self.session({"preset": "A"}, "1")
-        session.data["quiz"] = {"answers": {"q1": "a", "q2": "b", "q3": "a"}, "correct": 3, "total": 3}
-        self.assertEqual(kinematics.prepare_payload(session)["correct"], 3)
-        with self.assertRaisesRegex(ValueError, "还有 1 道"):
-            kinematics.submit_quiz(session, {"q1": "a", "q2": "b", "q3": "a"})
+        session.data["quiz"] = {"answers": {"q1": "a", "q2": "b", "q3": "a", "q4": "b"}, "correct": 4, "total": 4}
+        self.assertEqual([kinematics.prepare_payload(session)[key] for key in ("answers", "solutions", "correct")], [None] * 3)
+        with self.assertRaisesRegex(ValueError, "还有 6 道"):
+            kinematics.submit_quiz(session, session.data["quiz"]["answers"])
+        kinematics.submit_quiz(session, QUIZZES["e2"])
+        self.assertEqual(kinematics.prepare_payload(session)["correct"], 10)
+
+    def test_ten_questions_in_every_experiment(self):
+        from fr5desk import dynamics, kinematics, statics
+
+        for name, module in (("e1", statics), ("e2", kinematics), ("e3", dynamics)):
+            with self.subTest(name):
+                self.assertEqual({item["key"]: item["answer"] for item in module.QUIZ}, QUIZZES[name])
+                self.assertEqual(len(module.QUIZ), 10)
+                for item in module.QUIZ:
+                    keys, texts = zip(*((option["key"], option["text"]) for option in item["options"]))
+                    self.assertEqual("".join(keys), "abcd"[:len(keys)])
+                    self.assertGreaterEqual(len(set(texts)), 3)
+                    self.assertEqual(len(set(texts)), len(texts))
+                self.assertLessEqual(max(list(QUIZZES[name].values()).count(letter) for letter in "abcd"), 4)
 
 
 class HarnessCase(unittest.TestCase):
@@ -519,7 +535,7 @@ class ResumeTest(HarnessCase):
         harness.begin("e2", ["1"])
         self.assertIsNone(self.harness().get("/api/state")["resume"])          # nothing done in it
         self.assertEqual(list(self.root.glob("sessions/*/*")), [])
-        harness.post("/api/e2/quiz", {"answers": {"q1": "a", "q2": "b", "q3": "a", "q4": "b"}})
+        harness.post("/api/e2/quiz", {"answers": QUIZZES["e2"]})
         self.assertIsNotNone(self.harness().get("/api/state")["resume"])
         harness.walk_on("end")
         self.assertIsNone(self.harness().get("/api/state")["resume"])          # its results are exported

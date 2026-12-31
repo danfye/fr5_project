@@ -78,7 +78,7 @@ figure:nth-of-type(odd):last-of-type { grid-column: 1 / -1; justify-self: center
 figcaption { font-size: 9pt; }
 """
 _SUPERSCRIPT = str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹")
-_SUBSCRIPT = re.compile(r"(?<=[A-Za-z\u0300-\u036f])_([A-Za-z0-9]+)")
+_SUBSCRIPT = re.compile(r"(?<=[A-Za-z\u03b1-\u03c9\u0300-\u036f])_([A-Za-z0-9\u03b1-\u03c9]+)")
 _ACCENTED = re.compile(r"([A-Za-z][\u0300-\u036f]+)")
 _MINUS = re.compile(r"(?<![\w.])-(?=\d)")
 _NUMBER = re.compile(r"[-−]?\d+(\.\d+)?")

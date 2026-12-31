@@ -19,6 +19,10 @@ WEB_INPUT_MODULE = "fr5lab.experiments.kinematics.web_input"
 SCHEME1_INITIAL = [0.0, -90.0, 90.0, 0.0, 20.0, 0.0]
 SCHEME1_SPEEDS_RAD_S = [0.0, 0.0523599, 0.0, 0.0, 0.0, 0.0]
 
+# The right answers to the ten preparation questions of every experiment of the desktop software.
+QUIZZES = {experiment: {f"q{number}": letter for number, letter in enumerate(letters, start=1)}
+           for experiment, letters in (("e1", "acbbacbcab"), ("e2", "bacbcbacba"), ("e3", "bacbacbbac"))}
+
 
 def csv_list(values: Sequence[float]) -> str:
     return ",".join(str(value) for value in values)

@@ -341,11 +341,11 @@ class ConditionView extends StepView {
 
 // ================================================================== 3 手算录入
 // What each group of the guide's tables is about.
-const TABLE_NAMES = { "4.2-1": "位置", "4.2-3": "各关节的速度贡献", "4.2-4": "合成速度", "4.2-6": "切向项与法向项", "4.2-7": "加速度" };
+const TABLE_NAMES = { "4.2-1": "位置", "4.2-3": "各关节的速度贡献", "4.2-4": "合成速度", "4.2-6": "切向加速度与向心加速度", "4.2-7": "加速度" };
 
-/** The vector symbol at the end of an item's name in bold, as in the formulas: 速度贡献 v_2. */
+/** The vector symbol at the end of an item's name with its arrow, as in the formulas: 速度贡献 v_2. */
 function vectorLabel(label) {
-  return String(label).replace(/ ([pva])(?:_(\d))?$/, (_, symbol, index) => ` $\\mathbf ${symbol}${index ? `_${index}` : ""}$`);
+  return String(label).replace(/ ([rva])(?:_(\d))?$/, (_, symbol, index) => ` $\\vec ${symbol}${index ? `_${index}` : ""}$`);
 }
 
 const coordinates = (values, digits) => values.map((v) => num(Math.abs(v) < 0.5 / 10 ** digits ? 0 : v, digits)).join(", ");
@@ -462,7 +462,7 @@ class HandcalcView extends StepView {
     const column = (label) => ({ label, num: true });
     const motion = table(["关节", column(symLabel("q", "°")), column(symLabel("\\dot q", "°/s")), column(symLabel("\\ddot q", "°/s²"))],
       joints.map((name, j) => [h("strong", name), num(hc.q_deg[j], 3), num(hc.qd_deg_s[j], 3), num(hc.qdd_deg_s2[j], 3)]), { rowClass });
-    const place = table(["关节", column(h("span", "中心 ", symLabel("\\mathbf p", "mm"))), column(h("span", "转轴 ", tex("\\mathbf k")))],
+    const place = table(["关节", column(h("span", "中心 ", symLabel("\\boldsymbol r", "mm"))), column(h("span", "转轴 ", tex("\\boldsymbol k")))],
       joints.map((name, j) => [h("strong", name), coordinates(hc.centers_mm[j], 2), coordinates(hc.axes[j], 4)]), { rowClass });
     const given = h("div.given", motion, place, h("p.note", "J4、J5、J6 的转动不改变 J4 中心的位置。"));
     if (!this.roomy) {
@@ -476,30 +476,30 @@ class HandcalcView extends StepView {
   formulas() {
     const link = (this.snap.handcalc?.link_zero_mm || []).map((v) => num(v, 0).replace("−", "-")).join(",\\ ");
     return h("div.formulas",
-      tex(`\\mathbf p_{J_4}=\\mathbf p_{J_3}+\\mathbf A\\,(${link})^{\\mathrm T}\\ \\mathrm{mm}`),
-      tex("\\mathbf A=\\begin{bmatrix}c_1c_{23}&-s_1&-c_1s_{23}\\\\ s_1c_{23}&c_1&-s_1s_{23}\\\\ s_{23}&0&c_{23}\\end{bmatrix}"),
-      h("p", mathText("$\\mathbf A$ 是小臂的方向余弦阵，$s_1=\\sin q_1$，$c_{23}=\\cos(q_2+q_3)$，其余类推；括号里是各关节转角为零时从 J3 指向 J4 的矢量。")),
-      tex("\\mathbf v_i=\\dot q_i\\,\\mathbf k_i\\times\\mathbf r_i,\\quad \\mathbf r_i=\\mathbf p_{J_4}-\\mathbf p_{J_i}"),
-      tex("\\mathbf v=\\textstyle\\sum_i\\mathbf v_i"),
-      tex("\\mathbf a_{\\mathrm t i}=\\ddot q_i\\,\\mathbf k_i\\times\\mathbf r_i"),
-      tex("\\mathbf a_{\\mathrm n i}=\\dot q_i^{\\,2}\\,\\mathbf k_i\\times(\\mathbf k_i\\times\\mathbf r_i)"),
+      tex(`\\boldsymbol r_{J_4}=\\boldsymbol r_{J_3}+\\boldsymbol A\\boldsymbol\\rho^\\prime,\\quad \\boldsymbol\\rho^\\prime=(${link})^{\\mathrm T}\\ \\mathrm{mm}`),
+      tex("\\boldsymbol A=\\begin{pmatrix}c_1c_{23}&-s_1&-c_1s_{23}\\\\ s_1c_{23}&c_1&-s_1s_{23}\\\\ s_{23}&0&c_{23}\\end{pmatrix}"),
+      h("p", mathText("$\\boldsymbol A$ 是小臂的方向余弦阵，$s_1=\\sin q_1$，$c_{23}=\\cos(q_2+q_3)$，其余类推；$\\boldsymbol\\rho^\\prime$ 是从 J3 指向 J4 的矢量在小臂连体基中的坐标阵。")),
+      tex("\\vec v_i=\\dot q_i\\,\\vec k_i\\times\\vec\\rho_i,\\quad \\vec\\rho_i=\\vec r_{J_4}-\\vec r_{J_i}"),
+      tex("\\vec v=\\textstyle\\sum_i\\vec v_i"),
+      tex("\\vec a_{\\alpha i}=\\ddot q_i\\,\\vec k_i\\times\\vec\\rho_i"),
+      tex("\\vec a_{\\omega i}=\\dot q_i^{\\,2}\\,\\vec k_i\\times(\\vec k_i\\times\\vec\\rho_i)"),
       this.acceleration(movingJoints(this.snap)),
       h("p", "角速度和角加速度先换成弧度。"));
   }
 
   /** The acceleration of J4 with J1 alone, with J2 and J3, and with all three (manual, eqs 4.2-6, 4.2-9a and 4.2-9c). */
   acceleration(moving) {
-    if (moving.length === 1) return tex(`\\mathbf a=\\mathbf a_{\\mathrm t${moving[0] + 1}}+\\mathbf a_{\\mathrm n${moving[0] + 1}}`);
-    const forearm = "\\mathbf a_{J_3}+\\boldsymbol\\varepsilon\\times\\mathbf r_3+\\boldsymbol\\omega\\times(\\boldsymbol\\omega\\times\\mathbf r_3)";
-    const rates = "\\boldsymbol\\omega=(\\dot q_2+\\dot q_3)\\mathbf k_3,\\quad \\boldsymbol\\varepsilon=(\\ddot q_2+\\ddot q_3)\\mathbf k_3";
+    if (moving.length === 1) return tex(`\\vec a=\\vec a_{\\alpha ${moving[0] + 1}}+\\vec a_{\\omega ${moving[0] + 1}}`);
+    const forearm = "\\vec a_{J_3}+\\vec\\alpha\\times\\vec\\rho_3+\\vec\\omega\\times(\\vec\\omega\\times\\vec\\rho_3)";
+    const rates = "\\vec\\omega=(\\dot q_2+\\dot q_3)\\vec k_3,\\quad \\vec\\alpha=(\\ddot q_2+\\ddot q_3)\\vec k_3";
     if (!moving.includes(0)) {
-      return [tex(`\\mathbf a=${forearm}`), tex(rates),
-        h("p", mathText("以 J3 为基点，$\\mathbf a_{J_3}$ 由大臂绕 J2 的转动求得。"))];
+      return [tex(`\\vec a=${forearm}`), tex(rates),
+        h("p", mathText("以 J3 为基点，$\\vec a_{J_3}$ 由大臂绕 J2 的转动求得。"))];
     }
-    return [tex("\\mathbf a=\\mathbf a_{\\mathrm e}+\\mathbf a_{\\mathrm r}+\\mathbf a_{\\mathrm c}"),
-      tex("\\mathbf a_{\\mathrm e}=\\mathbf a_{\\mathrm t1}+\\mathbf a_{\\mathrm n1},\\quad \\mathbf a_{\\mathrm c}=2\\dot q_1\\mathbf k_1\\times(\\mathbf v_2+\\mathbf v_3)"),
-      tex(`\\mathbf a_{\\mathrm r}=${forearm}`), tex(rates),
-      h("p", mathText("动系随 J1 转动：$\\mathbf a_{\\mathrm e}$ 为牵连加速度，$\\mathbf a_{\\mathrm c}$ 为科氏加速度；相对加速度 $\\mathbf a_{\\mathrm r}$ 按 J1 不动计算，以 J3 为基点，$\\mathbf a_{J_3}$ 由大臂绕 J2 的转动求得。"))];
+    return [tex("\\vec a=\\vec a^{\\,\\mathrm e}+\\vec a^{\\,\\mathrm r}+\\vec a^{\\,\\mathrm C}"),
+      tex("\\vec a^{\\,\\mathrm e}=\\vec a_{\\alpha 1}+\\vec a_{\\omega 1},\\quad \\vec a^{\\,\\mathrm C}=2\\vec\\omega_1\\times(\\vec v_2+\\vec v_3)"),
+      tex(`\\vec a^{\\,\\mathrm r}=${forearm}`), tex(rates),
+      h("p", mathText("动基随 J1 转动，$\\vec\\omega_1=\\dot q_1\\vec k_1$。$\\vec a^{\\,\\mathrm e}$ 为牵连加速度，$\\vec a^{\\,\\mathrm C}$ 为科氏加速度；相对加速度 $\\vec a^{\\,\\mathrm r}$ 按 J1 不动计算，以 J3 为基点，$\\vec a_{J_3}$ 由大臂绕 J2 的转动求得。"))];
   }
 
   renderChart(body) {
@@ -583,9 +583,9 @@ class TheoryView extends StepView {
     const p = this.snap.theory?.peaks || {};
     const row = (name, symbol, unit, now, peak) => [h("span", name, " ", tex(symbol)), now, peak, unit];
     const rows = [
-      row("位移", "|\\Delta\\mathbf r|", "mm", num(c.position?.theory?.[i], DIGITS.position), num(p.position_mm, DIGITS.position)),
-      row("速度", "|\\mathbf v|", "mm/s", num(c.velocity?.theory?.[i], DIGITS.velocity), num(p.speed_mm_s, DIGITS.velocity)),
-      row("加速度", "|\\mathbf a|", "mm/s²", num(c.acceleration?.theory?.[i], DIGITS.acceleration), num(p.accel_mm_s2, DIGITS.acceleration)),
+      row("位移", "|\\Delta\\vec r|", "mm", num(c.position?.theory?.[i], DIGITS.position), num(p.position_mm, DIGITS.position)),
+      row("速度", "|\\vec v|", "mm/s", num(c.velocity?.theory?.[i], DIGITS.velocity), num(p.speed_mm_s, DIGITS.velocity)),
+      row("加速度", "|\\vec a|", "mm/s²", num(c.acceleration?.theory?.[i], DIGITS.acceleration), num(p.accel_mm_s2, DIGITS.acceleration)),
       ...movingJoints(this.snap).map((j) => row("转角", `q_${j + 1}`, "°", num(s.q_deg?.[i]?.[j], DIGITS.angle), "")),
     ];
     this.readout.append(table(["J4", { label: `${num(s.time_s[i], 3)} s 时`, num: true }, { label: "最大值", num: true }, "单位"], rows, { cls: "dtable-values" }));

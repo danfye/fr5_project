@@ -50,7 +50,7 @@ ITEMS = (
     Item("middle", _WORK, "中点的阻力", "N", (r"H(s_m/2)",)),
     Item("end", _WORK, "终点的阻力", "N", (r"H(s_m)",)),
     Item("work", _WORK, "阻力功", "J", ("W",)),
-    Item("inertia", _WORK, "惯性力", "N", (r"ma_m",)),
+    Item("inertia", _WORK, "惯性力", "N", ("F^*",)),
 )
 _ITEM = {item.key: item for item in ITEMS}
 

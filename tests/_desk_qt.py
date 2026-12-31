@@ -146,6 +146,7 @@ class Page:
         pump(0.3)
 
     def click(self, selector: str) -> None:
+        self.wait("!document.querySelector('.modal-backdrop.is-leaving')", 5)       # it takes the clicks until it is gone
         QTest.mouseClick(self._target(), Qt.LeftButton, Qt.NoModifier, self.centre(selector))
         pump(0.3)
 

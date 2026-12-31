@@ -85,6 +85,14 @@ class ManualTest(unittest.TestCase):
                 with self.subTest(new), self.assertRaises(AssertionError):
                     self.builder.check_numbers(source)
 
+    def test_symbols_are_those_of_the_textbook(self):
+        """Vectors with an arrow, column matrices in bold italic between round brackets (docs/experiments/教材符号对照.md)."""
+        outline = (ROOT / "机械臂理论力学实验.md").read_text(encoding="utf-8")
+        for name, text in {**self.texts, "总纲": outline}.items():
+            with self.subTest(name):
+                self.assertNotRegex(text, r"\\mathbf|bmatrix|\\overrightarrow|位置矢量|运动副|转动副")
+                self.assertIn(r"\vec ", text)
+
     def test_unknown_markdown_is_refused(self):
         for line in ("- 列表", "> 引用", "| a | b |\n| --- |", "![a](a.png) 文字"):
             with self.subTest(line), self.assertRaises(ValueError):
@@ -95,13 +103,23 @@ class ManualTest(unittest.TestCase):
     def omml(self, latex):
         return self.builder._Latex(latex, display=True).omml()
 
+    def test_bars_and_single_signs(self):
+        """|v| is a pair of brackets and the sign of e⁺ or F* plain text; LibreOffice shows ¿ for them otherwise."""
+        bars = self.omml(r"h=|\vec k\times\vec\rho|+\left|a\right|").findall(f"{MATH_NS}d")
+        self.assertEqual([[mark.get(f"{MATH_NS}val") for mark in pair.find(f"{MATH_NS}dPr")] for pair in bars], [["|", "|"]] * 2)
+        for latex in (r"\vec e^{\,+}", r"\vec F^{\,*}", "F^{*}", "e^{-}"):
+            with self.subTest(latex):
+                sign = self.omml(latex).find(f".//{MATH_NS}sup/{MATH_NS}r")
+                self.assertIsNotNone(sign.find(f"{MATH_NS}rPr/{MATH_NS}nor"))
+
     def test_operand_of_a_sum_keeps_its_brackets(self):
-        operand = self.omml(r"\sum_i(\mathbf{r}_i-\mathbf{r}_O)\times\mathbf{F}_i+a").find(f"{MATH_NS}nary/{MATH_NS}e")
+        operand = self.omml(r"\sum_{i=1}^{n}(\vec r_i-\vec r_O)\times\vec F_i+a").find(f"{MATH_NS}nary/{MATH_NS}e")
         text = "".join(run.text for run in operand.iter(f"{MATH_NS}t"))
         self.assertEqual(text, "(ri−rO)×Fi")
 
     def test_display_constructions(self):
-        for latex, tag in ((r"\min_\beta\frac{a}{b}", "limLow"), (r"\begin{bmatrix} a \\ b \end{bmatrix}", "m"),
+        for latex, tag in ((r"\min_\beta\frac{a}{b}", "limLow"), (r"\begin{pmatrix} a \\ b \end{pmatrix}", "m"),
+                           (r"\vec F^{\,\mathrm{n}}", "acc"),
                            (r"\left(\frac{a}{b}\right)", "d"), (r"\sqrt{a}", "rad"), (r"\int_0^sH\,\mathrm{d}s", "nary")):
             with self.subTest(latex):
                 self.assertIsNotNone(self.omml(latex).find(f".//{MATH_NS}{tag}"))

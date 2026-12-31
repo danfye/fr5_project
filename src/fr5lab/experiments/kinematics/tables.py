@@ -143,28 +143,28 @@ def build_tables(
             _number(p.position[axis]) if p else NO_VALUE,
             _number(p.position[axis] - position[axis]) if p else NO_VALUE, "mm",
         ])
-    position_table.rows.append(["Δp", "", "", _number(np.linalg.norm(p.position - position)) if p else NO_VALUE, "mm"])
+    position_table.rows.append(["Δr", "", "", _number(np.linalg.norm(p.position - position)) if p else NO_VALUE, "mm"])
     position_table.rows.append(["坐标系与单位核对", "控制器基坐标系", "同一基坐标系", "原点在安装基座中心，z 沿 J1 轴向上", "mm"])
-    position_table.notes.append("误差 = 平台值 − 理论值；Δp 为三个分量误差合成的大小。")
+    position_table.notes.append("误差 = 平台值 − 理论值；Δr 为三个分量误差合成的大小。")
 
     velocity_raw = Table("4.2-2", "目标点速度计算原始数据",
-                         ["来源关节", "q̇_i / rad·s⁻¹", "r_i = (r_ix, r_iy, r_iz) / mm", "关节正轴 k_i", "正方向 e_i⁺"])
+                         ["来源关节", "q̇_i / rad·s⁻¹", "ρ_i = (ρ_ix, ρ_iy, ρ_iz) / mm", "关节正轴 k_i", "正方向 e_i⁺"])
     contributions = Table("4.2-3", "各关节对目标点的速度贡献",
-                          ["来源关节", "‖v_i‖ / mm·s⁻¹", "v_ix / mm·s⁻¹", "v_iy / mm·s⁻¹", "v_iz / mm·s⁻¹"])
+                          ["来源关节", "v_i / mm·s⁻¹", "v_ix / mm·s⁻¹", "v_iy / mm·s⁻¹", "v_iz / mm·s⁻¹"])
     for i, name in enumerate(joint_names):
         velocity_raw.rows.append([name, _number(np.radians(qd[i]), 5), _vector(arms[i]), _vector(axes[i], 4),
                                   _unit(np.cross(axes[i], arms[i]))])
         term = motion.velocity_terms[i]
         contributions.rows.append([name, _number(np.linalg.norm(term)), *(_number(v) for v in term)])
-    velocity_raw.notes.append("r_i 从关节 i 的中心指向目标点（式 4.2-1a）；e_i⁺ = k_i × r_i / ‖k_i × r_i‖（式 4.2-3a）。")
-    contributions.notes.append("v_i = q̇_i (k_i × r_i)（式 4.2-1c）。")
+    velocity_raw.notes.append("ρ_i 从关节 i 的中心指向目标点（式 4.2-1a）；e_i⁺ = k_i × ρ_i / |k_i × ρ_i|（式 4.2-3a）。")
+    contributions.notes.append("v_i = q̇_i k_i × ρ_i（式 4.2-1c）。")
 
     velocity = motion.velocity
     velocity_sum = Table("4.2-4", "目标点速度合成结果", ["项目", "理论计算值", f"平台{p.label}值" if p else "平台值", "单位", "说明"])
     for axis, name in enumerate("xyz"):
         velocity_sum.rows.append([f"v_{name}", _number(velocity[axis]), _number(p.velocity[axis]) if p else NO_VALUE,
                                   "mm/s", "表 4.2-3 各关节分量之和（式 4.2-4）"])
-    velocity_sum.rows.append([f"‖v_{point}‖", _number(np.linalg.norm(velocity)),
+    velocity_sum.rows.append([f"v_{point}", _number(np.linalg.norm(velocity)),
                               _number(np.linalg.norm(p.velocity)) if p else NO_VALUE, "mm/s", "式 4.2-5"])
     velocity_sum.rows.append(["主要运动方向", main_direction(velocity), main_direction(p.velocity) if p else NO_VALUE,
                               "-", "按分量的正负和大小"])
@@ -175,9 +175,9 @@ def build_tables(
         velocity_sum.rows.append(["ε_v", _number(relative, 2), "", "%", f"式 4.2-5c，δ = {VELOCITY_FLOOR_MM_S:g} mm/s"])
 
     accel_raw = Table("4.2-5", "单关节加速度计算原始数据",
-                      ["来源关节", "q̇_i / rad·s⁻¹", "q̈_i / rad·s⁻²", "r_i / mm", "d_i / mm", "e_ti", "e_ni"])
+                      ["来源关节", "q̇_i / rad·s⁻¹", "q̈_i / rad·s⁻²", "ρ_i / mm", "h_i / mm", "e_αi", "e_ωi"])
     accel_terms = Table("4.2-6", f"各关节单独运动时对 {point} 的加速度贡献",
-                        ["来源关节", "切向项 / mm·s⁻²", "法向项 / mm·s⁻²", "a_ix / mm·s⁻²", "a_iy / mm·s⁻²", "a_iz / mm·s⁻²"])
+                        ["来源关节", "切向加速度 / mm·s⁻²", "向心加速度 / mm·s⁻²", "a_ix / mm·s⁻²", "a_iy / mm·s⁻²", "a_iz / mm·s⁻²"])
     for i, name in enumerate(joint_names):
         terms = singles[i]
         accel_raw.rows.append([name, _number(np.radians(qd[i]), 5), _number(np.radians(qdd[i]), 5), _vector(arms[i]),
@@ -185,8 +185,8 @@ def build_tables(
         total = terms.tangential + terms.normal
         accel_terms.rows.append([name, _number(np.linalg.norm(terms.tangential)), _number(np.linalg.norm(terms.normal)),
                                  *(_number(v) for v in total)])
-    accel_raw.notes.append("d_i = ‖k_i × r_i‖（式 4.2-7a）；e_ti、e_ni 见式 4.2-7b，对应项为零时不定义。")
-    accel_terms.notes.append("a_i = q̈_i k_i × r_i + q̇_i² k_i × (k_i × r_i)（式 4.2-6），只适用于其余关节锁定的单关节运动。")
+    accel_raw.notes.append("h_i = |k_i × ρ_i|（式 4.2-7a），是目标点到转轴的距离；e_αi、e_ωi 见式 4.2-7b，对应的加速度为零时不定义。")
+    accel_terms.notes.append("a_i = q̈_i k_i × ρ_i + q̇_i² k_i × (k_i × ρ_i)（式 4.2-6），只适用于其余关节锁定的单关节运动。")
 
     acceleration = motion.acceleration
     if p is not None and p.acceleration is not None:
@@ -205,7 +205,7 @@ def build_tables(
     for axis, name in enumerate("xyz"):
         check.rows.append([f"a_{name}", _number(acceleration[axis]), difference_text(lambda d: _number(d[axis])),
                            "mm/s²", "理论值与有限差分值分别记录"])
-    check.rows.append([f"‖a_{point}‖", _number(np.linalg.norm(acceleration)),
+    check.rows.append([f"a_{point}", _number(np.linalg.norm(acceleration)),
                        difference_text(lambda d: _number(np.linalg.norm(d))), "mm/s²", "式 4.2-10"])
     check.rows.append(["主要加速度方向", main_direction(acceleration), difference_text(main_direction),
                        "-", "按分量的正负和大小"])

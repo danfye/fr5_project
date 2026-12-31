@@ -3,11 +3,11 @@
 Following tables 4.2-1 to 4.2-7 of the guide, at one instant t_k a group computes for the
 target point (default J4 centre):
 
-- its position p (table 4.2-1);
-- the velocity contribution v_i = q̇_i k_i × r_i of every moving joint and their sum v
+- its position r (table 4.2-1);
+- the velocity contribution v_i = q̇_i k_i × ρ_i of every moving joint and their sum v
   (tables 4.2-3, 4.2-4);
-- the magnitudes of the tangential term q̈_i k_i × r_i and the normal term
-  q̇_i² k_i × (k_i × r_i) of every moving joint (table 4.2-6), and the complete acceleration
+- the magnitudes of the tangential term q̈_i k_i × ρ_i and the centripetal term
+  q̇_i² k_i × (k_i × ρ_i) of every moving joint (table 4.2-6), and the complete acceleration
   a = J q̈ + J̇ q̇ (table 4.2-7, eq. 4.2-9; with several joints it is not the sum of the
   single-joint terms).
 
@@ -17,7 +17,7 @@ middle of the cycloid (q̈ = 0, so the tangential term vanishes). The software g
 t_k, q, q̇, q̈ of the joints that move the point, their centres and their axes, and the vector from
 the last of these centres to the point at zero joint angles: for J4 the forearm vector J3→J4,
 (−395, 138, 0) mm. The group turns it with the forearm's direction cosine matrix
-A = R_z(q1)·R_(0,−1,0)(q2 + q3) to find p = p_J3 + A·(−395, 138, 0)ᵀ. The page gives A as a formula
+A = R_z(q1)·R_(0,−1,0)(q2 + q3) to find r = r_J3 + A·(−395, 138, 0)ᵀ. The page gives A as a formula
 in the joint angles only; neither its numbers nor the position of J4 are handed out. The theory
 values become visible once the items are passed or the tries are used up. Each item is judged by
 :func:`fr5lab.tolerance.judge_handcalc`.
@@ -93,13 +93,13 @@ def moving_sources(trajectory: JointTrajectory, index: int, point: str = "J4") -
 
 
 def items_for(sources: Sequence[int], point: str = "J4") -> List[Item]:
-    items = [Item("position", f"{point} 位置 p", "mm", 3, "4.2-1")]
+    items = [Item("position", f"{point} 位置 r", "mm", 3, "4.2-1")]
     items += [Item(f"velocity_{JOINT_NAMES[j]}", f"{JOINT_NAMES[j]} 的速度贡献 v_{j + 1}", "mm/s", 3, "4.2-3")
               for j in sources]
     items.append(Item("velocity", f"{point} 速度 v", "mm/s", 3, "4.2-4"))
     for j in sources:
-        items.append(Item(f"tangential_{JOINT_NAMES[j]}", f"{JOINT_NAMES[j]} 切向项大小 |a_t{j + 1}|", "mm/s²", 1, "4.2-6"))
-        items.append(Item(f"normal_{JOINT_NAMES[j]}", f"{JOINT_NAMES[j]} 法向项大小 |a_n{j + 1}|", "mm/s²", 1, "4.2-6"))
+        items.append(Item(f"tangential_{JOINT_NAMES[j]}", f"{JOINT_NAMES[j]} 切向加速度 a_α{j + 1}", "mm/s²", 1, "4.2-6"))
+        items.append(Item(f"normal_{JOINT_NAMES[j]}", f"{JOINT_NAMES[j]} 向心加速度 a_ω{j + 1}", "mm/s²", 1, "4.2-6"))
     items.append(Item("acceleration", f"{point} 加速度 a", "mm/s²", 3, "4.2-7"))
     return items
 

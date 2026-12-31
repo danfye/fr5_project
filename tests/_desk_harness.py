@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from _support import REPO_ROOT
+from _support import QUIZZES, REPO_ROOT
 from _virtual_controller import PATIENT_STATION, VirtualArm, VirtualController, patient_frames
 
 sys.path.insert(0, str(REPO_ROOT / "src" / "desk"))
@@ -34,7 +34,7 @@ enabled = true
 ip = "127.0.0.1"
 restore_manual_on_exit = false
 """ + PATIENT_STATION
-QUIZ = {"q1": "a", "q2": "b", "q3": "a", "q4": "b"}
+QUIZ = QUIZZES["e2"]
 ORDER = ("prepare", "condition", "handcalc", "theory", "simulation", "real", "compare", "report")
 
 

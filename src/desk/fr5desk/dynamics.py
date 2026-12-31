@@ -45,6 +45,7 @@ NAMES = {"H": "水平阻力", "V": "竖直力", "M": "力矩", "W": "阻力功"}
 FACTORS = {"depth": "深度", "rake": "倾角", "speed": "速度"}
 SLOW_M_S = 0.010        # the simulation is 5 to 14 % too low at this speed (docs/experiments/推板推沙SPH方案.md, V5)
 
+# Symbols and terms are those of the textbook (docs/experiments/教材符号对照.md); the sand has its own.
 INTRO = [
     "机械臂带着推板在沙中水平推进，六维力传感器测出沙对推板的作用力和力矩。推板前方被推动的沙近似为一个沿平面滑动的楔体，楔体连同堆沙的重力为",
     r"$$G=\gamma wd^2\left(\frac{\cot\alpha+\cot\beta}{2}+\frac{s}{d}\right)$$",
@@ -53,18 +54,36 @@ INTRO = [
     r"考虑板宽和滑动面的形状以后，水平阻力 $H$ 和竖直力 $V$（向上为正）为",
     r"$$H=k\,[RH_0+H_1-H_0]$$",
     r"$$V=-H\cot(\alpha+\delta)$$",
-    "推板匀速推进时动能不变，机械臂对推板做的功等于克服沙的阻力所做的功",
+    "推板匀速推进时动能不变。由动能定理，机械臂对推板做的功等于克服沙的阻力所做的功",
     r"$$W=\int_0^{s_m}H\,\mathrm ds$$",
+    r"推板起步时有加速度，它的惯性力为 $\vec F^*=-m\vec a_C$，$\vec a_C$ 是质心的加速度。起步很平缓，惯性力比沙的阻力小得多。",
 ]
 QUIZ = [
     {"key": "q1", "text": "推板在沙中匀速水平推进，机械臂对推板做的功等于",
      "options": [{"key": "a", "text": "推板动能的增加"}, {"key": "b", "text": "克服沙的阻力所做的功"},
                  {"key": "c", "text": "推板重力势能的增加"}], "answer": "b"},
-    {"key": "q2", "text": r"推板竖直（$\alpha=90^\circ$）向前推沙，沙沿板面上升，沙对推板的竖直分力",
+    {"key": "q2", "text": "推板作匀速平移时，作用在推板上的所有外力的主矢",
+     "options": [{"key": "a", "text": "为零"}, {"key": "b", "text": "沿推进方向"}, {"key": "c", "text": "与推进方向相反"}], "answer": "a"},
+    {"key": "q3", "text": r"推板起步时作平移，质量为 $m$，质心的加速度为 $\vec a_C$。它的惯性力",
+     "options": [{"key": "a", "text": r"大小为 $ma_C$，与加速度方向相同"}, {"key": "b", "text": "为零"},
+                 {"key": "c", "text": r"大小为 $ma_C$，与加速度方向相反"}], "answer": "c"},
+    {"key": "q4", "text": "沙沿板面滑动时，沙对推板的合力与板面法线的夹角等于",
+     "options": [{"key": "a", "text": r"推板的倾角 $\alpha$"}, {"key": "b", "text": r"板与沙的摩擦角 $\delta$"},
+                 {"key": "c", "text": r"滑动面的倾角 $\beta$"}], "answer": "b"},
+    {"key": "q5", "text": r"推板竖直（$\alpha=90^\circ$）向前推沙，沙沿板面上升，沙对推板的竖直分力",
      "options": [{"key": "a", "text": "向上"}, {"key": "b", "text": "向下"}, {"key": "c", "text": "为零"}], "answer": "a"},
-    {"key": "q3", "text": "还没有堆沙时，插入深度增大到原来的 2 倍，按楔体公式，水平力 $H_0$ 增大到原来的",
+    {"key": "q6", "text": "还没有堆沙时，沙对推板的压力从沙面到板尖按三角形分布，合力作用点到板尖的高度是插入深度的",
+     "options": [{"key": "a", "text": r"$\dfrac12$"}, {"key": "b", "text": r"$\dfrac23$"}, {"key": "c", "text": r"$\dfrac13$"}],
+     "answer": "c"},
+    {"key": "q7", "text": "板的前表面通过传感器原点 $O_s$，沙的作用力作用在前表面上。对 $O_s$ 有力矩的是",
+     "options": [{"key": "a", "text": "沿板面的分力"}, {"key": "b", "text": "垂直于板面的分力"},
+                 {"key": "c", "text": "沿板面的分力和垂直于板面的分力"}], "answer": "b"},
+    {"key": "q8", "text": "还没有堆沙时，插入深度增大到原来的 2 倍，按楔体公式，水平力 $H_0$ 增大到原来的",
      "options": [{"key": "a", "text": "2 倍"}, {"key": "b", "text": "4 倍"}, {"key": "c", "text": "8 倍"}], "answer": "b"},
-    {"key": "q4", "text": "每次推沙之前，先在沙面上方清零，是为了",
+    {"key": "q9", "text": r"滑动面与水平面的夹角 $\beta$ 事先不知道，按楔体公式计算时取",
+     "options": [{"key": "a", "text": "使水平力最小的角度"}, {"key": "b", "text": "使水平力最大的角度"},
+                 {"key": "c", "text": r"与推板的倾角 $\alpha$ 相等的角度"}], "answer": "a"},
+    {"key": "q10", "text": "每次推沙之前，先在沙面上方清零，是为了",
      "options": [{"key": "a", "text": "扣除沙对推板的作用力"}, {"key": "b", "text": "让推板停止振动"},
                  {"key": "c", "text": "扣除推板的自重和传感器的零点"}], "answer": "c"},
 ]

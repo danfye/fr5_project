@@ -376,7 +376,7 @@ class HandcalcView extends Box3D(StepView) {
       tex("\\tan\\varphi_r=\\sin\\varphi,\\quad H_0=H_1\\big|_{s=0}"), tex("H=k\\,[RH_0+H_1-H_0]"),
       tex("V=-H\\cot(\\alpha+\\delta)"), tex("h=\\dfrac13\\left(d+\\dfrac{s}{\\cot\\alpha+\\cot\\beta}\\right)"),
       tex("F_n=H\\sin\\alpha-V\\cos\\alpha"), tex("M=F_n\\left(L-\\dfrac{h}{\\sin\\alpha}\\right)"),
-      tex("W\\approx\\dfrac{s_m}{6}\\left[H(0)+4H\\left(\\tfrac{s_m}{2}\\right)+H(s_m)\\right]"), tex("ma_m=m\\,\\dfrac{\\pi v}{2t_0}"));
+      tex("W\\approx\\dfrac{s_m}{6}\\left[H(0)+4H\\left(\\tfrac{s_m}{2}\\right)+H(s_m)\\right]"), tex("F^*=m\\,\\dfrac{\\pi v}{2t_0}"));
   }
 }
 
@@ -426,7 +426,7 @@ class TheoryView extends PushStep {
   renderValues(node) {
     const results = this.cases.map((item) => this.snap.theory.cases[item.key]);
     const rows = QUANTITIES.map((item) => [symbolOf(item), ...results.map((result) => fixed(result[item.key], item.digits))]);
-    rows.push([h("span", "惯性力 ", tex("ma_m"), " (N)"), ...results.map((result) => fixed(result.inertia, 3))]);
+    rows.push([h("span", "惯性力 ", tex("F^*"), " (N)"), ...results.map((result) => fixed(result.inertia, 3))]);
     const ratio = results[1].H / results[0].H;
     const { label } = FACTORS.find((item) => item.value === this.snap.condition.factor);
     const more = Math.abs(ratio - 1) < 0.005 ? "两个工况的水平阻力相同" : `工况 2 的水平阻力是工况 1 的 ${num(ratio, 2)} 倍`;

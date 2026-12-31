@@ -58,33 +58,56 @@ BLANK = {"", "—", "-"}               # empty cells of the guide tables
 MESH_COLORS = {"base": "#7d8794", "child7": "#9aa3ad"}
 MESH_COLOR = "#c9ced5"
 
-# Shown on step 1. $…$ is an inline LaTeX formula, a paragraph in $$…$$ a formula on its own line;
-# symbols as in the guide §4.2 (k_i is the unit vector of joint axis i).
+# Shown on step 1. $…$ is an inline LaTeX formula, a paragraph in $$…$$ a formula on its own line.
+# Symbols and terms are those of the textbook (docs/experiments/教材符号对照.md); k_i is the unit vector
+# of joint axis i.
 INTRO = [
     "机械臂上的给定点 J4 是第 4 关节的中心。J1、J2、J3 转动时 J4 随之运动，它的速度和加速度可以用基点法求出。",
-    r"第 $i$ 个关节以角速度 $\dot q_i$ 绕单位轴 $\mathbf k_i$ 转动，使 J4 获得速度",
-    r"$$\mathbf v_i=\dot q_i\,\mathbf k_i\times\mathbf r_i,\qquad \mathbf r_i=\mathbf p_{J_4}-\mathbf p_{J_i}$$",
-    "J4 的速度等于各关节产生的速度的矢量和。只有一个关节转动时，加速度由切向和法向两项组成：",
-    r"$$\mathbf a=\boldsymbol\varepsilon\times\mathbf r+\boldsymbol\omega\times(\boldsymbol\omega\times\mathbf r)$$",
-    "几个关节同时转动时，还要加上各关节相互影响产生的加速度。",
+    r"第 $i$ 个关节绕转轴转动的角速度为 $\vec\omega_i=\dot q_i\vec k_i$，$\vec k_i$ 是沿转轴的单位矢量。以关节中心 $J_i$ 为基点，J4 由此获得速度",
+    r"$$\vec v_i=\vec\omega_i\times\vec\rho_i,\qquad \vec\rho_i=\vec r_{J_4}-\vec r_{J_i}$$",
+    "J4 的速度等于各关节产生的速度的矢量和。只有一个关节转动时，加速度等于切向加速度与向心加速度之和：",
+    r"$$\vec a=\vec\alpha\times\vec\rho+\vec\omega\times(\vec\omega\times\vec\rho)$$",
+    r"$\vec\alpha$ 是角加速度。几个关节同时转动时，还要加上各关节相互影响产生的加速度，例如科氏加速度。",
 ]
 QUIZ = [
-    {"key": "q1", "text": r"关节 $i$ 以角速度 $\dot q_i$ 绕单位轴 $\mathbf k_i$ 转动，J4 因此获得的速度是",
-     "options": [{"key": "a", "text": r"$\dot q_i\,\mathbf k_i\times(\mathbf p_{J_4}-\mathbf p_{J_i})$"},
-                 {"key": "b", "text": r"$\dot q_i\,(\mathbf p_{J_4}-\mathbf p_{J_i})\times\mathbf k_i$"},
-                 {"key": "c", "text": r"$\dot q_i\,|\mathbf p_{J_4}-\mathbf p_{J_i}|$，方向沿 $\mathbf k_i$"}], "answer": "a"},
-    {"key": "q2", "text": "只有一个关节匀速转动时，J4 的加速度",
-     "options": [{"key": "a", "text": "为零"}, {"key": "b", "text": "只有法向项，指向转轴"},
-                 {"key": "c", "text": "只有切向项"}], "answer": "b"},
-    {"key": "q3", "text": "测量曲线比理论曲线晚一小段时间，计算误差之前应当",
+    {"key": "q1", "text": r"小臂连体基相对基坐标系的方向余弦阵为 $\boldsymbol A$，从 J3 指向 J4 的矢量在小臂连体基中的坐标阵为 $\boldsymbol\rho'$。"
+                          r"在基坐标系中，J4 的坐标阵是",
+     "options": [{"key": "a", "text": r"$\boldsymbol r_{J_3}+\boldsymbol\rho'$"},
+                 {"key": "b", "text": r"$\boldsymbol r_{J_3}+\boldsymbol A\boldsymbol\rho'$"},
+                 {"key": "c", "text": r"$\boldsymbol A(\boldsymbol r_{J_3}+\boldsymbol\rho')$"}], "answer": "b"},
+    {"key": "q2", "text": r"关节 $i$ 以角速度 $\dot q_i\vec k_i$ 转动，$\vec\rho_i$ 从 $J_i$ 指向 J4。J4 因此获得的速度是",
+     "options": [{"key": "a", "text": r"$\dot q_i\,\vec k_i\times\vec\rho_i$"},
+                 {"key": "b", "text": r"$\dot q_i\,\vec\rho_i\times\vec k_i$"},
+                 {"key": "c", "text": r"$\dot q_i\,\rho_i\,\vec k_i$"}], "answer": "a"},
+    {"key": "q3", "text": "计算小臂上 J4 的速度时，把基点由 J3 换成小臂上的另一点，则",
+     "options": [{"key": "a", "text": "小臂的角速度和基点的速度都不变"}, {"key": "b", "text": "小臂的角速度改变，基点的速度不变"},
+                 {"key": "c", "text": "小臂的角速度不变，基点的速度一般要改变"}], "answer": "c"},
+    {"key": "q4", "text": r"J1 不动，J2、J3 同时转动，两轴平行，$\vec k_2=\vec k_3$。小臂的角速度是",
+     "options": [{"key": "a", "text": r"$\dot q_3\vec k_3$"}, {"key": "b", "text": r"$(\dot q_2+\dot q_3)\vec k_3$"},
+                 {"key": "c", "text": r"$(\dot q_3-\dot q_2)\vec k_3$"}], "answer": "b"},
+    {"key": "q5", "text": "只有 J1 匀速转动时，J4 的加速度",
+     "options": [{"key": "a", "text": "为零"}, {"key": "b", "text": "只有切向加速度"},
+                 {"key": "c", "text": "只有向心加速度，指向转轴"}], "answer": "c"},
+    {"key": "q6", "text": "只有 J1 转动，角速度增大到原来的 2 倍，J4 的向心加速度增大到原来的",
+     "options": [{"key": "a", "text": "2 倍"}, {"key": "b", "text": "4 倍"}, {"key": "c", "text": "8 倍"}], "answer": "b"},
+    {"key": "q7", "text": r"J1、J2、J3 同时转动，取随 J1 转动的动基，J1 的角速度为 $\vec\omega_1$，J4 的相对速度为 $\vec v^{\,\mathrm r}$。J4 的科氏加速度是",
+     "options": [{"key": "a", "text": r"$2\vec\omega_1\times\vec v^{\,\mathrm r}$"},
+                 {"key": "b", "text": r"$\vec\omega_1\times\vec v^{\,\mathrm r}$"},
+                 {"key": "c", "text": r"$2\vec v^{\,\mathrm r}\times\vec\omega_1$"}], "answer": "a"},
+    {"key": "q8", "text": r"转动铰 J2 连接转台 $\alpha$ 和大臂 $\beta$，限制 5 个自由度，只留下绕轴的转动。用 $\boldsymbol r$、$\boldsymbol k$、$\boldsymbol A$ "
+                          r"表示由两个刚体分别算出的 J2 中心坐标、转轴方向和方向余弦阵，约束方程是",
+     "options": [{"key": "a", "text": r"$\boldsymbol r_\alpha-\boldsymbol r_\beta=\boldsymbol 0$（3 个方程）"},
+                 {"key": "b", "text": r"$\boldsymbol r_\alpha-\boldsymbol r_\beta=\boldsymbol 0$（3 个方程）和 "
+                                      r"$\boldsymbol A_\alpha-\boldsymbol A_\beta=\boldsymbol 0$（3 个独立方程）"},
+                 {"key": "c", "text": r"$\boldsymbol r_\alpha-\boldsymbol r_\beta=\boldsymbol 0$（3 个方程）和 "
+                                      r"$\boldsymbol k_\alpha-\boldsymbol k_\beta=\boldsymbol 0$（2 个独立方程）"}],
+     "answer": "c"},
+    {"key": "q9", "text": "实测的加速度由关节角对时间求导得到。求导之前先对数据作局部拟合，是因为",
+     "options": [{"key": "a", "text": "拟合后加速度的最大值更大"}, {"key": "b", "text": "直接求导会放大测量噪声"},
+                 {"key": "c", "text": "关节角的单位需要换算"}], "answer": "b"},
+    {"key": "q10", "text": "测量曲线比理论曲线晚一小段时间，计算误差之前应当",
      "options": [{"key": "a", "text": "先按滞后时间把两条曲线对齐"}, {"key": "b", "text": "把测量曲线放大到与理论曲线峰值相同"},
                  {"key": "c", "text": "不作处理，直接相减"}], "answer": "a"},
-    {"key": "q4", "text": r"转动副 J2 连接转台和大臂，限制 5 个自由度，只留下绕轴的转动。用 $\mathbf r$、$\mathbf k$、$\mathbf A$ "
-                          r"表示从两个刚体分别得到的 J2 中心位置、转轴方向和姿态，约束方程是",
-     "options": [{"key": "a", "text": r"$\mathbf r_1=\mathbf r_2$（3 个方程）"},
-                 {"key": "b", "text": r"$\mathbf r_1=\mathbf r_2$（3 个方程）和 $\mathbf k_1=\mathbf k_2$（2 个独立方程）"},
-                 {"key": "c", "text": r"$\mathbf r_1=\mathbf r_2$（3 个方程）和 $\mathbf A_1=\mathbf A_2$（3 个独立方程）"}],
-     "answer": "b"},
 ]
 
 

@@ -93,10 +93,10 @@ class TheoryCliTest(unittest.TestCase):
             velocity = {cells[0]: cells[1] for cells in csv.reader(handle)}
         for axis in "xyz":
             self.assertAlmostEqual(float(velocity[f"v_{axis}"]), row[f"J4_v{axis}_mm_s"], delta=1e-3)
-        self.assertAlmostEqual(float(velocity["‖v_J4‖"]), row["J4_speed_mm_s"], delta=1e-3)
+        self.assertAlmostEqual(float(velocity["v_J4"]), row["J4_speed_mm_s"], delta=1e-3)
         with (self.out / "table_4_2_7.csv").open(encoding="utf-8") as handle:
             check = {cells[0]: cells[1:3] for cells in csv.reader(handle)}
-        theory, difference = (float(value) for value in check["‖a_J4‖"])
+        theory, difference = (float(value) for value in check["a_J4"])
         self.assertAlmostEqual(theory, row["J4_acceleration_mm_s2"], delta=1e-3)
         self.assertAlmostEqual(difference, theory, delta=1e-3)
         self.assertIn("单关节模式", markdown)

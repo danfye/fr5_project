@@ -7,13 +7,14 @@ virtual arm only. Skipped when aiohttp or the vendor SDK is missing (base interp
 
 import asyncio
 import json
+import re
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
-from _support import REPO_ROOT
+from _support import QUIZZES, REPO_ROOT
 from _virtual_controller import PATIENT_STATION, RobotStatePkg, VirtualArm, VirtualController, patient_frames
 
 sys.path.insert(0, str(REPO_ROOT / "src" / "desk"))
@@ -26,7 +27,7 @@ except ImportError:  # pragma: no cover - base interpreter without the desk depe
 
 START_B = [6.545, -59.43, 35.74, -67.68, -85.87, -136.24]
 TOKEN = "test-token"
-QUIZ = {"q1": "a", "q2": "b", "q3": "a", "q4": "b"}
+QUIZ = QUIZZES["e2"]
 STATION_TOML = """
 [station]
 id = "T1"
@@ -356,6 +357,8 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(html.status, 200)
         text = await html.text()
         self.assertEqual(text, shown)                   # the last step shows exactly what the export writes
+        visible = re.sub(r"<style.*?</style>|<[^>]*>", " ", text, flags=re.S)
+        self.assertNotRegex(visible, r"[^\W\d_]_[^\W_]")                         # every v_i and ρ_i has its subscript
         self.assertIn("测试单位", text)
         self.assertIn("2026001、2026002</div>", text)
         for number, name in enumerate(["实验条件", "理论计算", "三种结果的比较", "曲线图"], start=1):

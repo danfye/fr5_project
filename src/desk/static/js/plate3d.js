@@ -3,7 +3,7 @@
 // (origin O_s on the lower face of the sensor, z_s out of the arm, metres), which moves with the last link.
 
 import * as THREE from "three";
-import { h } from "./ui.js";
+import { h, tex } from "./ui.js";
 
 // Heights along z_s and sizes in m. The weights are drawn as brass-like cylinders of the right proportion.
 const ADAPTER = { radius: 0.024, to: 0.022 };
@@ -34,7 +34,7 @@ export class PlateModel {
     this.points = {};               // where the labels are, in S
     this.directions = {};
     this.buildAxes();
-    for (const [key, text, cls] of [["force", h("b", "F", h("sub", "R")), "lbl-system"], ["moment", h("b", "M"), "lbl-system"],
+    for (const [key, text, cls] of [["force", tex("\\vec F_{\\mathrm R}"), "lbl-system"], ["moment", tex("\\vec M"), "lbl-system"],
       ["resultant", "C", "lbl-resultant"]]) {
       this.label(text, key, cls, () => !!this.points[key], { priority: 1 });
     }
