@@ -39,6 +39,7 @@ DIAGNOSTIC_DPI = 150
 AXIS_LABEL_SIZE = 21
 TICK_LABEL_SIZE = 19
 LEGEND_SIZE = 21
+LEGEND_SIZE_MIN = 17       # a long entry is set smaller rather than run out of the axes
 LINE_WIDTH = 2.6
 MARKER_SIZE = 11.0
 MARKER_EDGE_WIDTH = 1.0
@@ -300,11 +301,24 @@ def legend_overlaps_data(fig: Figure, ax: Axes, legend: Legend) -> bool:
     return False
 
 
+def _fit_width(fig: Figure, ax: Axes, legend: Legend) -> None:
+    """Smaller legend text, in half points down to ``LEGEND_SIZE_MIN``, until the box ends inside the axes."""
+    fig.canvas.draw()
+    size = LEGEND_SIZE
+    while size > LEGEND_SIZE_MIN and legend.get_window_extent().x1 > ax.transAxes.transform((1.0 - LEGEND_INSET / 2, 0))[0]:
+        size -= 0.5
+        for text in legend.get_texts():
+            text.set_fontsize(size)
+        fig.canvas.draw()
+
+
 def legend_clear_of_data(fig: Figure, ax: Axes, legend: Optional[Legend], *, step: float = 0.08,
                          max_iter: int = 30) -> None:
-    """Raise the top of the y range (in decades on a log axis) until the legend covers no data."""
+    """Keep the legend inside the axes, then raise the top of the y range (in decades on a log axis)
+    until it covers no data."""
     if legend is None:
         return
+    _fit_width(fig, ax, legend)
     for _ in range(max_iter):
         if not legend_overlaps_data(fig, ax, legend):
             return
