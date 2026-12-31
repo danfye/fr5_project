@@ -101,8 +101,12 @@ class DemoTest(unittest.TestCase):
     def test_everything_done_at_once(self):
         """--finished: every step of every experiment is open from the start."""
         address = "127.{}.{}.{}".format(*(random.randint(2, 250) for _ in range(3)))
-        probe = ("JSON.stringify([window.fr5desk.snapshot.begun, window.fr5desk.snapshot.current_step,"
-                 " window.fr5desk.snapshot.steps.filter((step) => step.state === 'locked').length, window.fr5desk.snapshot.resume])")
+        # The experiments are taken up again half a second after the page is there: the probe waits for it.
+        probe = ("(() => { const end = Date.now() + 20000; let snap; do { const ask = new XMLHttpRequest();"
+                 " ask.open('GET', '/api/state', false); ask.send(); snap = JSON.parse(ask.responseText); }"
+                 " while (!snap.begun.length && Date.now() < end);"
+                 " return JSON.stringify([snap.begun, snap.current_step,"
+                 " snap.steps.filter((step) => step.state === 'locked').length, snap.resume]); })()")
         with tempfile.TemporaryDirectory(prefix="fr5desk_demo_") as tmp:
             command = [sys.executable, str(REPO_ROOT / "tests" / "desk_demo.py"), "--finished", "--controller", address,
                        "--size", "1366x768", "--screenshot", f"{tmp}/demo.png", "--eval", probe]
