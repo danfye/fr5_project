@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
+from collision import CollisionChecker
 from kinematics import ARM_ORIGIN, CAD_AXES, CAD_POINTS, axis_rotation, matrix_quaternion, obb_overlaps, poses, rotation_matrix
 
 
@@ -53,6 +54,22 @@ class KinematicsTests(unittest.TestCase):
         self.assertTrue(obb_overlaps(first, (np.array([1.99, 0, 0]), axes, np.ones(3))))
         self.assertFalse(obb_overlaps(first, (np.array([2.01, 0, 0]), axes, np.ones(3))))
         self.assertTrue(obb_overlaps(first, (np.array([2.01, 0, 0]), axes, np.ones(3)), 0.01))
+
+    def test_the_corners_around_a_disc_do_not_count(self):
+        """The last part turns with J6; the corners of its box must not seem to touch the forearm 37 mm away."""
+        assets = Path(__file__).parent / "assets"
+        checker = CollisionChecker(json.loads((assets / "geometry.json").read_text()), 0.0015)
+        disc = checker.items[7]
+        raw = (assets / "child7.stl").read_bytes()
+        corners = np.frombuffer(raw[84:], dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))["v"].reshape(-1, 3) / 1000.0
+        away = corners.astype(float) - disc["obb_center_m"]
+        self.assertLessEqual(np.hypot(away[:, 0], away[:, 1]).max(), disc["disc_radius_m"] + 1e-6)
+        leaning = [28.6, -54.2, 53.3, -81.3, -119.1]
+        boxes = checker.boxes([*leaning, 15.6])
+        self.assertTrue(obb_overlaps(boxes[4], boxes[7], 0.0015))
+        for turn in range(-170, 171, 5):
+            self.assertFalse(checker._touch(checker.boxes([*leaning, turn]), 4, 7), turn)
+        self.assertTrue(checker._touch(checker.boxes([0.0, -54.0, 53.0, 85.0, -120.0, 15.6]), 4, 7))
 
     def test_cad_body_centers_match_previous_assembly(self):
         geometry = json.loads((Path(__file__).parent / "assets" / "geometry.json").read_text())

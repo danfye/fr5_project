@@ -87,7 +87,8 @@ def export_shape(name, shape, occt_shape):
         bounds = mesh.BoundBox
         low, high = np.array([bounds.XMin, bounds.YMin, bounds.ZMin]), np.array([bounds.XMax, bounds.YMax, bounds.ZMax])
         found.update(obb_center_m=((low + high) / 2000).tolist(), obb_axes=np.eye(3).tolist(),
-                     obb_half_m=((high - low) / 2000).tolist())
+                     obb_half_m=((high - low) / 2000).tolist(),
+                     disc_radius_m=max(np.hypot(point.x - bounds.Center.x, point.y - bounds.Center.y) for point in mesh.Points) / 1000)
     return found
 
 
