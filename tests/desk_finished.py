@@ -21,7 +21,20 @@ from fr5desk import config
 OPENS_WITH = ("e2", "simulation")       # the arm, curves and a full panel
 
 
-class Statics(StaticsHarness):
+def by_hand(value: float) -> float:
+    """As a student writes it down: four digits, not all that the computer has."""
+    return round(float(f"{value:.4g}"), 4)
+
+
+class ByHand:
+    def post(self, path, *args, **kwargs):
+        if path.endswith("/handcalc"):
+            body, *rest = args
+            args = ({"values": {key: [by_hand(v) for v in value] for key, value in body["values"].items()}}, *rest)
+        return super().post(path, *args, **kwargs)
+
+
+class Statics(ByHand, StaticsHarness):
     """The readings without the way over the arm."""
 
     def calibrate(self):
@@ -32,7 +45,7 @@ class Statics(StaticsHarness):
         return self.fill("measure")
 
 
-class Kinematics(DeskHarness):
+class Kinematics(ByHand, DeskHarness):
     """With a sensor on the flange, as the calibration of the other two says."""
 
     def __init__(self, *args, **kwargs):
@@ -40,11 +53,15 @@ class Kinematics(DeskHarness):
         self.controller.sensor = VirtualSensor()
 
 
+class Dynamics(ByHand, DynamicsHarness):
+    pass
+
+
 def make(root: Path) -> None:
     os.environ[config.DEMO_ENV] = "1"
     root.mkdir(parents=True, exist_ok=True)
     (root / MARK).write_text("Simulated arm and sensor; nothing here was measured.\n", encoding="utf-8")
-    for key, kind in (("e1", Statics), ("e3", DynamicsHarness), ("e2", Kinematics)):
+    for key, kind in (("e1", Statics), ("e3", Dynamics), ("e2", Kinematics)):
         harness = kind(root, station_toml=STATION)
         try:
             harness.pair = list(PAIR)
