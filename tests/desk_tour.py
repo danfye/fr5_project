@@ -26,6 +26,12 @@ THUMB = 640
 SCROLL = "document.querySelectorAll('.panel-body, .page, .page-scroll').forEach((e) => { e.scrollTop = e.scrollHeight; })"
 
 
+# Nothing on the page is still being read, and the page of the results is there.
+LOADED = """(() => { const frame = document.querySelector('iframe.report-frame');
+  return !document.body.innerText.includes('正在读取')
+    && (!frame || (frame.contentDocument?.readyState === 'complete' && !!frame.contentDocument.body?.childElementCount)); })()"""
+
+
 class Tour:
     def __init__(self, harness, page, out, only):
         self.harness, self.page, self.out, self.only, self.taken = harness, page, out, only, []
@@ -47,7 +53,9 @@ class Tour:
             for key in wanted:
                 self.harness.post("/api/step", {"step": key})
                 self.page.wait(f"window.fr5desk.snapshot.experiment === '{experiment}' && window.fr5desk.snapshot.current_step === '{key}'")
-                pump(2.0 if key == "report" else 1.2)
+                pump(1.2)
+                self.page.wait(LOADED)
+                pump(0.3)
                 self.shot(f"{experiment}.{key}")
 
     def extras(self):
