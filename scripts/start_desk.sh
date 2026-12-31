@@ -4,7 +4,7 @@
 # The icon on the desktop (scripts/install_desktop_entry.sh) runs this script too.
 # With --demo first: the same software with a simulated arm, sensor, weights and sand (tests/desk_demo.py), which
 # never reaches a real arm; its sessions are in work/desk_demo.
-# Env: FR5_PYTHON (an interpreter with PySide6, aiohttp and tomli-w, e.g. the fr5-local conda env; without it
+# Env: FR5_PYTHON (an interpreter with PySide6, aiohttp, tomli-w and openpyxl, e.g. the fr5-local conda env; without it
 #      the one the install script wrote to ~/.config/fr5/fr5-desk.env, else python3),
 #      FR5_STATION_CONFIG (station file, default ~/.config/fr5/station.toml), FR5_ROBOT_IP.
 set -euo pipefail
@@ -29,7 +29,7 @@ fi
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 
 ENTRY="src/desk/app.py"
-MODULES="PySide6.QtWebEngineWidgets, aiohttp, tomli_w"
+MODULES="PySide6.QtWebEngineWidgets, aiohttp, tomli_w, openpyxl"
 if [[ "${1:-}" == "--demo" ]]; then
   shift
   ENTRY="tests/desk_demo.py"

@@ -1,4 +1,4 @@
-"""Routes of 历史数据 in maintenance mode: the recorded sessions, their reports, a zip of them, deletion."""
+"""Routes of 历史数据 in maintenance mode: the recorded sessions, their results, a zip of them, deletion."""
 from __future__ import annotations
 
 import asyncio
@@ -49,7 +49,12 @@ async def _keys(request: web.Request) -> tuple:
 
 async def _overview(desk: DeskApp) -> web.Response:
     found = await asyncio.to_thread(history.overview, desk.sessions_root)
-    return reply({**found, "open": desk.session.id if desk.session is not None else None})
+    return reply({**found, "open": _open(desk)})
+
+
+def _open(desk: DeskApp) -> List[str]:
+    """What the group at the computer is doing."""
+    return [desk.sessions[key].id for key in desk.begun]
 
 
 @routes.get(BASE)
@@ -57,10 +62,10 @@ async def overview(request: web.Request) -> web.Response:
     return await _overview(teacher(request))
 
 
-@routes.get(BASE + r"/report/{day:\d{8}}/{folder}/{name}")
-async def report(request: web.Request) -> web.StreamResponse:
+@routes.get(BASE + r"/results/{day:\d{8}}/{folder}/{name}")
+async def result(request: web.Request) -> web.StreamResponse:
     info = request.match_info
-    path = await asyncio.to_thread(history.report, teacher(request).sessions_root, f"{info['day']}/{info['folder']}", info["name"])
+    path = await asyncio.to_thread(history.result, teacher(request).sessions_root, f"{info['day']}/{info['folder']}", info["name"])
     if path is None:
         raise web.HTTPNotFound()
     return web.FileResponse(path, headers={"Cache-Control": "no-store"})
@@ -89,14 +94,13 @@ async def saved(request: web.Request) -> web.StreamResponse:
 async def delete(request: web.Request) -> web.Response:
     desk = teacher(request)
     _, keys = await _keys(request)
-    if desk.session is not None and desk.session.id in keys:
+    if set(_open(desk)) & set(keys):
         raise ValueError("正在做的实验不能删除")
     async with desk.busy_with("删除实验记录"):
         try:
             with _disk("有的文件没有删掉"):
                 count = await asyncio.to_thread(history.delete, desk.sessions_root, keys)
         finally:
-            if desk.last_session is not None and not desk.last_session.directory.is_dir():
-                desk.last_session = None        # no longer there to go on with
+            desk.last_visit = [item for item in desk.last_visit if item.directory.is_dir()]      # still there to go on with
     desk.note(f"已删除 {count} 次实验的记录", "warn")
     return await _overview(desk)

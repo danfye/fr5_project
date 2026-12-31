@@ -19,7 +19,7 @@ export function readinessKey(app, real) {
 export function readinessBlock(app, real, title = null) {
   const block = (...children) => section(title, {}, ...children);
   if (app.snapshot.station && app.snapshot.station.robot_enabled === false) {
-    return block(banner("info", "这台电脑没有连接机械臂", "实测数据由老师提供。"));
+    return block(banner("info", "这台电脑没有连接机械臂", "测量数据由老师提供。"));
   }
   const action = (label, kind, path) => {
     const btn = button(label, { kind, disabled: app.moving });

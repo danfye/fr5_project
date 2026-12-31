@@ -76,8 +76,8 @@ QUIZ = [
     {"key": "q2", "text": "只有一个关节匀速转动时，J4 的加速度",
      "options": [{"key": "a", "text": "为零"}, {"key": "b", "text": "只有法向项，指向转轴"},
                  {"key": "c", "text": "只有切向项"}], "answer": "b"},
-    {"key": "q3", "text": "实测曲线比理论曲线晚一小段时间，计算误差之前应当",
-     "options": [{"key": "a", "text": "先按滞后时间把两条曲线对齐"}, {"key": "b", "text": "把实测曲线放大到与理论曲线峰值相同"},
+    {"key": "q3", "text": "测量曲线比理论曲线晚一小段时间，计算误差之前应当",
+     "options": [{"key": "a", "text": "先按滞后时间把两条曲线对齐"}, {"key": "b", "text": "把测量曲线放大到与理论曲线峰值相同"},
                  {"key": "c", "text": "不作处理，直接相减"}], "answer": "a"},
     {"key": "q4", "text": r"转动副 J2 连接转台和大臂，限制 5 个自由度，只留下绕轴的转动。用 $\mathbf r$、$\mathbf k$、$\mathbf A$ "
                           r"表示从两个刚体分别得到的 J2 中心位置、转轴方向和姿态，约束方程是",
@@ -285,7 +285,7 @@ def _question(session: Session, fingerprint: Optional[str] = None) -> Optional[h
     item = planned(session, fingerprint)
     if item is None or not item.ok:
         return None
-    return handcalc.question(item.trajectory, session.group, POINT)
+    return handcalc.question(item.trajectory, session.seed, POINT)
 
 
 def handcalc_remaining(session: Session, fingerprint: Optional[str] = None) -> Optional[int]:
@@ -555,9 +555,9 @@ def finish_run(session: Session, fingerprint: str, record) -> Dict[str, object]:
             lag = estimate_lag(theory.time_s, theory.q_deg, table.time_s, table.q_deg)
             lag_ms = None if lag is None else round(lag * 1000, 1)
         except (OSError, ValueError, RuntimeError) as error:
-            message = f"实测数据处理失败：{error}"
+            message = f"测量数据处理失败：{error}"
     elif record.outcome == "completed":
-        message = "没有收到实测数据"
+        message = "没有收到测量数据"
     stop = record.stop or {}
     duration = None
     if len(record.send_times) > 1:

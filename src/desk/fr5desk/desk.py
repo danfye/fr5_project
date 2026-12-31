@@ -1,7 +1,7 @@
 """State of one running backend: :class:`DeskApp`, and what the routes share.
 
-``DeskApp`` holds the station, the motion layer, the force sensor, the open session and the connections; it
-decides what the page may show and do (step availability comes from :mod:`fr5desk.gating` only) and
+``DeskApp`` holds the station, the motion layer, the force sensor, the connections and one session of each
+experiment, one of which is open; it decides what the page may show and do (step availability comes from :mod:`fr5desk.gating` only) and
 pushes the state. The routes are in :mod:`fr5desk.api_statics`, :mod:`fr5desk.api_dynamics` and :mod:`fr5desk.api`.
 """
 from __future__ import annotations
@@ -15,15 +15,15 @@ import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, Iterable, List, Optional, Sequence
 
 import numpy as np
 from aiohttp import web
 
-from fr5desk import calibration, config, dynamics, gating, kinematics, pushing, report, words
+from fr5desk import calibration, config, dynamics, gating, kinematics, password, pushing, results, words
 from fr5desk.calibration import Attachment, Calibration
 from fr5desk.experiments import EXPERIMENTS
-from fr5desk.records import Session, unfinished
+from fr5desk.records import Session, last_visit
 from fr5desk.sensing import Cancelled, Reading, Sensor
 from fr5desk.station import Station
 from fr5lab import frames
@@ -56,7 +56,7 @@ def _chrono_available() -> bool:
 
 
 class DeskApp:
-    """Station, motion, sensor, the open session and the connections."""
+    """Station, motion, sensor, the sessions and the connections."""
 
     def __init__(self, station: Station, motion_factory: Callable[[Station], object], token: str, *,
                  shell_attached: bool = False, shell_send: Optional[Callable[[Dict[str, object]], None]] = None,
@@ -68,16 +68,21 @@ class DeskApp:
         self.shell_send = shell_send
         self.sessions_root = sessions_root or config.work_dir() / "sessions"
         self.layout_path = self.sessions_root.parent / "layout.json"
-        self.session: Optional[Session] = None
+        self.commit = config.software_commit()
+        self.opened = "e1"              # the experiment on the page
         self.procedure: Optional[calibration.Procedure] = None      # a teacher is calibrating the sensor
         self.use_station(station)
         self.sensor = Sensor(lambda seconds: self.motion.recent_frames(seconds))
         self._reading: Optional[asyncio.Task] = None
         self.sensor_found: Optional[List[int]] = None   # its settings in the controller, asked for on connecting
-        self.last_session = unfinished(self.sessions_root)      # offered until a session is open
+        self.sessions: Dict[str, Session] = {}
+        self.steps_at: Dict[str, str] = {}      # the step each experiment is at
+        self.students: List[str] = []           # optional; the same in all three
+        self.start_over(config.STEPS)
+        self.last_visit = last_visit(self.sessions_root)        # offered until something is done
         self.simulation_error = ""      # why the last simulation gave no result, for the teacher
-        self.current_step = "prepare"
         self.maintenance = False
+        self.lift_only = False          # in maintenance mode without the password, to lift the push plate out
         self.control_ws: Optional[web.WebSocketResponse] = None
         self.viewers: set = set()
         self.messages: deque = deque(maxlen=40)
@@ -88,7 +93,6 @@ class DeskApp:
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.arm_access: Optional[asyncio.Lock] = None          # connecting, enabling and releasing, one at a time
         self.chrono = _chrono_available()
-        self.commit = config.software_commit()
         self._tasks: List[asyncio.Task] = []
         self.arm_at_rest = True         # what closing the motion layer found; the backend's exit code
         self._transports: Dict[web.WebSocketResponse, object] = {}
@@ -100,6 +104,56 @@ class DeskApp:
         self._alert_owed: Optional[float] = None
         self._alert_due_at = 0.0
         self._alert_told: set = set()
+
+    # --- the sessions --------------------------------------------------------------------------
+
+    def start_over(self, experiments: Iterable[str]) -> None:
+        """New drafts for these experiments; what was recorded stays on the disk. All of them: another group."""
+        experiments = tuple(experiments)
+        if set(experiments) == set(config.STEPS):
+            self.visit, self.students = f"{datetime.now():%Y%m%d-%H%M%S-%f}", []
+        for key in experiments:
+            self.sessions[key] = Session.draft(self.sessions_root, station_id=self.station.id, station_sha256=self.station.sha256,
+                                               experiment=key, commit=self.commit, visit=self.visit, students=self.students)
+            self.steps_at[key] = "prepare"
+
+    @property
+    def session(self) -> Session:
+        """The one of the experiment on the page."""
+        return self.sessions[self.opened]
+
+    @property
+    def current_step(self) -> str:
+        return self.steps_at[self.opened]
+
+    @current_step.setter
+    def current_step(self, key: str) -> None:
+        self.steps_at[self.opened] = key
+
+    @property
+    def begun(self) -> List[str]:
+        """The experiments in which something was done."""
+        return [key for key, session in self.sessions.items() if session.begun]
+
+    def take_up(self, session: Session) -> None:
+        """Open a session from the disk where it was left."""
+        self.visit = session.data.setdefault("visit", self.visit)
+        self.students = list(session.data["students"]) or self.students
+        self.sessions[session.experiment], self.opened = session, session.experiment
+        for other in self.sessions.values():
+            if not other.begun:         # what is begun from now on belongs to this visit
+                other.data.update(visit=self.visit, students=list(self.students))
+        session.event("session_resumed")
+        self.current_step = self.last_open_step(session.last_step())
+        self.snapshot()                 # the page can show all of it
+
+    def recheck_conditions(self) -> None:
+        """Settings or a calibration changed: look again at what was chosen under the old ones."""
+        for session in self.sessions.values():
+            if session.fingerprint:
+                self.experiments[session.experiment].recheck_condition(session)
+
+    # --- settings ------------------------------------------------------------------------------
 
     def use_station(self, station: Station) -> None:
         self.station = station
@@ -123,8 +177,8 @@ class DeskApp:
 
     @property
     def experiment(self):
-        """The one of the open session."""
-        return self.experiments[self.session.experiment if self.session else "e2"]
+        """The one on the page."""
+        return self.experiments[self.opened]
 
     @property
     def attachment(self) -> Attachment:
@@ -251,7 +305,7 @@ class DeskApp:
         """Whether readings of the force sensor are taken on the page that is open."""
         if self.procedure is not None:
             return True
-        return self.session is not None and self.experiment.attachment is not None and self.session.fingerprint is not None \
+        return self.experiment.attachment is not None and self.session.fingerprint is not None \
             and self.current_step in gating.ARM_STEPS and not self.maintenance
 
     def where(self, q_deg: Optional[Sequence[float]]) -> Dict[str, bool]:
@@ -319,7 +373,7 @@ class DeskApp:
         return len(self.real["reasons"]) < len(found)
 
     async def release_arm(self) -> None:
-        """Leaving the last step at the arm, a new session or maintenance: disarm and disconnect.
+        """Leaving the last step at the arm, the experiment or maintenance: disarm and disconnect.
 
         ``Motion.disconnect`` ends servo mode, switches to manual and disables the arm when the
         station asks for it (``restore_manual_on_exit``) and closes XMLRPC; 20004 stays open. It
@@ -343,7 +397,7 @@ class DeskApp:
 
     async def refresh_compare(self) -> None:
         """Bring the comparison to the latest complete run; returns with nothing newer in the records."""
-        while self.session is not None and self.experiment.outdated(self.session):
+        while self.experiment.outdated(self.session):
             if self.busy:
                 await asyncio.sleep(0.05)
             else:
@@ -410,7 +464,7 @@ class DeskApp:
 
     async def ask_sensor(self) -> None:
         """How the controller has the force sensor set; it has to be as it was when the teacher calibrated it."""
-        if self.maintenance or self.session is None or self.experiment.attachment is None:
+        if self.maintenance or self.experiment.attachment is None:
             return
         try:
             self.sensor_found = await asyncio.to_thread(self.motion.sensor_config)
@@ -430,7 +484,7 @@ class DeskApp:
         live = self.sensor.live()
         if self.procedure is not None:
             return self.procedure.still_loaded(live)
-        if self.calibration is None or self.session is None:
+        if self.calibration is None:
             return self.attachment.missing
         if live is None:
             return f"{calibration.NO_SENSOR_DATA}，请告诉老师"
@@ -447,22 +501,19 @@ class DeskApp:
     def gate_inputs(self, status: Optional[Dict[str, object]] = None) -> gating.Inputs:
         status = status or self.status()
         session = self.session
-        if session is None:
-            return gating.Inputs(maintenance=self.maintenance, moving=status["moving"])
         progress = session.progress() if session.fingerprint else {}
         special = self.experiment.gate(session)
         if self.experiment.attachment is not None:
             special["sensor_problem"] = self.sensor_problem()
         return gating.Inputs(
             experiment=session.experiment,
-            has_session=True,
             quiz_done=bool(session.data.get("quiz")),
             condition_ok=bool((progress.get("condition") or {}).get("ok")),
             theory_done=bool(progress.get("theory")),
             simulation_done=(progress.get("simulation") or {}).get("state") == "done",
             robot_enabled=self.station.robot_enabled,
             robot_problems=status["problems"] if self.station.robot_enabled else (),
-            analysis_overtaken=bool((progress.get("compare") or {}).get("analysis")),
+            compared=bool(progress.get("compared")),
             report_done=bool(progress.get("report")),
             moving=status["moving"],
             maintenance=self.maintenance,
@@ -492,7 +543,7 @@ class DeskApp:
         at_arm = self.current_step if self.current_step in gating.ARM_STEPS else "real"
         real_unlocked = self.maintenance or gating.unlocked(steps, at_arm)
         arming = gating.arming_reason(inputs)
-        runs = session.real_runs() if session and session.fingerprint else []
+        runs = session.real_runs() if session.fingerprint else []
         phase = status.get("phase") or "idle"
         if phase == "at_start" and not self.real.get("start_reached"):
             phase = "idle"      # reached for an earlier condition
@@ -504,13 +555,18 @@ class DeskApp:
             "station": self.station.summary(),
             "status": status,
             "maintenance": self.maintenance,
+            "lift_only": self.lift_only,
+            "entry": {"password": password.is_set(password.path_beside(self.station.path)), "lift": self.plate_left_down()},
             "busy": self.busy,
-            "session": session.summary() if session else None,
-            "resume": {"started_at": self.last_session.data["started_at"], "experiment": self.last_session.experiment}
-            if self.last_session and not session else None,
+            "session": session.summary() if session.begun else None,
+            "begun": self.begun,
+            "students": self.students,
+            "resume": {"started_at": self.last_visit[-1].data["started_at"],
+                       "experiments": sorted(item.experiment for item in self.last_visit)}
+            if self.last_visit and not self.begun else None,
             "current_step": self.current_step,
             "steps": steps,
-            "experiment": self.experiment.key,
+            "experiment": self.opened,
             "plate": self.plate(),
             **self.experiment.page(session),
             "real": {"available": real_unlocked,
@@ -518,7 +574,7 @@ class DeskApp:
                      **self._readiness(status),
                      "armed": status.get("armed"), "motion": self.motion_for, "phase": phase, "runs": runs,
                      "shell_attached": self.shell_attached},
-            "report": report.payload(session),
+            "report": results.payload(session),
             "procedure": self.procedure.payload() if self.procedure is not None else None,
             "messages": list(self.messages),
         }
@@ -613,7 +669,7 @@ class DeskApp:
     def _live_forces(self, q_deg: np.ndarray, live: Dict[str, object]) -> Optional[Dict[str, object]]:
         """Resistance over the push distance, while the sand is pushed."""
         raw = live.get("ft_raw") or []
-        if self.motion_for != "push" or self.session is None or self.calibration is None or len(raw) != len(q_deg):
+        if self.motion_for != "push" or self.calibration is None or len(raw) != len(q_deg):
             return None
         try:
             return dynamics.live_forces(self.session, self.calibration, q_deg, np.asarray(raw, dtype=float))
@@ -708,18 +764,16 @@ async def body_of(request: web.Request) -> Dict[str, object]:
 
 
 def need_session(desk: DeskApp) -> Session:
-    if desk.session is None:
-        raise ValueError("请先开始实验")
     if desk.maintenance:
         raise ValueError("维护模式中，不能进行实验")
     return desk.session
 
 
 def working_on(desk: DeskApp, experiment: str, step: Optional[str] = None) -> Session:
-    """The open session, which has to be of ``experiment`` and, when given, on ``step``."""
+    """The session on the page, which has to be of ``experiment`` and, when given, on ``step``."""
     session = need_session(desk)
     if session.experiment != experiment:
-        raise ValueError(f"现在做的是{config.EXPERIMENT_NAMES[session.experiment]}")
+        raise ValueError(f"现在打开的是{config.EXPERIMENT_NAMES[session.experiment]}")
     if step is not None:
         desk.require(step)
         if desk.current_step != step:
@@ -728,9 +782,10 @@ def working_on(desk: DeskApp, experiment: str, step: Optional[str] = None) -> Se
 
 
 def teacher(request: web.Request) -> DeskApp:
+    """For what only the teacher may do."""
     desk = desk_of(request)
-    if not desk.maintenance:
-        raise ValueError("请先进入维护模式")
+    if not desk.maintenance or desk.lift_only:
+        raise ValueError("请先进入教师维护")
     return desk
 
 

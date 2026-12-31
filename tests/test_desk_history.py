@@ -30,11 +30,10 @@ SERVED = RobotStatePkg is not None and importlib.util.find_spec("aiohttp") is no
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-def record(root, day, clock, experiment="e2", students=("2026101",), step=None, reports=(), pdf=True):
-    """A session as the software leaves it, begun on that day; ``reports`` are the names of its exports."""
-    made = Session.create(root, station_id="03", station_sha256=None, group="-".join(students), students=list(students),
-                          experiment=experiment, commit="test")
-    folder = root / day / f"{clock}_03_{'-'.join(students)}_{experiment}"
+def record(root, day, clock, experiment="e2", students=("2026101",), step=None, results=(), pdf=True):
+    """A session as the software leaves it, begun on that day; ``results`` are the names of its exports."""
+    made = Session.create(root, station_id="03", station_sha256=None, students=list(students), experiment=experiment, commit="test")
+    folder = root / day / f"{clock}_03_{experiment}"
     folder.parent.mkdir(exist_ok=True)
     made.directory.rename(folder)
     if not any(made.directory.parent.iterdir()):
@@ -46,13 +45,14 @@ def record(root, day, clock, experiment="e2", students=("2026101",), step=None, 
     if step:
         session.enter_step(step)
     (folder / "report").mkdir()
-    for number, name in enumerate(reports):
+    for number, name in enumerate(results):
         (folder / "report" / f"{name}.html").write_text(f"<html><body><p>{name}</p></body></html>", encoding="utf-8")
         os.utime(folder / "report" / f"{name}.html", (number, number))
         if pdf:
             (folder / "report" / f"{name}.pdf").write_bytes(b"%PDF")
-    if reports:
-        session.update_progress(report={"base_name": reports[-1]})
+            (folder / "report" / f"{name}.xlsx").write_bytes(b"PK")
+    if results:
+        session.update_progress(report={"base_name": results[-1]})
     session.save()
     return session
 
@@ -63,7 +63,7 @@ class HistoryTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "sessions"
         self.zips = Path(tmp.name) / ".export"
-        self.old = record(self.root, "20261227", "090000", reports=("实验二_A_1", "实验二_A_2"))
+        self.old = record(self.root, "20261227", "090000", results=("实验二_A_1", "实验二_A_2"))
         self.new = record(self.root, "20261228", "101500", "e1", ("2026102", "2026103"), step="handcalc")
 
     def names(self, path):
@@ -77,15 +77,15 @@ class HistoryTest(unittest.TestCase):
         found = history.overview(self.root)
         self.assertGreater(found["free_bytes"], 0)
         new, old = found["sessions"]
-        self.assertEqual((new["started"], new["experiment"], new["students"], new["state"], new["reports"]),
+        self.assertEqual((new["started"], new["experiment"], new["students"], new["state"], new["results"]),
                          ("2026-12-28 10:15", "e1", ["2026102", "2026103"], "做到「手算录入」", []))
-        self.assertEqual((old["state"], old["reports"]), ("已导出报告", ["实验二_A_2.html"]))     # the later export only
+        self.assertEqual((old["state"], old["results"]), ("已导出结果", ["实验二_A_2.html"]))     # the later export only
         self.assertEqual(old["bytes"], sum(p.stat().st_size for p in self.old.directory.rglob("*") if p.is_file()))
         self.assertEqual(history.overview(self.root.parent / "none" / "sessions")["sessions"], [])
 
-    def test_the_last_report_stays_when_something_changed_after_the_export(self):
+    def test_the_last_results_stay_when_something_changed_after_the_export(self):
         self.old.update_progress(report=None)
-        self.assertEqual(history.overview(self.root)["sessions"][1]["reports"], ["实验二_A_2.html"])
+        self.assertEqual(history.overview(self.root)["sessions"][1]["results"], ["实验二_A_2.html"])
 
     def test_a_record_that_cannot_be_read_is_listed_and_can_be_taken_away(self):
         for broken in ("{", json.dumps({**self.new.data, "progress": {"cond": 3}}), json.dumps({**self.new.data, "events": [1]})):
@@ -94,10 +94,10 @@ class HistoryTest(unittest.TestCase):
             self.assertEqual((new["started"], new["experiment"], new["state"]), ("2026-12-28 10:15", None, "记录读不出来"))
             self.assertIn(f"{self.new.id}/session.json", self.names(history.pack(self.root, [self.new.id], "data", self.zips)))
 
-    def test_a_zip_of_reports_and_one_of_everything(self):
+    def test_a_zip_of_results_and_one_of_everything(self):
         both = [self.old.id, self.new.id]
-        reports = history.pack(self.root, both, "reports", self.zips)
-        self.assertEqual(self.names(reports), ["20261227/实验二_A_2.pdf"])
+        results = history.pack(self.root, both, "results", self.zips)
+        self.assertEqual(self.names(results), ["20261227/实验二_A_2.pdf", "20261227/实验二_A_2.xlsx"])
         data = history.pack(self.root, both, "data", self.zips)
         self.assertEqual(sorted(self.zips.iterdir()), [data])           # the one before is gone
         names = self.names(data)
@@ -108,12 +108,12 @@ class HistoryTest(unittest.TestCase):
         with zipfile.ZipFile(data) as archive:
             rows = list(csv.reader(io.StringIO(archive.read("清单.csv").decode("utf-8-sig"))))
         self.assertEqual(rows[1:], [["2026-12-28 10:15", "实验一", "2026102、2026103", "做到「手算录入」", self.new.id],
-                                    ["2026-12-27 09:00", "实验二", "2026101", "已导出报告", self.old.id]])
-        for name in ("实验报告_张老师.zip", "成绩.xlsx"):               # somebody saved something there
+                                    ["2026-12-27 09:00", "实验二", "2026101", "已导出结果", self.old.id]])
+        for name in ("实验结果_张老师.zip", "成绩.xlsx"):               # somebody saved something there
             (self.zips / name).write_bytes(b"x")
         history.clear(self.zips)
-        self.assertEqual(sorted(path.name for path in self.zips.iterdir()), ["实验报告_张老师.zip", "成绩.xlsx"])
-        history.pack(self.root, both, "reports", self.zips)
+        self.assertEqual(sorted(path.name for path in self.zips.iterdir()), ["实验结果_张老师.zip", "成绩.xlsx"])
+        history.pack(self.root, both, "results", self.zips)
         for path in self.zips.iterdir():
             path.unlink()
         history.clear(self.zips)
@@ -156,12 +156,12 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(moved[0].parent, real.parent / ".deleted")
         self.assertEqual(list(history.folders(self.root)), [self.new.id])
 
-    def test_a_report_without_pdf_goes_as_html(self):
-        session = record(self.root, "20261229", "080000", reports=("实验二_B_3",), pdf=False)
-        self.assertEqual(self.names(history.pack(self.root, [session.id], "reports", self.zips)), ["20261229/实验二_B_3.html"])
+    def test_results_without_pdf_go_as_html(self):
+        session = record(self.root, "20261229", "080000", results=("实验二_B_3",), pdf=False)
+        self.assertEqual(self.names(history.pack(self.root, [session.id], "results", self.zips)), ["20261229/实验二_B_3.html"])
 
     def test_what_cannot_be_packed(self):
-        for keys, what, text in (([], "data", "请先选择"), (["20261227/none"], "data", "不在了"), ([self.new.id], "reports", "还没有导出过报告"),
+        for keys, what, text in (([], "data", "请先选择"), (["20261227/none"], "data", "不在了"), ([self.new.id], "results", "还没有导出过结果"),
                                  ([self.new.id], "other", "只能导出")):
             with self.assertRaisesRegex(ValueError, text):
                 history.pack(self.root, keys, what, self.zips)
@@ -191,10 +191,10 @@ class HistoryTest(unittest.TestCase):
             for action in (lambda: history.delete(self.root, [self.old.id, key]), lambda: history.pack(self.root, [key], "data", self.zips)):
                 with self.assertRaises(ValueError, msg=key):
                     action()
-            self.assertIsNone(history.report(self.root, key, "session.json"))
+            self.assertIsNone(history.result(self.root, key, "session.json"))
         self.assertEqual(self.tree(), before)
-        self.assertIsNone(history.report(self.root, self.old.id, "../session.json"))
-        self.assertIsNone(history.report(self.root, self.old.id, "实验二_A_1.html"))
+        self.assertIsNone(history.result(self.root, self.old.id, "../session.json"))
+        self.assertIsNone(history.result(self.root, self.old.id, "实验二_A_1.html"))
 
     def test_a_deletion_that_fails_leaves_no_half_session(self):
         with mock.patch.object(history.shutil, "rmtree", side_effect=OSError("busy")), self.assertRaises(OSError):
@@ -227,7 +227,7 @@ class HistoryRoutesTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="fr5desk_history_")
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.old = record(self.root / "sessions", "20261227", "090000", reports=("实验二_A_1",))
+        self.old = record(self.root / "sessions", "20261227", "090000", results=("实验二_A_1",))
         self.new = record(self.root / "sessions", "20261228", "101500", "e1", ("2026102",), step="handcalc")
         self.new.data["quiz"] = {"passed": True}
         self.new.save()
@@ -253,25 +253,25 @@ class HistoryRoutesTest(unittest.TestCase):
         harness = self.harness
         self.assertFalse((self.root / ".export").exists())              # of a run that ended before it was saved
         self.assertEqual(self.status(BASE), 400)                        # students do not see the others
-        self.assertEqual(self.status(f"{BASE}/report/{self.old.id}/实验二_A_1.html"), 400)
+        self.assertEqual(self.status(f"{BASE}/results/{self.old.id}/实验二_A_1.html"), 400)
         for action in ("pack", "delete"):
-            self.assertIn("维护模式", self.refused(f"{BASE}/{action}", {"sessions": [self.old.id], "what": "data"}))
-        self.assertIsNotNone(harness.desk.last_session)                 # the one of the 28th could be gone on with
+            self.assertIn("请先进入教师维护", self.refused(f"{BASE}/{action}", {"sessions": [self.old.id], "what": "data"}))
+        self.assertEqual([item.id for item in harness.desk.last_visit], [self.new.id])          # it could be gone on with
 
         harness.post("/api/maintenance/enter")
         self.assertEqual([item["id"] for item in harness.get(BASE)["sessions"]], [self.new.id, self.old.id])
-        self.assertIn("实验二_A_1", self.fetch(f"{BASE}/report/{self.old.id}/实验二_A_1.html").decode())
-        self.assertEqual(self.status(f"{BASE}/report/{self.old.id}/session.json"), 404)
-        made = harness.post(f"{BASE}/pack", {"sessions": [self.old.id], "what": "reports"})
+        self.assertIn("实验二_A_1", self.fetch(f"{BASE}/results/{self.old.id}/实验二_A_1.html").decode())
+        self.assertEqual(self.status(f"{BASE}/results/{self.old.id}/session.json"), 404)
+        made = harness.post(f"{BASE}/pack", {"sessions": [self.old.id], "what": "results"})
         with zipfile.ZipFile(io.BytesIO(self.fetch(made["url"]))) as archive:
-            self.assertEqual(archive.namelist(), ["20261227/实验二_A_1.pdf"])
+            self.assertEqual(archive.namelist(), ["20261227/实验二_A_1.pdf", "20261227/实验二_A_1.xlsx"])
         self.assertEqual(self.status(f"{BASE}/zip/..%2Fsession.json"), 404)
 
         self.assertIn("不在了", self.refused(f"{BASE}/delete", {"sessions": [self.new.id, "20261228/none"]}))
-        self.assertIsNotNone(harness.desk.last_session)                 # nothing was deleted
+        self.assertTrue(harness.desk.last_visit)                        # nothing was deleted
         left = harness.post(f"{BASE}/delete", {"sessions": [self.new.id]})
         self.assertEqual([item["id"] for item in left["sessions"]], [self.old.id])
-        self.assertIsNone(harness.desk.last_session)
+        self.assertEqual(harness.desk.last_visit, [])
         self.assertFalse(self.new.directory.exists())
         with mock.patch.object(history.zipfile, "ZipFile", side_effect=OSError("full")):
             self.assertIn("请检查磁盘", self.refused(f"{BASE}/pack", {"sessions": [self.old.id], "what": "data"}))
@@ -294,12 +294,14 @@ class HistoryRoutesTest(unittest.TestCase):
             other.post("/api/maintenance/enter")
             self.assertFalse(other.post("/api/maintenance/exit")["maintenance"])
 
-    def test_the_open_session_stays(self):
+    def test_the_open_sessions_stay(self):
+        """Those of all three experiments, not only of the one on the page."""
         harness = self.harness
-        harness.post("/api/session", {"students": ["2026109"], "experiment": "e2"})
-        harness.post("/api/maintenance/enter")
+        harness.walk("condition")
         here = harness.desk.session
-        self.assertEqual(harness.get(BASE)["open"], here.id)
+        harness.post("/api/experiment", {"experiment": "e1"})
+        harness.post("/api/maintenance/enter")
+        self.assertEqual(harness.get(BASE)["open"], [here.id])
         self.assertIn("正在做的实验", self.refused(f"{BASE}/delete", {"sessions": [self.old.id, here.id]}))
         self.assertTrue(here.directory.is_dir() and self.old.directory.is_dir())
 
@@ -315,7 +317,7 @@ class HistoryPageTest(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         harness, page = case.harness, case.page
         sessions = harness.root / "sessions"
-        old = record(sessions, "20261227", "090000", reports=("实验二_A_1",))
+        old = record(sessions, "20261227", "090000", results=("实验二_A_1",))
         for number in range(3):
             record(sessions, "20261228", f"10150{number}", "e1", (f"202610{number}",), step="handcalc")
         harness.post("/api/maintenance/enter")
@@ -335,12 +337,12 @@ class HistoryPageTest(unittest.TestCase):
         page.wait("document.querySelector('.mpage-actions').textContent.includes('已选 1 次')")
         saved = []
         page.profile.downloadRequested.connect(lambda download: (saved.append(download.downloadFileName()), download.cancel()))
-        case.click("导出报告")
+        case.click("导出实验结果")
         for _ in range(50):
             if saved:
                 break
             pages.pump(0.1)
-        self.assertRegex("".join(saved), r"^实验报告_\d{8}_\d{6}\.zip$")
+        self.assertRegex("".join(saved), r"^实验结果_\d{8}_\d{6}\.zip$")
 
         case.click("全部")                                    # the one chosen before stays chosen
         page.wait(f"{rows} === 4")

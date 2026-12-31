@@ -10,7 +10,7 @@ from unittest import mock
 
 import test_desk_statics_page as statics_page          # skips without what the page needs
 from _desk_qt import pump
-from _dynamics_harness import ANALYSIS, PAIR, QUIZ, DynamicsHarness
+from _dynamics_harness import PAIR, QUIZ, DynamicsHarness
 from fr5desk import dynamics, pushing
 
 # While the plate is lifted out: whether it is still low, and whether the page keeps the held button and says nothing else.
@@ -83,8 +83,11 @@ class DynamicsPageCase(statics_page.PageCase):
 class StudentsTest(DynamicsPageCase):
     def test_every_step_with_the_mouse(self):
         harness, page = self.harness, self.page
-        harness.post("/api/session", {"students": ["2026101"], "experiment": "e3"})
         page.load(harness.page_url)
+        pump(0.6)               # the start screen fades
+        self.click("实验一")
+        self.click("实验三")
+        page.wait("window.fr5desk.snapshot.experiment === 'e3'")
         self.at_step("prepare")
         self.assertIn("楔体", self.text(".dock"))
         for index, option in enumerate(QUIZ.values(), start=1):
@@ -145,11 +148,9 @@ class StudentsTest(DynamicsPageCase):
         self.assertIn("合格", self.text(".panel"))
         self.click("8 个工况")
         page.wait("document.querySelectorAll('.cmp-class tbody tr').length === 8")
-        self.type(".panel textarea", ANALYSIS)
-        self.click("保存误差分析")
         self.click("下一步")
         self.at_step("report")
-        self.click("导出报告")
+        self.click("导出数据")
         page.wait("window.fr5desk.snapshot.steps.at(-1).done", 60)
 
     def test_let_go_in_the_sand(self):

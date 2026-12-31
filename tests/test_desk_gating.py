@@ -18,7 +18,7 @@ sys.path.insert(0, str(REPO_ROOT / "src" / "desk"))
 from fr5desk import gating  # noqa: E402
 from fr5desk.records import Session  # noqa: E402
 
-ALL_BEFORE_REAL = dict(has_session=True, quiz_done=True, condition_ok=True, handcalc_remaining=0, theory_done=True,
+ALL_BEFORE_REAL = dict(quiz_done=True, condition_ok=True, handcalc_remaining=0, theory_done=True,
                        simulation_done=True)
 
 
@@ -27,16 +27,15 @@ def states(inputs, current=None):
 
 
 class GatingTest(unittest.TestCase):
-    def test_no_session_locks_everything(self):
+    def test_only_the_first_step_is_open_at_the_beginning(self):
         result = states(gating.Inputs())
-        self.assertEqual({state for state, _ in result.values()}, {"locked"})
-        self.assertEqual(result["prepare"][1], "请先开始实验（填写学号）")
+        self.assertEqual([key for key, (state, _) in result.items() if state != "locked"], ["prepare"])
 
     def test_steps_open_in_order_with_the_spec_reasons(self):
-        result = states(gating.Inputs(has_session=True), current="prepare")
+        result = states(gating.Inputs(), current="prepare")
         self.assertEqual(result["prepare"], ("active", ""))
         self.assertEqual(result["condition"], ("locked", "请先完成：准备与概念"))
-        result = states(gating.Inputs(has_session=True, quiz_done=True, condition_ok=True, handcalc_remaining=2))
+        result = states(gating.Inputs(quiz_done=True, condition_ok=True, handcalc_remaining=2))
         self.assertEqual(result["handcalc"][0], "available")
         self.assertEqual(result["theory"], ("available", ""))
 
@@ -44,7 +43,7 @@ class GatingTest(unittest.TestCase):
         for remaining in (None, 6, 0):
             result = states(gating.Inputs(**{**ALL_BEFORE_REAL, "handcalc_remaining": remaining}))
             self.assertEqual([result[key][0] for key in ("theory", "simulation", "real")], ["done", "done", "available"])
-        result = states(gating.Inputs(has_session=True, quiz_done=True, handcalc_remaining=None))
+        result = states(gating.Inputs(quiz_done=True, handcalc_remaining=None))
         self.assertEqual(result["handcalc"], ("locked", "请先完成：选工况"))
         self.assertEqual(result["theory"], ("locked", "请先完成：选工况"))
 
@@ -63,17 +62,19 @@ class GatingTest(unittest.TestCase):
         self.assertEqual(gating.arming_reason(inputs), "实时数据中断；急停已按下")
         self.assertIsNone(gating.arming_reason(gating.Inputs(**ALL_BEFORE_REAL)))
 
-    def test_compare_and_report(self):
+    def test_comparison_and_results(self):
         inputs = gating.Inputs(**ALL_BEFORE_REAL)
-        self.assertEqual(states(inputs)["compare"], ("locked", "还差 1 次完整的实机运行"))
+        self.assertEqual(states(inputs)["compare"], ("locked", "还差 1 次完整的运行"))
         inputs = gating.Inputs(**ALL_BEFORE_REAL, completed_runs=1)
         self.assertEqual(states(inputs)["compare"][0], "available")
-        self.assertEqual(states(inputs)["report"], ("locked", "请填写误差分析"))
-        inputs = gating.Inputs(**ALL_BEFORE_REAL, completed_runs=1, analysis_done=True, report_done=True)
+        self.assertEqual(states(inputs)["report"], ("locked", "请先完成：三方对照"))
+        inputs = gating.Inputs(**ALL_BEFORE_REAL, completed_runs=1, compared=True)
+        self.assertEqual(states(inputs)["report"], ("available", ""))
+        inputs = gating.Inputs(**ALL_BEFORE_REAL, completed_runs=1, compared=True, report_done=True)
         self.assertTrue(all(item["done"] for item in gating.evaluate(inputs)))
 
     def test_new_condition_marks_finished_steps_for_redo(self):
-        inputs = gating.Inputs(has_session=True, quiz_done=True, condition_ok=True, handcalc_remaining=0,
+        inputs = gating.Inputs(quiz_done=True, condition_ok=True, handcalc_remaining=0,
                                done_elsewhere=("theory", "simulation", "real"))
         result = states(inputs)
         self.assertEqual(result["theory"][0], "redo")
@@ -96,8 +97,7 @@ class GatingTest(unittest.TestCase):
 class FingerprintTest(unittest.TestCase):
     def test_a_new_fingerprint_keeps_the_old_results(self):
         with tempfile.TemporaryDirectory() as root:
-            session = Session.create(Path(root), station_id="T1", station_sha256=None, group="4", students=["s"],
-                                     experiment="e2", commit="test")
+            session = Session.create(Path(root), station_id="T1", station_sha256=None, students=["s"], experiment="e2", commit="test")
             self.assertTrue(session.set_condition("aaaaaaaaaaaa", {"preset": "A"}))
             session.update_progress(theory={"peaks": 1})
             (session.condition_dir() / "theory").mkdir(parents=True)
@@ -108,13 +108,12 @@ class FingerprintTest(unittest.TestCase):
             self.assertTrue((Path(session.directory) / "conditions" / "aaaaaaaaaaaa" / "theory").is_dir())
             self.assertEqual(session.data["progress"]["aaaaaaaaaaaa"]["theory"], {"peaks": 1})
             stored = (Path(session.directory) / "session.json").read_text(encoding="utf-8")
-            self.assertIn('"group": "4"', stored)
-            self.assertTrue(session.directory.name.endswith("_T1_4_e2"))
+            self.assertIn('"students": [\n  "s"\n ]', stored)
+            self.assertTrue(session.directory.name.endswith("_T1_e2"))
 
     def test_runs_go_to_the_condition_they_were_armed_for(self):
         with tempfile.TemporaryDirectory() as root:
-            session = Session.create(Path(root), station_id="T1", station_sha256=None, group="4", students=["s"],
-                                     experiment="e2", commit="test")
+            session = Session.create(Path(root), station_id="T1", station_sha256=None, students=["s"], experiment="e2", commit="test")
             session.set_condition("aaaaaaaaaaaa", {"preset": "A"})
             run_dir = session.next_run_dir("aaaaaaaaaaaa")
             session.set_condition("bbbbbbbbbbbb", {"preset": "B"})
@@ -132,8 +131,7 @@ class FingerprintTest(unittest.TestCase):
         from fr5desk import kinematics
 
         with tempfile.TemporaryDirectory() as root:
-            session = Session.create(Path(root), station_id="T1", station_sha256=None, group="4", students=["s"],
-                                     experiment="e2", commit="test")
+            session = Session.create(Path(root), station_id="T1", station_sha256=None, students=["s"], experiment="e2", commit="test")
             kinematics.set_condition(session, {"preset": "A"})
             condition_a = session.fingerprint
             kinematics.run_theory(session)

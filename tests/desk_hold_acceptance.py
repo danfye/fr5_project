@@ -352,7 +352,9 @@ class Driver:
 
 
 async def start_session(driver: Driver) -> None:
-    await driver.post("/api/session", {"group": "1", "students": ["acceptance"]})
+    await driver.post("/api/experiment", {"experiment": "e2"})
+    await driver.post("/api/session", {"all": True})
+    await driver.post("/api/students", {"students": ["acceptance"]})
     await driver.post("/api/e2/quiz", {"answers": QUIZ})
     await driver.connect()
 

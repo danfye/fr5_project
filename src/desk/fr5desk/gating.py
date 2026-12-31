@@ -16,6 +16,8 @@ PER_CONDITION = ("handcalc", "theory", "simulation", "real", "compare", "report"
 # Steps that may be left undone: the next one opens with the step before them. The real step of experiment 1
 # has its own rule about the calibration (_specific_reason).
 OPTIONAL = ("handcalc", "calibration")
+# Steps that show the comparison, which has to be of the latest run.
+COMPARED = ("compare", "report")
 # Steps on whose page the arm is connected and moved; leaving the last of them releases it.
 ARM_STEPS = ("calibration", "real")
 
@@ -25,7 +27,6 @@ class Inputs:
     """Everything the rules look at, for the current session and condition."""
 
     experiment: str = "e2"
-    has_session: bool = False
     quiz_done: bool = False
     condition_ok: bool = False
     handcalc_remaining: Optional[int] = None     # items neither passed nor out of tries; None before the question
@@ -39,8 +40,7 @@ class Inputs:
     calibration_done: bool = False               # the students' calibration is measured and computed
     completed_runs: int = 0                      # experiments 1 and 3: 1 once every case is measured
     runs_required: int = 1
-    analysis_done: bool = False
-    analysis_overtaken: bool = False             # an analysis is saved, but for another run than the one to compare
+    compared: bool = False                       # the comparison was opened
     report_done: bool = False
     moving: bool = False
     maintenance: bool = False
@@ -57,7 +57,7 @@ def _done(inputs: Inputs) -> Dict[str, bool]:
         "simulation": inputs.simulation_done and inputs.simulation_collision is None,
         "calibration": inputs.calibration_done,
         "real": inputs.completed_runs >= inputs.runs_required,
-        "compare": inputs.analysis_done,
+        "compare": inputs.compared and inputs.completed_runs >= inputs.runs_required,
         "report": inputs.report_done,
     }
 
@@ -78,9 +78,7 @@ def _specific_reason(key: str, inputs: Inputs) -> Optional[str]:
     if key == "compare" and inputs.completed_runs < inputs.runs_required:
         if inputs.experiment in ("e1", "e3"):
             return "请先测完全部工况" if inputs.experiment == "e1" else "请先测完两个工况"
-        return f"还差 {inputs.runs_required - inputs.completed_runs} 次完整的实机运行"
-    if key == "report" and not inputs.analysis_done:
-        return "实测数据换过了，请检查误差分析并重新保存" if inputs.analysis_overtaken else "请填写误差分析"
+        return f"还差 {inputs.runs_required - inputs.completed_runs} 次完整的运行"
     return None
 
 
@@ -92,12 +90,10 @@ def evaluate(inputs: Inputs, current: Optional[str] = None) -> List[Dict[str, ob
     previous_title = ""
     for index, (key, title) in enumerate(config.STEPS[inputs.experiment], start=1):
         reason = ""
-        if not inputs.has_session:
-            reason = "请先开始实验（填写学号）"
-        elif inputs.maintenance:
+        if inputs.maintenance:
             reason = "维护模式中"
         elif not previous_done:
-            reason = _specific_reason(key, inputs) if key in (*ARM_STEPS, "compare", "report") else None
+            reason = _specific_reason(key, inputs) if key in (*ARM_STEPS, "compare") else None
             reason = reason or f"请先完成：{previous_title}"
         else:
             reason = _specific_reason(key, inputs) or ""

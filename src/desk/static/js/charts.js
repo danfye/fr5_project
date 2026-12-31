@@ -498,7 +498,7 @@ const LIST_POINTS = 11;     // from the start to the end of the motion, evenly s
  * {node, marks, setMarker}. `marks` are the indices of the instants for lineChart; `onPick(t)` is called
  * for a clicked row; setMarker(t) highlights the row of that instant.
  */
-export function dataList(x, series, { unit, digits = 2, onPick, xName = "t", xUnit = "s" }) {
+export function dataList(x, series, { unit, digits = 2, onPick, xName = "t", xUnit = "s", title = "数据列表" }) {
   const count = Math.min(LIST_POINTS, x.length);
   const marks = Array.from({ length: count }, (_, n) => {
     const t = x[0] + ((x[x.length - 1] - x[0]) * n) / (count - 1);
@@ -507,9 +507,9 @@ export function dataList(x, series, { unit, digits = 2, onPick, xName = "t", xUn
   const rows = marks.map((i, n) => h("tr", { on: { click: () => onPick?.(x[i]) } },
     h("td", String(n + 1)), h("td.num", num(x[i], xUnit === "s" ? 3 : 0)), series.map((s) => h("td.num", num(s.values[i], digits)))));
   const node = h("div.data-list",
-    h("div.data-list-head", h("span", "数据列表"), h("span.data-list-unit", `单位 ${unit}`)),
+    h("div.data-list-head", h("span", title), h("span.data-list-unit", `单位 ${unit}`)),
     h("div.data-list-body", h("table.dtable.dtable-list",
-      h("thead", h("tr", h("th", "序号"), h("th.num", tex(xName), ` (${xUnit})`), series.map((s) => h("th.num", s.label)))),
+      h("thead", h("tr", h("th", "序号"), h("th.num", tex(xName), ` (${xUnit})`), series.map((s) => h("th.num", s.short || s.label)))),
       h("tbody", rows))));
   return {
     node, marks,

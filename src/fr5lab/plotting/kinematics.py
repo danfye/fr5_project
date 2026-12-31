@@ -199,7 +199,7 @@ def figure(data: ThreeWay, *, time_label: str = "时间 t (s)") -> Figure:
     if data.measured:
         runs = np.array([data.magnitude(run) for run in data.measured])
         mean = _column_reduce(np.nanmean, runs)
-        label = "实测" if len(runs) == 1 else f"实测（{len(runs)} 次均值，阴影为范围）"
+        label = style.MEASUREMENT_NAME if len(runs) == 1 else f"{style.MEASUREMENT_NAME}（{len(runs)} 次均值，阴影为范围）"
         if len(runs) > 1:
             curves.fill_between(time_s, _column_reduce(np.nanmin, runs), _column_reduce(np.nanmax, runs),
                                 color=style.MEASUREMENT["color"], alpha=style.BAND_ALPHA, linewidth=0, zorder=1)
@@ -216,7 +216,7 @@ def figure(data: ThreeWay, *, time_label: str = "时间 t (s)") -> Figure:
         else:
             level = errors.axhspan(min(values), max(values), zorder=2, color=style.MEASURED_LEVEL["color"],
                                    alpha=0.35, linewidth=0)
-        statistic = f"实测 {_STATISTIC_NAMES[threshold.statistic]} {text}"
+        statistic = f"实验测量 {_STATISTIC_NAMES[threshold.statistic]} {text}"
         error_values.append(run_errors.ravel())
         if all(item.passed is not None for item in judged["measured"]):
             line = errors.axhline(threshold.value, zorder=2, **style.MEASURED_THRESHOLD)
@@ -225,17 +225,17 @@ def figure(data: ThreeWay, *, time_label: str = "时间 t (s)") -> Figure:
         else:
             entries.append((level, f"{statistic}（{verdict(judged['measured'])}）"))
     if data.simulation is not None:
-        curves.plot(time_s, data.magnitude(data.simulation), label="仿真", zorder=4,
+        curves.plot(time_s, data.magnitude(data.simulation), label=style.SIMULATION_NAME, zorder=4,
                     markevery=style.markevery(samples, 1), **style.SIMULATION)
         sim_error = data.error(data.simulation)
         threshold = tolerance.simulation_threshold(spec.key, data.theory_peak)
         curve, = errors.plot(time_s, sim_error, zorder=4, markevery=style.markevery(samples, 1), **style.SIMULATION)
         line = errors.axhline(threshold.value, zorder=2, **style.SIMULATION_THRESHOLD)
-        entries.append(((curve, line), f"仿真 {_STATISTIC_NAMES[threshold.statistic]} "
+        entries.append(((curve, line), f"仿真计算 {_STATISTIC_NAMES[threshold.statistic]} "
                                        f"{format_value(_statistic(threshold, sim_error))} "
                                        f"{_criterion(threshold, [judged['simulation']])}"))
         error_values += [sim_error, np.array([threshold.value])]
-    curves.plot(time_s, data.magnitude(data.theory), label="理论（基点法）", zorder=5, **style.THEORY)
+    curves.plot(time_s, data.magnitude(data.theory), label=style.THEORY_NAME, zorder=5, **style.THEORY)
 
     style.label_axes(curves, None, f"{data.point} {spec.name} {spec.symbol} ({spec.unit})")
     style.label_axes(errors, time_label, f"{ERROR_NAMES[spec.key]} ({spec.unit})")
@@ -244,7 +244,7 @@ def figure(data: ThreeWay, *, time_label: str = "时间 t (s)") -> Figure:
     if error_values:
         style.set_log_limits(errors, np.concatenate(error_values))
     else:
-        errors.text(0.5, 0.5, "无仿真或实测", transform=errors.transAxes, ha="center", va="center",
+        errors.text(0.5, 0.5, "没有仿真计算值或实验测量值", transform=errors.transAxes, ha="center", va="center",
                     fontsize=style.LEGEND_SIZE)
         errors.set_yticks([])
     fig.align_ylabels([curves, errors])

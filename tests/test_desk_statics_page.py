@@ -19,7 +19,7 @@ if RobotStatePkg is None or any(importlib.util.find_spec(name) is None for name 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from _desk_qt import Page, app, pump
-from _statics_harness import ANALYSIS, QUIZ, StaticsHarness
+from _statics_harness import QUIZ, StaticsHarness
 
 BUTTON = "[...document.querySelectorAll('button')].filter((b) => b.offsetParent && b.textContent.trim().startsWith({0}))"
 
@@ -91,13 +91,8 @@ class StudentsPageTest(PageCase):
         harness, page = self.harness, self.page
         page.load(harness.page_url)
         pump(0.6)           # the start screen fades
-        self.click("实验一")
-        self.type(".start textarea", "2026101\n2026102")
-        self.assertTrue(page.js("""(() => { const all = document.querySelector('.start-exp .segmented');
-            return all.children.length === 3 && all.scrollWidth <= all.clientWidth
-                && [...all.children].every((one) => one.scrollWidth <= one.clientWidth); })()"""), "an experiment's name is cut off")
-        self.click("开始实验", last=True)        # the first one is in the head of the window
-        page.wait("!!window.fr5desk.snapshot.session && !document.querySelector('.modal')")
+        self.at_step("prepare")                 # experiment 1 at once, with nothing to fill in
+        self.assertEqual(self.text(".modal"), "")
         for index, answer in enumerate(QUIZ.values(), start=1):
             page.click(f".question:nth-child({index}) .option:nth-child({'abc'.index(answer) + 1})")
         self.click("提交答案")
@@ -106,7 +101,7 @@ class StudentsPageTest(PageCase):
         self.click("下一步：手算录入")
         self.click("下一步：理论计算")
         self.click("开始计算")
-        self.click("下一步：仿真")
+        self.click("下一步：仿真计算")
         self.click("开始仿真")
         self.click("下一步：传感器标定")
 
@@ -123,7 +118,7 @@ class StudentsPageTest(PageCase):
         self.click("提交 5 项")
         page.wait("window.fr5desk.snapshot.calibration.done")
         self.assertNotIn("超差", self.text(".dtable-found"))
-        self.click("下一步：实机")
+        self.click("下一步：实验测量")
 
         self.at_step("real")
         self.assertEqual([self.read("measure"), self.read("measure")], ["zero_1", "s1_1"])
@@ -131,13 +126,19 @@ class StudentsPageTest(PageCase):
         self.read("measure")
         self.click("下一步：三方对照")
         self.at_step("compare")
-        self.type(".panel textarea", ANALYSIS)
-        self.click("保存误差分析")
-        self.click("下一步：报告")
+        self.assertIn("写实验报告时，请分析", self.text(".panel"))
+        self.click("下一步：实验结果汇总")
         self.at_step("report")
-        self.click("导出报告")
+        shown = "document.querySelector('.report-frame')?.contentDocument?.body?.textContent || ''"
+        page.wait(f"({shown}).includes('实验结果汇总')", 20)
+        self.assertNotIn("学号", page.js(shown))
+        page.js("(() => { const t = document.querySelector('.panel textarea'); t.value = '2026101，2026102'; t.dispatchEvent(new Event('change')); })()")
+        page.wait(f"({shown}).includes('2026101、2026102')", 20)
+        self.click("导出数据")
         page.wait("!!window.fr5desk.snapshot.report?.files", 40)
-        self.assertEqual(self.text(".banner-warn"), "报告还不完整缺少：手算核对")      # it was left out
+        page.wait("document.querySelectorAll('a.file-row').length === 3")
+        self.assertIn("全部数据", self.text("a.file-row"))
+        self.click("重新导出")                    # possible, but no longer the first thing to do
 
     def test_a_wrong_weight_is_measured_again(self):
         harness, page = self.harness, self.page

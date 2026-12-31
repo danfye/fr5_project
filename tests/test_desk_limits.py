@@ -43,7 +43,7 @@ class DeskLimitsTest(unittest.TestCase):
 
     def test_a_slow_run_is_compared_without_a_verdict_on_its_acceleration(self):
         harness = self.harness("allow_slow = true\n")      # STATION_TOML ends with [motion]
-        from fr5desk import compare, report
+        from fr5desk import compare
 
         state = harness.walk("condition")
         self.assertEqual(state["ranges"]["duration_s"], [1.5, 6.0])
@@ -59,9 +59,9 @@ class DeskLimitsTest(unittest.TestCase):
         curves = compare.series(harness.desk.session)["curves"]
         self.assertIsNone(curves["acceleration"]["threshold_meas"])
         self.assertIsNotNone(curves["velocity"]["threshold_meas"])
-        section = report.render(harness.desk.session, harness.desk.station).split("<h2>7 三方对照</h2>")[1]
+        section = harness.desk.experiment.render(harness.desk.session).split("<h3>误差</h3>")[1]
         self.assertEqual(section.split("</table>")[0].count("不作判定"), 1)
-        self.assertEqual(section.split("</table>")[1].count("动作较慢，加速度不作判定。"), 1)
+        self.assertEqual(section.split("</table>")[1].split("</p>")[0].count("动作较慢，加速度不作判定"), 1)
         if importlib.util.find_spec("PySide6"):
             self.check_page(harness)
 

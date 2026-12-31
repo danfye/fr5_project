@@ -16,6 +16,7 @@ const LIFT = { label: "抬出推板", path: "/api/maintenance/dynamics/lift", bo
 export class SensorPage {
   constructor(app, root) {
     this.app = app;
+    this.liftOnly = app.snapshot.lift_only;     // without the password: nothing else is shown
     this.overview = null;
     this.plate = "holes";           // to be calibrated next
     this.current = new Region(h("div"));
@@ -31,10 +32,10 @@ export class SensorPage {
     this.work = h("div.mcal", this.steps.node, h("div.mcal-now", this.now.node, this.live.node, this.control.node));
     this.result = new Region(h("div"));
     this.students = new Region(h("div"));
-    clear(root).append(h("div.mpage-head", h("h2", "传感器标定"), this.head),
+    clear(root).append(h("div.mpage-head", h("h2", this.liftOnly ? LIFT.label : "传感器标定"), this.head),
       this.current.node, this.intro.node, this.work, this.result.node, this.students.node);
     this.update(app.snapshot);
-    this.load();
+    if (!this.liftOnly) this.load();
   }
 
   destroy() {
@@ -70,13 +71,14 @@ export class SensorPage {
     this.current.render([this.overview?.plates], (node) => this.renderCurrent(node));
     const ready = realReady(real);
     this.intro.render([!!procedure, ready, working, this.plate, lift, ...readinessKey(this.app, real)], (node) => {
-      if (!procedure && !lift) this.renderIntro(node, real, ready, working);
+      if (!lift && this.liftOnly) node.append(section(null, {}, h("p", "推板已在沙面上方，可以退出。")));
+      else if (!procedure && !lift) this.renderIntro(node, real, ready, working);
       else if (!ready) node.append(readinessBlock(this.app, real, "机械臂"));
     });
     // While the poses are gone through or the plate is lifted out, the page only shows what there is to do.
     this.work.hidden = !procedure && !lift;
     this.work.classList.toggle("is-lift", lift);
-    this.current.node.hidden = this.students.node.hidden = !!procedure || lift;
+    this.current.node.hidden = this.students.node.hidden = !!procedure || lift || this.liftOnly;
     if (lift) {
       this.steps.render(["lift"], () => {});
       this.now.render(["lift"], (node) => node.append(section(LIFT.label, {},
@@ -199,10 +201,10 @@ export class SensorPage {
       }));
       const action = item.used ? chip("ok", "使用中") : !item.current ? h("span.note", "板已重新标定") : failed.length || !item.acceptable
         ? h("span.note", failed.length ? `${failed.map((row) => row.label).join("、")}不合格` : "比例系数与 1 相差太大") : accept;
-      return [item.date, item.students.join("、"), ...FACTORS.map(([key]) => num(item.scale[key], 4)), action];
+      return [item.date, item.students.join("、") || "—", ...FACTORS.map(([key]) => num(item.scale[key], 4)), action];
     });
     node.append(section("学生的标定结果", {},
-      list.length ? table(["日期", "学号", ...FACTORS.map(([, symbol]) => ({ label: tex(symbol), num: true })), ""], rows, { cls: "dtable-students" })
+      list.length ? table(["开始时间", "学号", ...FACTORS.map(([, symbol]) => ({ label: tex(symbol), num: true })), ""], rows, { cls: "dtable-students" })
         : h("p.note", "还没有学生完成标定。"),
       list.length ? h("p.note", "采用后，以后的测量用这组比例系数修正读数。") : null));
   }

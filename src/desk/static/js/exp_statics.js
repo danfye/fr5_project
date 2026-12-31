@@ -1,14 +1,15 @@
-// Experiment 1 (statics): 准备与概念, 选工况, 手算录入, 理论计算, 仿真, 传感器标定, 实机, 三方对照.
+// Experiment 1 (statics): 准备与概念, 选工况, 手算录入, 理论计算, 仿真计算, 传感器标定, 实验测量, 三方对照.
 // Every view only shows what the backend says; gating and judgements come from the snapshot.
 
 import {
   h, clear, Region, button, busy, banner, segmented, tabs, table, num, fixed, section, progressBar,
-  mathText, tex, measure, limit, judged, toast,
+  mathText, tex, measure, limit, judged, toast, SOURCES,
 } from "./ui.js";
 import { lineChart } from "./charts.js";
 import { StepView, PrepareBase, Dock, verdict } from "./step_view.js";
 import { AnswerSheet } from "./answers.js";
 import { CompareBase } from "./compare.js";
+import { errorBars } from "./bars.js";
 import { planView, pointLegend, holeName } from "./plate.js";
 import { LiveLoad, ReadingControl } from "./reading.js";
 import { readinessBlock, readinessKey, realReady } from "./arm.js";
@@ -17,6 +18,8 @@ const COMPONENTS = [["F_x", "N", 2], ["F_y", "N", 2], ["F_z", "N", 2], ["M_x", "
 const DIGITS = { N: 2, "N·m": 3, mm: 1 };
 
 const point = (p) => (p ? `(${fixed(p[0], 1)}, ${fixed(p[1], 1)})` : "—");
+/** Fx → F_x, set as a formula. */
+const symbolOf = (row) => tex(row.name.replace(/^(.)(.)$/, "$1_$2"));
 const grams = (load) => `${num(1000 * load.mass_kg, 0)} g`;
 const heading = (symbol, unit) => ({ label: h("span", tex(symbol), unit ? ` (${unit})` : ""), num: true });
 /** S1 挂点 2 → S1-2, for buttons side by side. */
@@ -414,7 +417,7 @@ class TheoryView extends CaseStep {
     this.showCase();
     this.body.render([snap.theory, this.chosen], (node) => (done ? this.renderCase(node) : null));
     clear(this.f.foot);
-    if (done) this.f.foot.append(this.nextButton("下一步：仿真", "simulation"));
+    if (done) this.f.foot.append(this.nextButton("下一步：仿真计算", "simulation"));
     else this.f.foot.append(this.actionButton("开始计算", "正在计算…", { busyKey: "理论计算", onClick: () => this.post("/theory") }));
   }
 
@@ -423,7 +426,7 @@ class TheoryView extends CaseStep {
     const rows = COMPONENTS.map(([symbol, unit, digits], i) => [tex(symbol), fixed(item.wrench[i], digits), unit]);
     rows.push([tex("x_C"), fixed(item.point?.[0], 1), "mm"], [tex("y_C"), fixed(item.point?.[1], 1), "mm"]);
     node.append(section(null, {}, this.picker(), h("p.preset-sum", loadsText(item.loads))),
-      section(item.title, {}, table(["", { label: "理论值", num: true }, "单位"], rows, { cls: "dtable-values" })));
+      section(item.title, {}, table(["", { label: SOURCES.theory, num: true }, "单位"], rows, { cls: "dtable-values" })));
   }
 
   renderDock(key, body) {
@@ -453,14 +456,14 @@ class TheoryView extends CaseStep {
   }
 }
 
-// ================================================================== 5 仿真
+// ================================================================== 5 仿真计算
 const CURVES = [{ key: 2, label: "力 $F_z$" }, { key: 3, label: "力矩 $M_x$" }, { key: 4, label: "力矩 $M_y$" }];
 
 class SimulationView extends CaseStep {
   mount() {
     this.app.layout("split");
     this.pose();
-    this.f = this.frame("模拟砝码挂上后的摆动，求出传感器处的约束力系，与理论值比较。");
+    this.f = this.frame("模拟砝码挂上后的摆动，求出传感器处的约束力系，与理论计算值比较。");
     this.body = new Region(h("div"));
     this.f.body.append(this.body.node);
     this.dock = new Dock(this.app, this.prefix, CURVES, 2, (key, body) => this.renderChart(key, body));
@@ -482,7 +485,7 @@ class SimulationView extends CaseStep {
     if (sim.state === "done") this.f.foot.append(this.nextButton("下一步：传感器标定", "calibration"));
     else {
       this.f.foot.append(this.actionButton(sim.state === "failed" ? "重新仿真" : "开始仿真", "正在仿真…", {
-        busyKey: "仿真", working: sim.state === "running", onClick: () => this.post("/simulation"),
+        busyKey: "仿真计算", working: sim.state === "running", onClick: () => this.post("/simulation"),
       }));
     }
   }
@@ -494,9 +497,9 @@ class SimulationView extends CaseStep {
     const item = this.case;
     const got = sim.cases[item.key].wrench;
     node.append(section(null, {}, this.picker(), h("p.preset-sum", loadsText(item.loads))),
-      section(item.title, {}, table(["", { label: "理论", num: true }, { label: "仿真", num: true }, "单位"],
+      section(item.title, {}, table(["", { label: SOURCES.theory, num: true }, { label: SOURCES.simulation, num: true }, "单位"],
         COMPONENTS.map(([symbol, unit, digits], i) => [tex(symbol), fixed(item.wrench[i], digits), fixed(got[i], digits), unit]), { cls: "dtable-values" })),
-      section("与理论的最大误差", {}, table(["工况", { label: "误差", num: true }, { label: "允许", num: true }, ""],
+      section("与理论计算值的最大误差", {}, table(["工况", { label: "误差", num: true }, { label: "允许", num: true }, ""],
         this.cases.map(({ key, title }) => [title, ...((j) => [measure(j.value, j.unit), limit(j.threshold, j.unit), verdict(j.passed)])(sim.cases[key].judgement)]))));
   }
 
@@ -506,15 +509,15 @@ class SimulationView extends CaseStep {
     lineChart(`${this.prefix}load`, body, {
       x: curve?.time_s || [],
       series: curve ? [
-        { label: "理论", values: curve.time_s.map(() => this.case.wrench[key]), style: "theory", unit },
-        { label: "仿真", values: curve.load[key], style: "simulation", unit },
+        { label: SOURCES.theory, values: curve.time_s.map(() => this.case.wrench[key]), style: "theory", unit },
+        { label: SOURCES.simulation, values: curve.load[key], style: "simulation", unit },
       ] : [],
       yLabel: `${["", "", "Fz", "Mx", "My"][key]} (${unit})`, unit, digits: digits + 1, empty: "仿真后显示砝码从摆动到静止时传感器的读数",
     });
   }
 }
 
-// ================================================================== 6 传感器标定，7 实机
+// ================================================================== 6 传感器标定，7 实验测量
 /** Readings one after the other, each with weights the page asks for. */
 class ReadingView extends PlateStep {
   constructor(app, key) {
@@ -673,7 +676,7 @@ class CalibrationView extends ReadingView {
     this.rest.render([data, snap.busy], (node) => this.renderRest(node, data));
     this.control.node.hidden = data.measured && !this.again && this.control.reading;
     this.renderAnswers(data);
-    clear(this.nextRow).append(this.nextButton("下一步：实机", "real", { kind: data.done ? "primary" : "secondary" }));
+    clear(this.nextRow).append(this.nextButton("下一步：实验测量", "real", { kind: data.done ? "primary" : "secondary" }));
     const key = JSON.stringify([data.steps.map((item) => item.time), data.check, data.force, data.moment, data.renewed]);
     if (key !== this.dataKey) {
       this.dataKey = key;
@@ -779,7 +782,7 @@ class CalibrationView extends ReadingView {
       rows.push(row("平均值", data.check.rows.map((item) => item.measured)));
       rows.push(["允许误差", ...data.check.rows.map((item) => limit(item.threshold))]);
     }
-    rows.push(row("理论值", steps[0].wanted));
+    rows.push(row(SOURCES.theory, steps[0].wanted));
     const { check } = data;
     body.append(h("div.dock-scroll", table(["", ...names], rows, { rowClass: (r) => (r[0] === "平均值" ? "is-hl" : "") }),
       check ? h("p.note.dock-note", `由平均值求得作用点 ${point(check.point_mm)} mm，挂孔 ${holeName(check.wanted_mm)} mm，相距 ${num(check.point_error_mm, 1)} mm，允许 ${num(check.point_limit_mm, 0)} mm　`,
@@ -840,7 +843,7 @@ class MeasureView extends ReadingView {
     super.mount();
     this.watchDock(1000, () => this.dock.refresh());
     this.drawn = null;
-    this.dock = new Dock(this.app, this.prefix, [{ key: "readings", label: "实测的主矢和主矩" }], "readings", (key, body) => this.renderReadings(body));
+    this.dock = new Dock(this.app, this.prefix, [{ key: "readings", label: "测量的主矢和主矩" }], "readings", (key, body) => this.renderReadings(body));
   }
 
   update(snap) {
@@ -895,6 +898,10 @@ class CompareView extends CompareBase {
     this.chosen = "s2";
   }
 
+  get questions() {
+    return ["同一个砝码换到不同的孔时，哪些分量不变，哪些分量改变？", "改变简化中心后，主矢是否改变，主矩怎样改变？", "误差主要来自哪里？"];
+  }
+
   load() {
     this.drawn = null;
   }
@@ -925,15 +932,15 @@ class CompareView extends CompareBase {
     const cmp = this.snap.compare;
     clear(this.plots);
     if (!cmp) {
-      this.plots.append(h("div.chart-empty", "没有可以对照的实测数据"));
+      this.plots.append(h("div.chart-empty", "没有可以对照的测量数据"));
       return;
     }
     const rows = (list, simulated) => list.map((row) => {
       const digits = DIGITS[row.unit];
-      return [tex(row.name.replace(/^(.)(.)$/, "$1_$2")), fixed(row.theory, digits), ...(simulated ? [fixed(row.simulation, digits)] : []), fixed(row.measured, digits),
+      return [symbolOf(row), fixed(row.theory, digits), ...(simulated ? [fixed(row.simulation, digits)] : []), fixed(row.measured, digits),
         fixed(row.error, digits + 1), limit(row.threshold), verdict(row.passed), row.unit];
     });
-    const head = (simulated) => ["", { label: "理论", num: true }, ...(simulated ? [{ label: "仿真", num: true }] : []), { label: "实测", num: true },
+    const head = (simulated) => ["", { label: SOURCES.theory, num: true }, ...(simulated ? [{ label: SOURCES.simulation, num: true }] : []), { label: SOURCES.measured, num: true },
       { label: "误差", num: true }, { label: "允许", num: true }, "", "单位"];
     if (this.chosen === "s4") {
       this.plots.append(h("div.cmp-centres", cmp.centres.map((item) => section(`向 ${item.name} 简化，坐标 (${item.point_mm.map((v) => fixed(v, 1)).join(", ")}) mm`, {},
@@ -943,26 +950,29 @@ class CompareView extends CompareBase {
     const item = cmp.cases.find((found) => found.key === this.chosen);
     const at = item.point;
     this.plots.append(h("div.cmp-case",
-      h("div.cmp-left", h("p.note", loadsText(item.loads)), table(head(true), rows(item.rows, true), { cls: "dtable-cmp" })),
-      h("div.cmp-plan", planView({
+      section("主矢和主矩", { aside: loadsText(item.loads) }, table(head(true), rows(item.rows, true), { cls: "dtable-cmp" })),
+      section("合力作用点", { cls: "cmp-plan" }, planView({
         form: this.snap.form, loads: item.loads.map((load) => ({ ...load, label: grams(load) })),
         points: [{ at: at.theory, kind: "theory", radius: at.threshold_mm }, { at: at.measured, kind: "measured" }],
       }), pointLegend(at.threshold_mm),
-      h("p.note", `合力作用点：理论 ${point(at.theory)} mm，实测 ${point(at.measured)} mm，相距 ${num(at.distance_mm, 1)} mm　`, verdict(at.passed)))));
+      table(["", SOURCES.theory, SOURCES.measured, { label: "相距", num: true }, ""],
+        [["坐标 (mm)", point(at.theory), point(at.measured), `${num(at.distance_mm, 1)} mm`, verdict(at.passed)]])),
+      section("误差与允许值", {}, errorBars(item.rows.map((row) => ({
+        name: symbolOf(row), ratio: row.error / row.threshold, over: !row.passed, text: `${fixed(row.error, DIGITS[row.unit] + 1)} ${row.unit}`,
+      }))))));
   }
 
   /** One line per case: the largest errors and the distance of the points. */
   renderSide(node, cmp) {
     if (!cmp) return;
-    if (this.overtaken(cmp)) node.append(section(null, {}, banner("info", "实测数据换过了", "请检查下面的误差分析是否仍然合适，然后重新保存。")));
     const worst = (rows, unit) => Math.max(...rows.filter((row) => row.unit === unit).map((row) => Math.abs(row.error)));
     const line = (title, rows, distance, passed) => [title, num(worst(rows, "N"), 2), num(worst(rows, "N·m"), 3), distance == null ? "—" : num(distance, 1), verdict(passed)];
-    node.append(section("实测与理论的最大误差", {},
+    node.append(section("实验测量值与理论计算值的最大误差", {},
       table(["", { label: "力 (N)", num: true }, { label: "力矩 (N·m)", num: true }, { label: "作用点 (mm)", num: true }, ""], [
         ...cmp.cases.map((item) => line(short(item.title), item.rows, item.point.distance_mm, item.passed)),
         ...cmp.centres.slice(1).map((item) => line(mathText(`S4 ${item.name}`), item.rows, null, item.passed)),
       ], { cls: "dtable-sum" }),
-      cmp.corrected ? h("p.note", "实测值已用标定得到的比例系数修正。") : null));
+      cmp.corrected ? h("p.note", "实验测量值已用标定得到的比例系数修正。") : null));
   }
 }
 

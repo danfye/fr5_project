@@ -129,7 +129,7 @@ def _calibrating(request: web.Request) -> DeskApp:
 @routes.get("/api/maintenance/calibration")
 async def overview(request: web.Request) -> web.Response:
     """The calibration in use for each plate, and what students measured lately with the perforated one."""
-    desk = desk_of(request)
+    desk = teacher(request)
     station = load_station(desk.station.path)
     results = await asyncio.to_thread(statics.student_results, desk.sessions_root, station)
     current, valid_days = desk.calibrations[HOLES.key], float(station.get("ft_sensor.calibration_valid_days"))
@@ -199,8 +199,7 @@ async def store_procedure(request: web.Request) -> web.Response:
     await asyncio.to_thread(desk.procedure.store, desk.calibration_root(desk.procedure.attachment))
     desk.procedure = None
     desk.use_calibration()
-    if desk.session is not None:
-        await asyncio.to_thread(desk.experiment.recheck_condition, desk.session)
+    await asyncio.to_thread(desk.recheck_conditions)
     desk.note("传感器的标定已采用")
     return ok(desk)
 

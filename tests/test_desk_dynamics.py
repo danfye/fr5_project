@@ -21,7 +21,7 @@ if RobotStatePkg is None or importlib.util.find_spec("aiohttp") is None:
 
 from _dynamics_harness import PAIR, Pushed, frames
 from _virtual_sensor import VirtualSensor, taught
-from fr5desk import dynamics, dynamics_report, pushing, station as station_module
+from fr5desk import dynamics, dynamics_results, pushing, results, station as station_module
 from fr5desk.calibration import PUSH
 from fr5desk.experiments import Dynamics
 from fr5desk.records import Session
@@ -56,8 +56,7 @@ class Bench:
         assert not self.station.problems, self.station.problems
 
     def group(self, number):
-        return Session.create(self.root / "sessions", station_id="1", station_sha256=None, group=number,
-                              students=[number], experiment="e3", commit="test")
+        return Session.create(self.root / "sessions", station_id="1", station_sha256=None, seed=number, experiment="e3", commit="test")
 
     def choose(self, *names):
         return dynamics.set_condition(self.session, {"cases": list(names or PAIR)}, self.station)
@@ -338,15 +337,14 @@ class MeasureTest(BenchTest):
     def test_giving_a_push_up(self):
         bench = self.bench
         bench.quickly()
-        dynamics.set_analysis(self.session, "水平阻力随倾角减小。")
-        self.assertTrue(dynamics.analysis_done(self.session))
+        self.session.update_progress(report={"base_name": "x"})
         self.refused("没有这次测量", dynamics.discard, self.session, PAIR[0], 9, bench.calibration)
         self.refused("没有这次测量", dynamics.discard, self.session, "unknown", 1, bench.calibration)
         dynamics.discard(self.session, PAIR[0], 2, bench.calibration)
         item = bench.payload()["cases"][PAIR[0]]
         self.assertEqual((item["valid"], item["runs"][1]["text"], item["stage"]), (2, "已作废", "level"))
         self.assertIsNone(dynamics.compare_payload(self.session))
-        self.assertFalse(dynamics.analysis_done(self.session))
+        self.assertIsNone(self.session.progress()["report"])            # the export was with it
         # The teacher has calibrated again since: the case that is opened once more begins with the self check.
         dynamics.discard(self.session, PAIR[1], 1, replace(bench.calibration, name="2027"))
         self.assertEqual([item["stage"] for item in bench.payload()["cases"].values()], ["check_zero", "check_zero"])
@@ -375,7 +373,7 @@ class MeasureTest(BenchTest):
         bench.quickly(other)
         table = {row["key"]: row for row in dynamics.class_table(self.session, self.station)}
         self.assertEqual((table["d50_a90_v30"]["groups"], table["d50_a90_v10"]["groups"]), (2, 1))
-        # The simulations cannot be read any more: theory and measurement are there without them, a report is not.
+        # The simulations cannot be read any more: theory and measurement are there without them, the results are not.
         series = dynamics.compare_series(self.session, self.station)
         self.assertTrue(series["simulated"] and series["cases"][PAIR[0]]["simulation"]["H"])
         with mock.patch.object(dynamics, "library_dir", return_value=self.session.directory):
@@ -383,7 +381,7 @@ class MeasureTest(BenchTest):
             self.assertEqual((series["simulated"], series["cases"][PAIR[0]]["simulation"]), (False, {}))
             self.assertTrue(series["cases"][PAIR[0]]["theory"]["H"])
             self.assertEqual({row["simulation"] for row in series["class"]}, {None})
-            self.refused("没有读到仿真曲线", dynamics_report._figures, self.session, self.station, compared)
+            self.refused("没有读到仿真曲线", dynamics_results.parts, self.session, self.station)
         # Without a simulation of this sand nothing is judged, which is not the same as passed.
         with mock.patch.object(dynamics, "simulation_payload", return_value={}):
             self.assertIsNone(dynamics.compare_payload(self.session)["passed"])
@@ -392,8 +390,8 @@ class MeasureTest(BenchTest):
         """Larger or smaller than what was measured, whichever way the force points."""
         for value, measured, percent in ((12.0, 10.0, 20.0), (-2.4, -3.0, -20.0), (-3.6, -3.0, 20.0), (1.5, -3.0, -150.0), (None, 1.0, None), (1.0, 0.0, None)):
             self.assertEqual(dynamics._error(value, measured), percent)
-        self.assertIn("方向相反", dynamics_report._error_cell(-150.0))
-        self.assertIn("−20.0", dynamics_report._error_cell(-20.0))
+        self.assertEqual(dynamics_results._error(-150.0), "方向相反")
+        self.assertEqual(results.number(*dynamics_results._error(-20.0)), "−20.0")
 
     def test_a_slow_push_says_what_the_simulation_lacks(self):
         self.bench.choose("d50_a90_v30", "d50_a90_v10")

@@ -26,6 +26,7 @@ except ImportError:  # pragma: no cover - base interpreter without the desk depe
 
 START_B = [6.545, -59.43, 35.74, -67.68, -85.87, -136.24]
 TOKEN = "test-token"
+QUIZ = {"q1": "a", "q2": "b", "q3": "a", "q4": "b"}
 STATION_TOML = """
 [station]
 id = "T1"
@@ -178,10 +179,10 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
     # --- tests -----------------------------------------------------------------------------------
 
     async def test_posts_need_the_token(self):
-        data = await self.post("/api/session", {"group": "1", "students": ["a"]}, token="wrong", expect=403)
+        data = await self.post("/api/students", {"students": ["a"]}, token="wrong", expect=403)
         self.assertEqual(data["error"], "这个窗口只能查看，不能操作")
-        await self.post("/api/session", {"group": "1", "students": ["a"]}, token=None, expect=403)
-        self.assertIsNone((await self.state())["session"])
+        await self.post("/api/students", {"students": ["a"]}, token=None, expect=403)
+        self.assertEqual((await self.state())["students"], [])
 
     async def test_one_control_connection_and_read_only_viewers(self):
         first = await self.control_socket()
@@ -199,11 +200,11 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         await viewer.send_json({"type": "hold", "data": {"down": True}})
         await asyncio.sleep(0.1)
         self.assertFalse(self.desk.motion._held)        # a viewer cannot press the run button
-        await self.post("/api/session", {"group": "7", "students": ["2026001"]})
+        await self.post("/api/students", {"students": ["2026001"]})
         pushed = await viewer.receive_json(timeout=5)
-        while pushed["type"] != "state" or pushed["data"]["session"] is None:   # status and arm changes come alongside
+        while pushed["type"] != "state" or not pushed["data"]["students"]:      # status and arm changes come alongside
             pushed = await viewer.receive_json(timeout=5)
-        self.assertEqual(pushed["data"]["session"]["students"], ["2026001"])    # another client's POST reaches the viewer
+        self.assertEqual(pushed["data"]["students"], ["2026001"])               # another client's POST reaches the viewer
         self.assertGreater(pushed["data"]["revision"], initial["data"]["revision"])   # pages drop older snapshots
         await first.close()
         await viewer.close()
@@ -222,14 +223,18 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
             message = await ws.receive(timeout=5)
 
     async def test_gating_refuses_locked_steps(self):
-        await self.post("/api/session", {"group": "2", "students": ["s1"]})
+        data = await self.post("/api/e2/quiz", {"answers": {}}, expect=400)
+        self.assertEqual(data["error"], "现在打开的是实验一")
+        await self.post("/api/experiment", {"experiment": "e4"}, expect=400)
+        await self.post("/api/experiment", {"experiment": "e2"})
         data = await self.post("/api/e2/theory", expect=409)
         self.assertIn("请先完成", data["error"])
         data = await self.post("/api/step", {"step": "real"}, expect=409)
         self.assertTrue(data["error"])
         data = await self.post("/api/e2/condition", {"preset": "B"}, expect=409)
         self.assertEqual(data["error"], "请先完成：准备与概念")
-        self.assertEqual((await self.client.get("/api/e2/report/preview")).status, 409)
+        self.assertEqual((await self.client.get("/api/e2/results/page")).status, 409)
+        self.assertIsNone((await self.state())["session"])              # nothing was done yet
 
     async def test_the_layout_is_kept_and_a_damaged_file_does_no_harm(self):
         async def stored():
@@ -247,7 +252,9 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await stored(), {})
 
     async def test_files_stay_inside_the_session(self):
-        await self.post("/api/session", {"group": "3", "students": ["s1"]})
+        self.assertEqual((await self.client.get("/files/session.json")).status, 404)        # there are none before the first answers
+        await self.post("/api/experiment", {"experiment": "e2"})
+        await self.post("/api/e2/quiz", {"answers": QUIZ})
         ok = await self.client.get("/files/session.json")
         self.assertEqual(ok.status, 200)
         for path in ("/files/../station.toml", "/files/%2e%2e/station.toml", "/files/../../etc/passwd"):
@@ -258,11 +265,12 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         from fr5desk import kinematics
         from fr5lab.experiments.kinematics import handcalc
 
-        state = await self.post("/api/session", {"group": "5", "students": ["2026001", "2026002"]})
+        self.assertEqual((await self.state())["experiment"], "e1")
+        state = await self.post("/api/experiment", {"experiment": "e2"})
         self.assertEqual(self.step(state, "prepare")["state"], "active")
         self.assertIsNone(state["prepare"]["solutions"])        # the page gets the answers only once the student submitted
-        state = await self.post("/api/e2/quiz", {"answers": {"q1": "a", "q2": "b", "q3": "a", "q4": "b"}})
-        self.assertEqual(state["prepare"]["solutions"], {"q1": "a", "q2": "b", "q3": "a", "q4": "b"})
+        state = await self.post("/api/e2/quiz", {"answers": QUIZ})
+        self.assertEqual(state["prepare"]["solutions"], QUIZ)
         state = await self.post("/api/e2/condition", {"preset": "B"})
         self.assertTrue(state["condition"]["ok"], state["condition"])
         self.assertEqual(self.step(state, "condition")["state"], "done")
@@ -323,43 +331,43 @@ class DeskContractTest(unittest.IsolatedAsyncioTestCase):
         state = await self.post("/api/step", {"step": "compare"})
         self.assertFalse(state["real"]["connected"])
         self.assertEqual(self.virtual_arm.names()[-1], "CloseRPC")
-        self.desk.busy = "仿真"
+        self.desk.busy = "仿真计算"
         data = await self.post("/api/e2/condition", {"preset": "A"}, expect=400)
-        self.assertIn("正在仿真", data["error"])
+        self.assertIn("正在仿真计算", data["error"])
         self.desk.busy = None
 
-        # Compare and report. Entering the step has compared the only run: the page offers no choice of runs then.
+        # Comparison and results. Entering the step has compared the only run: the page offers no choice of runs then.
         self.assertEqual(state["compare"]["run"], 1)
         self.assertTrue(state["compare"]["judgements"])
         curves = await (await self.client.get("/api/e2/series/compare")).json()
         self.assertEqual((curves["other_runs"], curves["curves"]["velocity"]["others"]), ([], []))
-        state = await self.post("/api/e2/compare/analysis", {"text": "位置误差主要来自伺服跟踪滞后，约 30 ms。"})
-        self.assertTrue(self.step(state, "compare")["done"])     # the current step shows as active
-        preview = await self.client.get("/api/e2/report/preview")
-        self.assertEqual((preview.status, preview.headers["Cache-Control"]), (200, "no-store"))
-        shown = await preview.text()
-        state = await self.post("/api/e2/report/export")
-        report = state["report"]
-        self.assertTrue(report["files"]["html"].startswith("/files/"))
-        html = await self.client.get(report["files"]["html"])
+        self.assertTrue(self.step(state, "compare")["done"])     # looking at it is all; the current step shows as active
+        state = await self.post("/api/step", {"step": "report"})
+        page = await self.client.get("/api/e2/results/page")
+        self.assertEqual((page.status, page.headers["Cache-Control"]), (200, "no-store"))
+        self.assertNotIn("学号", await page.text())              # they are optional
+        await self.post("/api/students", {"students": ["2026001", " 2026002 ", "", "2026001"]})
+        shown = await (await self.client.get("/api/e2/results/page")).text()
+        state = await self.post("/api/e2/results/export")
+        files = state["report"]["files"]
+        self.assertEqual((state["report"]["pdf"], files["pdf"]), ("none", None))        # only the software's window prints
+        self.assertNotIn("pdf_path", state["report"])
+        html = await self.client.get(files["html"])
         self.assertEqual(html.status, 200)
         text = await html.text()
-        self.assertEqual(text, shown)                   # the report step shows exactly what the export writes
+        self.assertEqual(text, shown)                   # the last step shows exactly what the export writes
         self.assertIn("测试单位", text)
-        self.assertIn("2026001", text)
-        # The app's report step and the exported report list the same sections.
-        outline = state["report_outline"]
-        self.assertEqual([item["name"] for item in outline],
-                         ["预习", "工况", "手算核对", "理论计算", "仿真", "实机运行", "三方对照", "误差分析与结论"])
-        self.assertTrue(all(item["ok"] for item in outline), outline)
-        for number, item in enumerate(outline, start=1):
-            self.assertIn(f"<h2>{number} {item['name']}</h2>", text)
-        for hidden in ("指纹", "Chrono", "sha256", "工位"):
+        self.assertIn("2026001、2026002</div>", text)
+        for number, name in enumerate(["实验条件", "理论计算", "三种结果的比较", "曲线图"], start=1):
+            self.assertIn(f"<h2>{number} {name}</h2>", text)
+        for hidden in ("指纹", "Chrono", "sha256", "工位", "报告", "曲线数据"):
             self.assertNotIn(hidden, text)
-        self.assertEqual(self.step(state, "report")["state"], "done")
+        for kind in ("xlsx", "zip"):
+            response = await self.client.get(files[kind])
+            self.assertEqual((response.status, (await response.read())[:2]), (200, b"PK"), kind)
         self.assertTrue(all(step["done"] for step in state["steps"]), state["steps"])
         stored = json.loads((session.directory / "session.json").read_text(encoding="utf-8"))
-        self.assertEqual(stored["group"], "5")
+        self.assertEqual((stored["students"], stored["experiment"]), (["2026001", "2026002"], "e2"))
 
 
 if __name__ == "__main__":

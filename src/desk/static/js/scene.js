@@ -11,15 +11,15 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
-import { h, icon, clear, segmented } from "./ui.js";
+import { h, icon, clear, segmented, SOURCES } from "./ui.js";
 import { PlateModel } from "./plate3d.js";
 import { PushModel } from "./push3d.js";
 
 const J6_TO_FLANGE_M = 0.100; // fr5lab.model.J6_TO_FLANGE_MM
 const TRACE_STYLE = {
-  theory: { color: 0x18212f, width: 2.2, dashed: true, dash: 0.010, gap: 0.007, label: "理论" },
-  simulation: { color: 0x0072b2, width: 3.0, dashed: false, label: "仿真" },
-  measured: { color: 0xd55e00, width: 3.0, dashed: true, dash: 0.018, gap: 0.008, label: "实测" },
+  theory: { color: 0x18212f, width: 2.2, dashed: true, dash: 0.010, gap: 0.007, label: SOURCES.theory },
+  simulation: { color: 0x0072b2, width: 3.0, dashed: false, label: SOURCES.simulation },
+  measured: { color: 0xd55e00, width: 3.0, dashed: true, dash: 0.018, gap: 0.008, label: SOURCES.measured },
   ghost: { color: 0x1f3a5f, width: 2.4, dashed: true, dash: 0.012, gap: 0.008, label: "J4 路径" },
 };
 const AXIS_COLORS = { x: 0xc8483e, y: 0x2e8b57, z: 0x2f62b3 };
@@ -89,7 +89,8 @@ export class Scene3D {
     this.layers = h("div.vp-layers");
     this.foot = h("div.vp-foot", { hidden: true });
     this.note = h("div.vp-note", { hidden: true });
-    this.stage.append(this.canvasHost, this.labelLayer, this.toolbar, this.layers, this.note);
+    this.emblem = h("img.vp-emblem", { src: "/static/assets/sjtu.png", alt: "上海交通大学", draggable: "false" });
+    this.stage.append(this.canvasHost, this.labelLayer, this.emblem, h("div.vp-tools", this.toolbar, this.layers), this.note);
     c.append(this.stage, this.foot);
     this.renderToolbar();
     this.renderLayers();
@@ -970,7 +971,7 @@ export class Scene3D {
     const height = this.stage.clientHeight;
     const stageBox = this.stage.getBoundingClientRect();
     const placed = [];
-    for (const el of [this.toolbar, this.layers]) {
+    for (const el of [this.emblem, this.toolbar, this.layers]) {
       const r = el.getBoundingClientRect();
       if (r.width) placed.push({ x: r.left - stageBox.left, y: r.top - stageBox.top, w: r.width, h: r.height });
     }

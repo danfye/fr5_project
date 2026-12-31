@@ -10,7 +10,8 @@ from typing import Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-from fr5desk import calibration, compare, dynamics, dynamics_report, kinematics, pushing, report, statics, statics_report
+from fr5desk import (calibration, compare, dynamics, dynamics_results, kinematics, kinematics_results, pushing, results, statics,
+                     statics_results)
 from fr5desk.calibration import Attachment, Calibration
 from fr5desk.records import Session
 from fr5desk.station import Station
@@ -25,7 +26,8 @@ def _done_elsewhere(session: Session, real_done: Callable[[Mapping[str, object],
     for fingerprint, other in list(session.data["progress"].items()):
         if fingerprint == session.fingerprint:
             continue
-        done.update(key for key in ("handcalc", "theory", "compare", "report") if other.get(key))
+        done.update(key for key, stored in (("handcalc", "handcalc"), ("theory", "theory"), ("compare", "compared"), ("report", "report"))
+                    if other.get(stored))
         if (other.get("simulation") or {}).get("state") == "done":
             done.add("simulation")
         if real_done(other, fingerprint):
@@ -33,7 +35,25 @@ def _done_elsewhere(session: Session, real_done: Callable[[Mapping[str, object],
     return tuple(done)
 
 
-class _WithSensor:
+class _WithResults:
+    """The last step: ``parts`` of the experiment's own module as a page and as files."""
+
+    station: Station
+    parts: Callable[[Session, Station], Sequence[results.Part]]
+
+    @staticmethod
+    def condition_name(session: Session) -> str:
+        """For the names of the files; empty where the condition has no short name."""
+        return ""
+
+    def render(self, session: Session) -> str:
+        return results.render(session, self.station, self.parts(session, self.station))
+
+    def export(self, session: Session, printed: bool) -> Dict[str, object]:
+        return results.export(session, self.station, self.parts(session, self.station), self.condition_name(session), printed)
+
+
+class _WithSensor(_WithResults):
     """What an experiment with a plate on the force sensor adds."""
 
     attachment: Attachment
@@ -47,8 +67,10 @@ class _WithSensor:
         return float(self.station.get("statics.g_m_s2"))
 
 
-class Kinematics:
+class Kinematics(_WithResults):
     key = "e2"
+    parts = staticmethod(kinematics_results.parts)
+    condition_name = staticmethod(kinematics_results.condition_name)
     attachment: Optional[Attachment] = None
     goal = "起点"           # where the arm is moved to before anything is measured
     series = {"condition": kinematics.condition_series, "theory": kinematics.theory_series,
@@ -58,7 +80,6 @@ class Kinematics:
     run_theory = staticmethod(kinematics.run_theory)
     run_simulation = staticmethod(kinematics.run_simulation)
     outdated = staticmethod(compare.outdated)
-    set_analysis = staticmethod(compare.set_analysis)
 
     def __init__(self, station: Station, sensor: Optional[Calibration] = None):
         self.station = station
@@ -69,7 +90,7 @@ class Kinematics:
 
     def page(self, session: Optional[Session]) -> Dict[str, object]:
         """This experiment's part of the snapshot."""
-        page = {
+        return {
             "prepare": kinematics.prepare_payload(session),
             **kinematics.presets_payload(self._allow_slow),
             "condition": kinematics.condition_payload(session),
@@ -78,8 +99,6 @@ class Kinematics:
             "simulation": kinematics.simulation_payload(session),
             "compare": compare.payload(session),
         }
-        return {**page, "report_outline": report.outline(session, page["condition"], page["handcalc"], page["theory"],
-                                                         page["simulation"], page["compare"])}
 
     def gate(self, session: Session) -> Dict[str, object]:
         progress = session.progress() if session.fingerprint else {}
@@ -88,7 +107,6 @@ class Kinematics:
             "handcalc_remaining": kinematics.handcalc_remaining(session) if session.fingerprint else None,
             "simulation_collision": None if collision.get("ok", True) else collision.get("message"),
             "completed_runs": kinematics.completed_runs(session) if session.fingerprint else 0,
-            "analysis_done": compare.analysis_done(session) if session.fingerprint else False,
             "done_elsewhere": _done_elsewhere(session, lambda other, _: any(
                 run.get("outcome") == "completed" for run in other.get("runs", []))),
         }
@@ -118,25 +136,19 @@ class Kinematics:
         """Bring the comparison to the latest complete run."""
         compare.build(session, compare.default_run(session))
 
-    def render(self, session: Session) -> str:
-        return report.render(session, self.station)
-
-    def export(self, session: Session) -> Dict[str, object]:
-        return report.export(session, self.station)
-
 
 class Statics(_WithSensor):
     key = "e1"
+    parts = staticmethod(statics_results.parts)
     attachment = calibration.HOLES
     goal = "测量位形"
     series = {"simulation": statics.simulation_series}
     submit_quiz = staticmethod(statics.submit_quiz)
     submit_handcalc = staticmethod(statics.submit_handcalc)
     run_theory = staticmethod(statics.run_theory)
-    set_analysis = staticmethod(statics.set_analysis)
 
     def page(self, session: Optional[Session]) -> Dict[str, object]:
-        page = {
+        return {
             "prepare": statics.prepare_payload(session),
             "form": statics.form(self.station),
             "condition": statics.condition_payload(session),
@@ -147,7 +159,6 @@ class Statics(_WithSensor):
             "measure": statics.measure_payload(session, self.station) if session else None,
             "compare": statics.compare_payload(session),
         }
-        return {**page, "report_outline": statics_report.outline(session, page)}
 
     def gate(self, session: Session) -> Dict[str, object]:
         chosen = session.fingerprint
@@ -158,7 +169,6 @@ class Statics(_WithSensor):
             or bool(chosen) and statics.measured(session),
             "calibration_done": statics.calibration_done(session),
             "completed_runs": int(bool(chosen) and statics.measured(session)),
-            "analysis_done": bool(chosen) and statics.analysis_done(session),
             "done_elsewhere": _done_elsewhere(session, lambda _, fingerprint: statics.measured(session, fingerprint)),
         }
 
@@ -190,21 +200,15 @@ class Statics(_WithSensor):
     def outdated(session: Session) -> bool:
         return False        # the comparison is computed from the readings whenever it is shown
 
-    def render(self, session: Session) -> str:
-        return statics_report.render(session, self.station)
-
-    def export(self, session: Session) -> Dict[str, object]:
-        return statics_report.export(session, self.station)
-
 
 class Dynamics(_WithSensor):
     key = "e3"
+    parts = staticmethod(dynamics_results.parts)
     attachment = calibration.PUSH
     goal = "起点"
     submit_quiz = staticmethod(dynamics.submit_quiz)
     submit_handcalc = staticmethod(dynamics.submit_handcalc)
     run_theory = staticmethod(dynamics.run_theory)
-    set_analysis = staticmethod(dynamics.set_analysis)
 
     @property
     def series(self) -> Dict[str, Callable[[Session], Dict[str, object]]]:
@@ -217,7 +221,7 @@ class Dynamics(_WithSensor):
         return pushing.place_of(self.station, self.sensor)
 
     def page(self, session: Optional[Session]) -> Dict[str, object]:
-        page = {
+        return {
             "prepare": dynamics.prepare_payload(session),
             "form": dynamics.form(self.station),
             "condition": dynamics.condition_payload(session),
@@ -227,7 +231,6 @@ class Dynamics(_WithSensor):
             "measure": dynamics.measure_payload(session, self.station) if session else None,
             "compare": dynamics.compare_payload(session),
         }
-        return {**page, "report_outline": dynamics_report.outline(session, page)}
 
     def gate(self, session: Session) -> Dict[str, object]:
         chosen = session.fingerprint
@@ -236,7 +239,6 @@ class Dynamics(_WithSensor):
             "handcalc_remaining": dynamics.handcalc_remaining(session) if chosen else None,
             "simulation_collision": None if way.get("ok", True) else way.get("message"),
             "completed_runs": int(bool(chosen) and dynamics.complete(session)),
-            "analysis_done": bool(chosen) and dynamics.analysis_done(session),
             "done_elsewhere": _done_elsewhere(session, lambda _, fingerprint: dynamics.complete(session, fingerprint)),
         }
 
@@ -270,12 +272,6 @@ class Dynamics(_WithSensor):
         except Exception:           # the next push must not wait for this one
             dynamics.end_unfinished(session, fingerprint, "这次的数据没有保存好")
             raise
-
-    def render(self, session: Session) -> str:
-        return dynamics_report.render(session, self.station)
-
-    def export(self, session: Session) -> Dict[str, object]:
-        return dynamics_report.export(session, self.station)
 
 
 EXPERIMENTS = {item.key: item for item in (Statics, Kinematics, Dynamics)}

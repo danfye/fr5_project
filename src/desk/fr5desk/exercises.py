@@ -22,9 +22,11 @@ def quiz_payload(intro: Sequence[str], questions: Sequence[Mapping[str, object]]
 
 
 def submit_quiz(questions: Sequence[Mapping[str, object]], session: Session, answers: Mapping[str, str]) -> None:
+    """The first thing a student does: with it the session begins."""
     missing = [item["key"] for item in questions if item["key"] not in answers]
     if missing:
         raise ValueError(f"还有 {len(missing)} 道预习题没有作答")
+    session.begin()
     correct = sum(answers[item["key"]] == item["answer"] for item in questions)
     session.data["quiz"] = {"answers": {item["key"]: answers[item["key"]] for item in questions}, "correct": correct,
                             "total": len(questions)}

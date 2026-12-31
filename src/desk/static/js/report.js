@@ -1,39 +1,56 @@
-// Step 8 报告 (spec §8): the report as it will be exported, and the export with its files
-// (PDF via the shell, HTML without it, data ZIP).
+// The last step 实验结果汇总 (spec §8): the data and curves of the three results as they will be exported, and the
+// export with its files: everything in one zip, the tables for Excel, and the page as PDF (printed by the shell).
 
-import { h, icon, clear, Region, banner, section } from "./ui.js";
+import { h, icon, clear, Region, section } from "./ui.js";
 import { StepView, route } from "./step_view.js";
+
+const numbers = (text) => text.split(/[\s,，、;；]+/).filter(Boolean);
 
 export class ReportView extends StepView {
   mount() {
     this.app.layout("page");
     this.preview = new Region(h("div.report-page"));
     clear(this.app.dom.page).append(this.preview.node);
-    this.f = this.frame("检查报告内容，确认后导出。");
+    this.f = this.frame("这里汇总了数据和曲线图，导出后用来写实验报告。");
     this.files = new Region(h("div"));
-    this.f.body.append(this.files.node);
+    this.students = h("textarea.textarea", { rows: 2, spellcheck: "false", "aria-label": "学号" });
+    this.students.value = this.snap.students.join("\n");
+    this.students.addEventListener("change", () => this.saveStudents().catch(() => {}));
+    this.f.body.append(section("学号（选填）", {}, this.students, h("p.note", "填写后会印在结果上。多人一组时每行填一个。")), this.files.node);
   }
 
   update(snap) {
-    // The preview is the report itself; it changes only with what the report is made of.
-    const list = Array.isArray(snap.report_outline) ? snap.report_outline : [];
-    this.preview.render([list, snap.condition?.fingerprint, snap.compare],
-      (node) => node.append(h("iframe.report-frame", { src: `${route(this.app, "/report/preview")}?r=${snap.revision ?? 0}`, title: "实验报告" })));
-    this.files.render([snap.report?.files, list], (node) => this.renderFiles(node, snap.report?.files, list));
-    const exported = !!snap.report?.files?.html;
-    clear(this.f.foot).append(this.actionButton(exported ? "重新导出" : "导出报告", "正在导出…", {
-      kind: exported ? "secondary" : "primary", busyKey: "导出报告", onClick: () => this.post("/report/export"),
+    this.preview.render([snap.condition?.fingerprint, snap.compare, snap.students, snap.session?.id],
+      (node) => node.append(h("iframe.report-frame", { src: `${route(this.app, "/results/page")}?r=${snap.revision ?? 0}`, title: "实验结果汇总" })));
+    this.files.render([snap.report], (node) => this.renderFiles(node, snap.report));
+    const exported = !!snap.report?.files?.zip;
+    clear(this.f.foot).append(this.actionButton(exported ? "重新导出" : "导出数据", "正在导出…", {
+      kind: exported ? "secondary" : "primary", busyKey: "导出数据", onClick: async () => {
+        await this.saveStudents();
+        await this.post("/results/export");
+      },
     }));
   }
 
-  renderFiles(node, files, list) {
-    const missing = list.filter((item) => !item.ok).map((item) => item.name);
-    if (missing.length) node.append(section(null, {}, banner("warn", "报告还不完整", `缺少：${missing.join("、")}`)));
-    if (!files?.html) return;
-    const link = (label, href) => (href ? h("a.file-row", { href, download: "" }, h("span", label), icon("chevronRight", 14)) : null);
-    // The software window prints the PDF; the page opened in a browser has the same report as HTML.
-    const inShell = !!this.snap.real?.shell_attached;
-    node.append(section("已导出", {}, h("div.file-list",
-      link("PDF 报告", files.pdf), inShell ? null : link("网页报告", files.html), link("实验数据", files.zip))));
+  async saveStudents() {
+    const students = numbers(this.students.value);
+    if (JSON.stringify(students) !== JSON.stringify(this.snap.students)) await this.app.post("/api/students", { students });
+  }
+
+  renderFiles(node, report) {
+    const row = (name, what, href) => h(href ? "a.file-row" : "div.file-row", href ? { href, download: "" } : {},
+      h("span", h("span.file-name", name), h("span.file-what", what)), href ? icon("chevronRight", 14) : null);
+    const files = report?.files;
+    if (!files?.zip) {
+      node.append(section("导出的内容", {}, h("div.file-list",
+        row("数据表", "Excel 文件，工况、三种计算值和误差"), row("曲线图", "图片，可以打印后贴在报告里"), row("结果汇总", "PDF 文件，与左边的内容相同"))));
+      return;
+    }
+    // The software window prints the PDF after the export; the page opened in a browser has the same as HTML.
+    const page = { pending: row("结果汇总", "正在生成 PDF…"), failed: row("结果汇总", "PDF 没有生成，请重新导出"),
+      done: row("结果汇总", "PDF 文件", files.pdf) }[report.pdf] || row("结果汇总", "网页文件", files.html);
+    node.append(section("保存到 U 盘", {}, h("div.file-list",
+      row("全部数据", "压缩包，包括数据表、曲线图和结果汇总", files.zip), row("数据表", "Excel 文件", files.xlsx), page),
+    h("p.note", "换一组做实验时，请点右上角的「重新开始」。")));
   }
 }

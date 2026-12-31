@@ -138,10 +138,16 @@ class DeskHarness:
 
     # --- experiment 2 --------------------------------------------------------------------------
 
-    def walk(self, until: str, preset: str = "B", group: str = "3", students=("2026101", "2026102")) -> dict:
-        """Start a session and finish every step before ``until`` (one of ORDER, or "end")."""
+    def begin(self, experiment: str, students=()) -> dict:
+        """The first step of an experiment, for a group that has done nothing yet."""
+        self.post("/api/experiment", {"experiment": experiment})
+        self.post("/api/session", {"all": True})
+        return self.post("/api/students", {"students": list(students)})
+
+    def walk(self, until: str, preset: str = "B", students=("2026101", "2026102")) -> dict:
+        """Begin and finish every step before ``until`` (one of ORDER, or "end")."""
         self.preset = preset
-        self.post("/api/session", {"group": group, "students": list(students)})
+        self.begin("e2", students)
         return self.walk_on(until)
 
     def walk_on(self, until: str, skip=()) -> dict:
@@ -156,8 +162,8 @@ class DeskHarness:
             "theory": lambda: self.post("/api/e2/theory"),
             "simulation": self._simulation,
             "real": self.run_trajectory,
-            "compare": lambda: self.post("/api/e2/compare/analysis", {"text": ANALYSIS}),
-            "report": lambda: self.post("/api/e2/report/export"),
+            "compare": lambda: self.get("/api/state"),              # being there is all there is to do
+            "report": lambda: self.post("/api/e2/results/export"),
         }
         stop = ORDER.index(until) if until in ORDER else len(ORDER)
         state = self.get("/api/state")
@@ -218,6 +224,3 @@ class DeskHarness:
         finally:
             await ws.send_json({"type": "hold", "data": {"down": False}})
 
-
-ANALYSIS = ("实测位置误差最大约 0.2 mm，主要来自伺服跟踪滞后（约 30 ms）；速度与加速度误差集中在起停段，"
-            "加速度由 ±144 ms 局部多项式拟合得到，峰值附近的平滑使 RMS 误差偏大。")

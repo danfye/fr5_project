@@ -147,7 +147,7 @@ def main() -> int:
             shots.open(harness, "report")
             page.wait("document.querySelector('.report-frame')?.contentDocument?.images.length > 0", 60)
             pump(1.0)
-            shots.grab("08_report", SIZES[1:])
+            shots.grab("08_results", SIZES[1:])
             page.unload()
     finally:
         print("\n".join(page.errors) or "no page errors")

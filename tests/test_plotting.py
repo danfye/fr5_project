@@ -91,7 +91,7 @@ class ThreeWayTest(unittest.TestCase):
             self.assertEqual(compare.save_three_way_figures(Path(tmp), self.theory, {}, "J4"), [])
 
     def test_legend_quotes_the_statistic_each_criterion_judges(self):
-        for quantity, measured in (("position", "实测 max"), ("velocity", "实测 RMS")):
+        for quantity, measured in (("position", "实验测量 max"), ("velocity", "实验测量 RMS")):
             with style.paper_rc():
                 data = kinematics.three_way(self.theory, quantity, "J4", self.simulation, [self.measured])
                 fig = kinematics.figure(data)
@@ -99,7 +99,7 @@ class ThreeWayTest(unittest.TestCase):
                 labels = [text.get_text() for text in errors.get_legend().get_texts()]
                 self.assertEqual(len(labels), 2, labels)          # statistic and threshold share an entry
                 self.assertTrue(labels[0].startswith(measured), labels)
-                self.assertTrue(labels[1].startswith("仿真 max"), labels)
+                self.assertTrue(labels[1].startswith("仿真计算 max"), labels)
                 self.assertTrue(all(" ≤ " in label for label in labels), labels)
                 self.assertNotIn("mm", "".join(labels))         # units are on the axis
                 # The threshold lines count as data: the legend may not hide them.
@@ -112,7 +112,7 @@ class ThreeWayTest(unittest.TestCase):
             fig = kinematics.figure(data)
             errors = next(ax for ax in fig.axes if ax.get_yscale() == "log")
             label = errors.get_legend().get_texts()[0].get_text()
-        self.assertRegex(label, r"^实测 max [\d.]+ > 0\.5 超差$")
+        self.assertRegex(label, r"^实验测量 max [\d.]+ > 0\.5 超差$")
 
     def test_a_slow_motion_shows_its_acceleration_error_without_a_verdict(self):
         slow = joint_center_table(cycloidal_trajectory(START, (15.0, 0, 0, 0, 0, 0), 4.0))
@@ -122,7 +122,7 @@ class ThreeWayTest(unittest.TestCase):
             fig = kinematics.figure(data)
             errors = next(ax for ax in fig.axes if ax.get_yscale() == "log")
             labels = [text.get_text() for text in errors.get_legend().get_texts()]
-        self.assertRegex(labels[0], r"^实测 RMS \S+（不作判定）$")
+        self.assertRegex(labels[0], r"^实验测量 RMS \S+（不作判定）$")
         black = [line for line in errors.lines if line.get_color() == style.MEASURED_THRESHOLD["color"]]
         self.assertEqual([line.get_linewidth() for line in black], [style.SIMULATION_THRESHOLD["linewidth"]])
 
@@ -149,7 +149,7 @@ class ThreeWayTest(unittest.TestCase):
                     fig.canvas.draw()
                     errors = next(ax for ax in fig.axes if ax.get_yscale() == "log")
                     self.assertRegex(errors.get_legend().get_texts()[0].get_text(),
-                                     rf"^实测 (max|RMS) {statistic}（不作判定）$")
+                                     rf"^实验测量 (max|RMS) {statistic}（不作判定）$")
 
     def test_format_value(self):
         self.assertEqual(kinematics.format_value(5.6e-5), "5.6×10⁻⁵")

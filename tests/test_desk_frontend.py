@@ -41,8 +41,8 @@ class DeskFrontendTest(unittest.TestCase):
             self.assertGreater(shot.stat().st_size, 20000)
             hooks = json.loads(shot.with_suffix(".json").read_text(encoding="utf-8"))
             self.assertEqual([item["key"] for item in hooks["steps"]],
-                             ["prepare", "condition", "handcalc", "theory", "simulation", "real", "compare", "report"])
-            self.assertEqual({item["state"] for item in hooks["steps"]}, {"locked"})   # no session yet
+                             ["prepare", "condition", "handcalc", "theory", "simulation", "calibration", "real", "compare", "report"])
+            self.assertEqual([item["state"] for item in hooks["steps"]], ["active", *["locked"] * 8])   # experiment 1, nothing to fill in
             self.assertEqual(hooks["meshes"], 8)
             self.assertTrue(hooks["token"])
             self.assertEqual(hooks["app"]["name"], "机械臂理论力学实验平台")

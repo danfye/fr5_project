@@ -4,8 +4,8 @@
 
 Runs the backend in-process on the virtual controller (tests/_desk_harness.py), walks experiment 2
 and grabs every step at 3840×2160, 1920×1080 and 1366×768 (⑥ 实机 also while the trajectory runs under a held
-run button), then exports the report and prints it to PDF the way the shell does. Writes
-OUT_DIR/<size>/<nn>_<step>.png, the report files and OUT_DIR/manifest.json.
+run button), then exports the results and prints them to PDF the way the shell does. Writes
+OUT_DIR/<size>/<nn>_<step>.png, the exported files and OUT_DIR/manifest.json.
 """
 
 import argparse
@@ -123,13 +123,13 @@ def main() -> int:
 
         harness.walk_on("report")
         open_step(page, harness, "report")
-        grab_sizes(page, out, "08_report", manifest)
+        grab_sizes(page, out, "08_results", manifest)
 
         state = harness.walk_on("end")
         report = state["report"]
-        pdf = out / "report.pdf"
+        pdf = out / "results.pdf"
         manifest["pdf"] = print_pdf(page, harness.base + report["files"]["html"], pdf)
-        for kind in ("html", "zip"):
+        for kind in ("html", "xlsx", "zip"):
             source = harness.desk.session.directory / report["files"][kind].removeprefix("/files/")
             shutil.copy2(source, out / source.name)
         manifest["session"] = str(harness.desk.session.directory)

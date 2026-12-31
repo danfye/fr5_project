@@ -54,10 +54,10 @@ def points_figure(theory: Sequence[Optional[Point]], measured: Sequence[Optional
         ax.add_patch(Circle((x, y), limit_mm, fill=False, edgecolor="black", linestyle=(0, (3, 2)), linewidth=1.4, zorder=2))
     if wanted:
         ax.plot(*np.array(wanted, dtype=float).T, linestyle="none", marker="+", color="black", markersize=13, markeredgewidth=2.2,
-                label="理论", zorder=3)
+                label=style.THEORY_NAME, zorder=3)
     if found:
         ax.plot(*np.array(found, dtype=float).T, linestyle="none", marker="s", markersize=8, markerfacecolor="none",
-                markeredgecolor=style.COLORS[1], markeredgewidth=2.0, label="实测", zorder=4)
+                markeredgecolor=style.COLORS[1], markeredgewidth=2.0, label=style.MEASUREMENT_NAME, zorder=4)
     ax.set_aspect("equal", adjustable="datalim")
     ax.set_xlim(-half - 8, half + 62)       # the legend is beside the plate
     ax.set_ylim(-half - 8, half + 8)

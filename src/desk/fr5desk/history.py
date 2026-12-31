@@ -1,4 +1,4 @@
-"""The recorded sessions as a whole, for the teacher (UI spec §9): list, reports, a zip to take away, deletion.
+"""The recorded sessions as a whole, for the teacher (UI spec §9): list, exported results, a zip to take away, deletion.
 
 A session is known by its id, ``<YYYYMMDD>/<folder>``. Whatever comes from the page is looked up among the ids
 found on the disk, so nothing outside the sessions folder can be read or deleted. A session whose
@@ -24,9 +24,9 @@ log = logging.getLogger(__name__)
 
 DAY = re.compile(r"\d{8}")
 SPARE_BYTES = 200 * 1024 * 1024     # left free on the disk beside a zip
-EXPORTED = "已导出报告"
+EXPORTED = "已导出结果"
 UNREADABLE = "记录读不出来"
-WHAT = {"reports": "实验报告", "data": "实验数据"}
+WHAT = {"results": "实验结果", "data": "实验数据"}
 ZIP = re.compile(rf"({'|'.join(WHAT.values())})_\d{{8}}_\d{{6}}\.zip")
 
 
@@ -49,8 +49,8 @@ def _load(folder: Path) -> Optional[Session]:
     return session if all(isinstance(item, dict) for item in parts) else None
 
 
-def _reports(folder: Path, session: Optional[Session]) -> List[Path]:
-    """The report of every condition (HTML). Of one that was changed after the export, the last one written."""
+def _results(folder: Path, session: Optional[Session]) -> List[Path]:
+    """The exported results of every condition, as the page to look at. Of one that was changed after the export, the last one written."""
     exported = folder / "report"
     names = []
     if session is not None:
@@ -86,19 +86,19 @@ def _entry(key: str, folder: Path) -> Dict[str, object]:
     session = _load(folder)
     whole = True
     try:
-        reports, size = _reports(folder, session), sum(path.stat().st_size for path in _files(folder))
+        pages, size = _results(folder, session), sum(path.stat().st_size for path in _files(folder))
     except OSError as error:            # the others are listed all the same
         log.warning("%s 不能全部读出：%s", key, error)
-        whole, reports, size = False, [], 0
+        whole, pages, size = False, [], 0
     if session is None or not whole:
         state = UNREADABLE
-    elif reports:
+    elif pages:
         state = EXPORTED
     else:
         state = f"做到「{dict(config.STEPS[session.experiment])[session.last_step()]}」"
     return {"id": key, "started": _started(folder, session), "experiment": session.experiment if session else None,
             "students": [str(item) for item in session.data["students"]] if session else [], "state": state,
-            "reports": [path.name for path in reports], "bytes": size}
+            "results": [path.name for path in pages], "bytes": size}
 
 
 def overview(sessions_root: Path) -> Dict[str, object]:
@@ -113,12 +113,12 @@ def _free(path: Path) -> int:
     return shutil.disk_usage(path).free
 
 
-def report(sessions_root: Path, key: str, name: str) -> Optional[Path]:
-    """The file of one report in the list, None when there is no such one."""
+def result(sessions_root: Path, key: str, name: str) -> Optional[Path]:
+    """The page of one export in the list, None when there is no such one."""
     folder = folders(sessions_root).get(key)
     if folder is None:
         return None
-    return next((path for path in _reports(folder, _load(folder)) if path.name == name), None)
+    return next((path for path in _results(folder, _load(folder)) if path.name == name), None)
 
 
 def _chosen(sessions_root: Path, keys: Sequence[str]) -> Dict[str, Path]:
@@ -145,22 +145,22 @@ def _list(chosen: Dict[str, Path]) -> bytes:
 def pack(sessions_root: Path, keys: Sequence[str], what: str, target_dir: Path) -> Path:
     """Write a zip of the chosen sessions into ``target_dir``, instead of the one made before.
 
-    ``reports``: the reports only, as PDF where there is one, a folder per day. ``data``: everything recorded.
+    ``results``: the exported results only, as PDF where there is one, with the workbook; a folder per day. ``data``: everything recorded.
     """
     if what not in WHAT:
-        raise ValueError("只能导出报告或数据")
+        raise ValueError("只能导出实验结果或实验数据")
     chosen = _chosen(sessions_root, keys)
     files: List[tuple] = []
     for key, folder in chosen.items():
-        if what == "reports":
-            for path in _reports(folder, _load(folder)):
-                pdf = path.with_suffix(".pdf")
-                path = pdf if pdf.is_file() else path
-                files.append((path, f"{folder.parent.name}/{path.name}"))
+        if what == "results":
+            for page in _results(folder, _load(folder)):
+                pdf, sheet = page.with_suffix(".pdf"), page.with_suffix(".xlsx")
+                files += [(path, f"{folder.parent.name}/{path.name}")
+                          for path in (pdf if pdf.is_file() else page, sheet) if path.is_file()]
         else:
             files += [(path, f"{key}/{path.relative_to(folder).as_posix()}") for path in _files(folder)]
     if not files:
-        raise ValueError("选中的实验还没有导出过报告")
+        raise ValueError("选中的实验还没有导出过结果")
     clear(target_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     if sum(path.stat().st_size for path, _ in files) + SPARE_BYTES > _free(target_dir):

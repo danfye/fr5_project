@@ -1,4 +1,4 @@
-"""The demo without a robot (tests/desk_demo.py): what hangs by itself, and that window and report say it is one."""
+"""The demo without a robot (tests/desk_demo.py): what hangs by itself, and that window and results say it is one."""
 
 import importlib.util
 import json
@@ -64,7 +64,7 @@ class HandsTest(unittest.TestCase):
         """Experiment 3 gets the push plate with the sand and its weight, the next group the perforated one again."""
         harness, sensor = self.harness, self.harness.sensor
         self.assertIsNone(sensor.sand)
-        harness.post("/api/session", {"students": ["2026101"], "experiment": "e3"})
+        harness.begin("e3")
         self.assertTrue(wait(lambda: sensor.sand is not None, 5))
         self.assertEqual(sensor.sand.place, harness.desk.place)
         for path, body in (("quiz", {"answers": QUIZ}), ("condition", {"cases": PAIR}), ("theory", {}), ("simulation", {})):
@@ -79,7 +79,7 @@ class HandsTest(unittest.TestCase):
         state = harness.read("/api/e3/reading", {})
         self.assertTrue(state["measure"]["cases"][PAIR[0]]["checked"], state["measure"]["cases"][PAIR[0]]["check"])
         self.hangs()
-        harness.post("/api/session", {"students": ["2026102"], "experiment": "e1"})
+        harness.begin("e1")
         self.assertTrue(wait(lambda: sensor.sand is None, 5))
 
 
@@ -127,19 +127,25 @@ class DemoTest(unittest.TestCase):
             self.assertNotEqual(calibration.current(work / "calibration").name, first.name)
             self.assertTrue((work / MARK).exists())
 
-    def test_the_report_says_so(self):
+    def test_the_results_say_so(self):
+        import io
         from unittest import mock
 
-        from fr5desk import config, records, report, station
+        import openpyxl
+
+        from fr5desk import config, records, results, station
 
         with tempfile.TemporaryDirectory() as tmp:
             loaded = station.load(Path(tmp) / "none.toml")
             for value, shown in (("1", True), ("", False)):
                 with mock.patch.dict(os.environ, {config.DEMO_ENV: value}):
-                    session = records.Session.create(Path(tmp), station_id="1", station_sha256=None, group="1", students=["1"],
-                                                     experiment="e1", commit="test")
-                # It stays a demo's report when the software is opened normally later.
-                self.assertEqual("演示数据，不是实测结果" in report.opening(session, loaded), shown)
+                    session = records.Session.create(Path(tmp), station_id="1", station_sha256=None, experiment="e1", commit="test")
+                # They stay those of a demo when the software is opened normally later.
+                text = "演示数据，不是真实的测量结果"
+                self.assertEqual(text in results.render(session, loaded, []), shown)
+                part = results.Part("误差", [results.Table("", ["a"], [[results.N(1.0)]])])
+                sheet = openpyxl.load_workbook(io.BytesIO(results.workbook(session, [part]))).active
+                self.assertEqual(text in [cell.value for cell in sheet["A"]], shown)
 
 
 if __name__ == "__main__":

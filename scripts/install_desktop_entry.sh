@@ -49,7 +49,7 @@ if [[ -z "${PYTHON_BIN}" && -f "${ENV_FILE}" ]]; then
 fi
 PYTHON_BIN="$(command -v "${PYTHON_BIN:-python3}")" || { echo "Python executable not found" >&2; exit 1; }
 PYTHON_BIN="$(cd "$(dirname "${PYTHON_BIN}")" && pwd)/$(basename "${PYTHON_BIN}")"
-if ! "${PYTHON_BIN}" -c "import PySide6.QtWebEngineWidgets, aiohttp, tomli_w, akai_fr_xmlrpc, fr5lab"; then
+if ! "${PYTHON_BIN}" -c "import PySide6.QtWebEngineWidgets, aiohttp, tomli_w, openpyxl, akai_fr_xmlrpc, fr5lab"; then
   echo "${PYTHON_BIN} lacks something the software needs; create the env of src/sim/environment.yml first" >&2
   exit 1
 fi

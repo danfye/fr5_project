@@ -17,7 +17,6 @@ from fr5lab import ft
 
 QUIZ = {"q1": "a", "q2": "b", "q3": "c", "q4": "a", "q5": "b"}
 ORDER = ("prepare", "condition", "handcalc", "theory", "simulation", "calibration", "real", "compare", "report")
-ANALYSIS = "主矢的误差不超过 0.1 N，与传感器的分辨力相当；作用点的偏差约 1 mm，主要来自挂孔间隙和力矩通道的比例误差。"
 QUICK = {"QUIET_FOR_S": 0.3, "READ_FOR_S": 0.3}
 
 
@@ -128,7 +127,7 @@ class StaticsHarness(DeskHarness):
     # --- the students --------------------------------------------------------------------------
 
     def walk(self, until, students=("2026101", "2026102")):
-        self.post("/api/session", {"students": list(students), "experiment": "e1"})
+        self.begin("e1", students)
         return self.walk_on(until)
 
     def walk_on(self, until, skip=()):
@@ -140,8 +139,8 @@ class StaticsHarness(DeskHarness):
             "simulation": self._simulation,
             "calibration": self.calibrate,
             "real": self.measure,
-            "compare": lambda: self.post("/api/e1/compare/analysis", {"text": ANALYSIS}),
-            "report": lambda: self.post("/api/e1/report/export"),
+            "compare": lambda: self.get("/api/state"),
+            "report": lambda: self.post("/api/e1/results/export"),
         }
         state = self.get("/api/state")
         for key in ORDER[:ORDER.index(until) if until in ORDER else len(ORDER)]:

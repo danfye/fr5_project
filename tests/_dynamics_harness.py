@@ -18,7 +18,6 @@ from fr5desk.calibration import PUSH
 QUIZ = {"q1": "b", "q2": "a", "q3": "b", "q4": "c"}
 ORDER = ("prepare", "condition", "handcalc", "theory", "simulation", "real", "compare", "report")
 PAIR = ["d50_a90_v30", "d50_a60_v30"]       # both are in every version of the library
-ANALYSIS = "水平阻力的实测值比理论大约 25%，仿真更接近实测；倾角减小后水平阻力明显变小。误差主要来自沙面刮平的程度和沙的密实度。"
 
 
 class DynamicsHarness(StaticsHarness):
@@ -41,7 +40,7 @@ class DynamicsHarness(StaticsHarness):
 
     def walk(self, until, students=("2026101", "2026102"), pair=PAIR):
         self.pair = list(pair)
-        self.post("/api/session", {"students": list(students), "experiment": "e3"})
+        self.begin("e3", students)
         return self.walk_on(until)
 
     def walk_on(self, until, skip=()):
@@ -52,8 +51,8 @@ class DynamicsHarness(StaticsHarness):
             "theory": lambda: self.post("/api/e3/theory"),
             "simulation": self._simulation,
             "real": self.fill,
-            "compare": lambda: self.post("/api/e3/compare/analysis", {"text": ANALYSIS}),
-            "report": lambda: self.post("/api/e3/report/export"),
+            "compare": lambda: self.get("/api/state"),
+            "report": lambda: self.post("/api/e3/results/export"),
         }
         state = self.get("/api/state")
         for key in ORDER[:ORDER.index(until) if until in ORDER else len(ORDER)]:
@@ -110,7 +109,7 @@ class DynamicsHarness(StaticsHarness):
     @staticmethod
     def _pushing(state):
         """The records do not hold the result of the last push yet."""
-        cases = (state["measure"] or {"cases": {}})["cases"].values()
+        cases = (state.get("measure") or {"cases": {}})["cases"].values()
         return any(run["state"] == "running" for case in cases for run in case["runs"])
 
     def deep(self, state):

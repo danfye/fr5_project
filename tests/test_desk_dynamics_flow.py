@@ -11,6 +11,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import numpy as np
+
 from _virtual_controller import RobotStatePkg
 
 if RobotStatePkg is None or importlib.util.find_spec("aiohttp") is None:
@@ -51,7 +53,7 @@ class DynamicsFlowCase(unittest.TestCase):
 
 
 class StudentsTest(DynamicsFlowCase):
-    def test_from_the_first_step_to_the_report(self):
+    def test_from_the_first_step_to_the_results(self):
         harness = self.harness
         state = harness.walk("real")
         self.assertEqual((state["experiment"], [case["key"] for case in state["condition"]["cases"]]), ("e3", PAIR))
@@ -80,14 +82,27 @@ class StudentsTest(DynamicsFlowCase):
         self.assertEqual(self.step(state, "real"), ("done", "") if self.step(state, "real")[0] == "done" else ("active", ""))
         state = harness.walk_on("compare")
         self.assertTrue(state["compare"]["passed"], show(state, "compare"))
-        self.assertEqual(self.step(state, "report"), ("locked", "请填写误差分析"))
+        self.assertEqual(self.step(state, "report"), ("available", ""))
         state = harness.walk_on("end")
-        self.assertTrue(state["report"]["ready"], show(state, "report"))
+        self.assertTrue(state["report"]["files"]["zip"], show(state, "report"))
         directory = harness.desk.session.directory
         html = next((directory / "report").glob("实验三_*.html")).read_text(encoding="utf-8")
-        for text in ("实验三（动力学）实验报告", "三方对照", "2026101、2026102", "测量组数"):
+        for text in ("实验三（动力学）实验结果汇总", "三种结果的比较", "2026101、2026102", "测量组数"):
             self.assertTrue(text in html, text)
         self.assertEqual(len(list(directory.rglob(pushing.FORCES_CSV))), 6)
+        self.look_at_the_parts(state["compare"], harness.get("/api/e3/series/compare"), html)
+
+    def look_at_the_parts(self, compared, series, html):
+        """Every figure; the curves millimetre by millimetre are in the workbook only."""
+        desk = self.harness.desk
+        parts = {part.title: part for part in desk.experiment.parts(desk.session, desk.station)}
+        self.assertEqual(list(parts), ["实验条件", "各次测量", "三种结果的比较", "曲线图", "曲线数据（工况 1）", "曲线数据（工况 2）"])
+        self.assertEqual((html.count("<img "), "曲线数据" in html), (6, False))
+        row = parts["三种结果的比较"].tables[0].rows[0]
+        self.assertEqual([cell.value for cell in row[2:5]], [compared["cases"][0]["rows"][0][key] for key in ("theory", "simulation", "measured")])
+        table, theory = parts["曲线数据（工况 1）"].tables[0], series["cases"][PAIR[0]]["theory"]
+        self.assertEqual((len(table.rows), {len(row) for row in table.rows}), (101, {len(table.columns)}))
+        self.assertAlmostEqual(table.rows[40][1].value, np.interp(40.0, theory["stroke_mm"], theory["H"]), places=6)
 
     def test_what_the_page_draws(self):
         harness = self.harness
@@ -153,7 +168,7 @@ class InterruptedTest(DynamicsFlowCase):
         self.calibrated = False             # the one of the first start is still there
         self.harness = harness = self.open()
         harness.controller.q = stopped_at
-        self.assertEqual(harness.get("/api/state")["resume"]["experiment"], "e3")
+        self.assertEqual(harness.get("/api/state")["resume"]["experiments"], ["e3"])
         state = harness.post("/api/session/resume")
         run, = self.runs(state)
         self.assertEqual((run["state"], harness.stage(state), state["current_step"]), ("failed", "level", "real"))
@@ -227,7 +242,7 @@ class RefusedTest(DynamicsFlowCase):
         desk = harness.desk
         harness.controller.q = list(pushing.push_poses(CASES[PAIR[0]], desk.place, [50.0])[0])
         self.assertTrue(wait(lambda: pushing.low(desk.raw_status()["q_deg"], desk.place)))
-        harness.post("/api/session", {"students": ["1"], "experiment": "e2"})
+        harness.post("/api/experiment", {"experiment": "e2"})
         desk.real["connected"] = True
         desk.plate_in_sand(True)
         with self.assertRaisesRegex(ValueError, "推板还停在沙箱里"):
@@ -242,7 +257,7 @@ class RefusedTest(DynamicsFlowCase):
     def test_the_other_plate(self):
         """Experiment 1 needs the perforated plate, which nobody has calibrated here."""
         harness = self.harness
-        harness.post("/api/session", {"students": ["1"], "experiment": "e1"})
+        harness.post("/api/experiment", {"experiment": "e1"})
         self.assertEqual(harness.get("/api/scene")["plate"]["kind"], "holes")
         self.assertIsNone(harness.desk.calibration)
 

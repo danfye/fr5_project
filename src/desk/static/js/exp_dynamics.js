@@ -1,13 +1,14 @@
-// Experiment 3 (dynamics): 准备与概念, 选工况, 手算录入, 理论计算, 仿真, 实机, 三方对照. Two pushes that differ in one
+// Experiment 3 (dynamics): 准备与概念, 选工况, 手算录入, 理论计算, 仿真计算, 实验测量, 三方对照. Two pushes that differ in one
 // factor go through all steps. Every view only shows what the backend says; gating and judgements come from the snapshot.
 
 import {
-  h, clear, Region, button, busy, banner, chip, segmented, tabs, table, num, fixed, section, progressBar, mathText, tex, measure, limit, modal,
+  h, clear, Region, button, busy, banner, chip, segmented, tabs, table, num, fixed, section, progressBar, mathText, tex, measure, limit, modal, SOURCES,
 } from "./ui.js";
 import { lineChart, dataList, destroyCharts } from "./charts.js";
 import { StepView, PrepareBase, Dock, Timeline, verdict } from "./step_view.js";
 import { AnswerSheet } from "./answers.js";
 import { CompareBase } from "./compare.js";
+import { groupBars } from "./bars.js";
 import { LiveLoad, ReadingControl } from "./reading.js";
 import { readinessBlock, readinessKey, realReady } from "./arm.js";
 import { cot, wedgeView } from "./wedge.js";
@@ -418,7 +419,7 @@ class TheoryView extends PushStep {
     }
     this.body.render([snap.theory, this.chosen], (node) => (done ? this.renderValues(node) : null));
     clear(this.f.foot);
-    if (done) this.f.foot.append(this.nextButton("下一步：仿真", "simulation"));
+    if (done) this.f.foot.append(this.nextButton("下一步：仿真计算", "simulation"));
     else this.f.foot.append(this.actionButton("开始计算", "正在计算…", { busyKey: "理论计算", onClick: () => this.post("/theory") }));
   }
 
@@ -430,7 +431,7 @@ class TheoryView extends PushStep {
     const { label } = FACTORS.find((item) => item.value === this.snap.condition.factor);
     const more = Math.abs(ratio - 1) < 0.005 ? "两个工况的水平阻力相同" : `工况 2 的水平阻力是工况 1 的 ${num(ratio, 2)} 倍`;
     node.append(section(null, {}, this.picker()),
-      section("理论值", {}, table(["", { label: "工况 1", num: true }, { label: "工况 2", num: true }], rows, { cls: "dtable-values" }),
+      section(SOURCES.theory, {}, table(["", { label: "工况 1", num: true }, { label: "工况 2", num: true }], rows, { cls: "dtable-values" }),
         h("p.note", mathText(`$H$、$V$、$M$ 取推进 ${SHOWN_MM} mm 时的值，$W$ 是推进全程的值。`))),
       section(`${label}的影响`, {}, h("p", `${more}。`),
         h("p", `起步时的惯性力不到水平阻力的 ${num(Math.max(0.1, Math.ceil(1000 * Math.max(...results.map((r) => r.inertia / r.H))) / 10), 1)}%，推沙过程可以看作准静态过程。`)));
@@ -490,7 +491,7 @@ class TheoryView extends PushStep {
   }
 }
 
-// ================================================================== 5 仿真
+// ================================================================== 5 仿真计算
 class SimulationView extends PushStep {
   mount() {
     this.app.layout("split");
@@ -584,10 +585,10 @@ class SimulationView extends PushStep {
     if (this.stateOf(snap.simulation) !== this.loadedFor) this.load();
     this.body.render([sim, this.chosen, snap.theory, this.noSand], (node) => this.renderBody(node, sim));
     clear(this.f.foot);
-    if (sim.state === "done") this.f.foot.append(this.nextButton("下一步：实机", "real"));
+    if (sim.state === "done") this.f.foot.append(this.nextButton("下一步：实验测量", "real"));
     else {
       this.f.foot.append(this.actionButton("查看仿真结果", "正在读取…", {
-        busyKey: "仿真", working: sim.state === "running", onClick: () => this.post("/simulation"),
+        busyKey: "仿真计算", working: sim.state === "running", onClick: () => this.post("/simulation"),
       }));
     }
   }
@@ -600,11 +601,11 @@ class SimulationView extends PushStep {
     const [got, wanted] = [sim.cases[item.key], this.snap.theory?.cases[item.key]];
     node.append(section(null, {}, this.picker()));
     if (sim.collision && !sim.collision.ok) node.append(banner("warn", "现在的沙箱位置不能做这组工况", sim.collision.message));
-    if (!sim.fits) node.append(banner("info", "仿真用的是另一组沙的参数", "数值与理论值的差别不能说明问题，只看变化的趋势。"));
-    node.append(section("与理论比较", {}, table(["", { label: "理论", num: true }, { label: "仿真", num: true }],
+    if (!sim.fits) node.append(banner("info", "仿真用的是另一组沙的参数", "数值与理论计算值的差别不能说明问题，只看变化的趋势。"));
+    node.append(section("与理论计算值比较", {}, table(["", { label: SOURCES.theory, num: true }, { label: SOURCES.simulation, num: true }],
       QUANTITIES.map((q) => [symbolOf(q), fixed(wanted?.[q.key], q.digits), fixed(got[q.key], q.digits)]), { cls: "dtable-values" }),
     h("p.note", mathText(`仿真的 $H$、$V$、$M$ 取推进 ${BAND.from}～${BAND.to} mm 的平均值，理论取推进 ${SHOWN_MM} mm 时的值。`)),
-    item.speed_mm_s <= 10 ? h("p.note", "推进速度为 10 mm/s 时，仿真值因计算误差偏低 5%～14%，不是速度的影响。") : null,
+    item.speed_mm_s <= 10 ? h("p.note", "推进速度为 10 mm/s 时，仿真计算值因计算误差偏低 5%～14%，不是速度的影响。") : null,
     got.sand && !this.noSand ? null : h("p.note", "没有读到这个工况的沙粒，只显示曲线。需要看沙粒时请告诉老师。")));
   }
 
@@ -612,8 +613,8 @@ class SimulationView extends PushStep {
     const item = quantity(key);
     const [found, curve] = [this.case?.key, this.series?.cases[this.case?.key]];
     const series = curve ? [
-      { label: "理论", values: onGrid(this.theory?.stroke_mm, this.theory?.cases[found]?.[key], GRID), style: "theory", unit: item.unit },
-      { label: "仿真", values: onGrid(curve.stroke_mm, curve[key], GRID), style: "simulation", unit: item.unit },
+      { label: SOURCES.theory, values: onGrid(this.theory?.stroke_mm, this.theory?.cases[found]?.[key], GRID), style: "theory", unit: item.unit },
+      { label: SOURCES.simulation, values: onGrid(curve.stroke_mm, curve[key], GRID), style: "simulation", unit: item.unit },
     ] : [];
     const opts = { x: curve ? GRID : [], series, yLabel: `${item.name} ${key} (${item.unit})`, ...item, ...strokeAxis, empty: this.empty };
     if (!curve) {
@@ -634,7 +635,7 @@ class SimulationView extends PushStep {
   }
 }
 
-// ================================================================== 6 实机
+// ================================================================== 6 实验测量
 const START = { label: "移到起点", path: "/api/e3/real/arm", body: { phase: "start" } };
 const PUSH = { label: "推沙", path: "/api/e3/real/arm", body: { phase: "push" } };
 const LIFT = { label: "抬出推板", path: "/api/e3/lift", body: {} };
@@ -778,7 +779,7 @@ class RealView extends PushStep {
 
   renderNow(node, todo) {
     if (todo.key === "done") {
-      node.append(section("两个工况都已测完", {}, h("p", "进入下一步，与理论和仿真比较。")));
+      node.append(section("两个工况都已测完", {}, h("p", "进入下一步，与理论计算值和仿真计算值比较。")));
       return;
     }
     node.append(section(todo.title, {}, h("p.case-line", `工况 ${this.index + 1}：${about(this.case)}`),
@@ -913,7 +914,7 @@ class RealView extends PushStep {
     const runs = all.filter((run) => run.valid);
     const waiting = this.last?.state === "waiting" && all.find((run) => run.number === this.last.number);
     const now = this.live3?.[key] || (waiting && onGrid(waiting.stroke_mm, waiting[key], FINE));
-    const rest = [{ label: "理论", values: onGrid(this.theory?.stroke_mm, this.theory?.cases[found]?.[key], FINE), style: "theory", unit: item.unit },
+    const rest = [{ label: SOURCES.theory, values: onGrid(this.theory?.stroke_mm, this.theory?.cases[found]?.[key], FINE), style: "theory", unit: item.unit },
       ...runs.map((run) => ({ label: `第 ${run.number} 次`, values: onGrid(run.stroke_mm, run[key], FINE), style: "other", unit: item.unit }))];
     const live = now ? [{ label: "本次", values: now, style: "live", unit: item.unit }] : [];
     this.chartRest = rest.map((line) => line.values);
@@ -929,8 +930,8 @@ class RealView extends PushStep {
     const { hole_mm: hole, plate_mm: thick, mass_kg: mass } = this.data.check;
     const rows = (check || []).map((row) => [tex(row.name.replace(/^(.)(.)$/, "$1_$2")), fixed(row.theory, row.unit === "N" ? 2 : 3), fixed(row.measured, row.unit === "N" ? 2 : 3),
       fixed(row.error, row.unit === "N" ? 2 : 3), limit(row.threshold), verdict(row.passed), row.unit]);
-    const result = check ? table(["", { label: "理论", num: true }, { label: "实测", num: true }, { label: "误差", num: true }, { label: "允许", num: true }, "", "单位"], rows, { cls: "dtable-cmp" })
-      : h("div.chart-empty", "挂上砝码读数后，与理论值比较");
+    const result = check ? table(["", { label: SOURCES.theory, num: true }, { label: SOURCES.measured, num: true }, { label: "误差", num: true }, { label: "允许", num: true }, "", "单位"], rows, { cls: "dtable-cmp" })
+      : h("div.chart-empty", "挂上砝码读数后，与理论计算值比较");
     const formulas = h("div.formulas", tex("F_x=-m_cg\\cos\\alpha"), "", tex("F_z=m_cg\\sin\\alpha"), "", tex("M_y=F_x\\,l+F_z\\,t"), "",
       h("p", mathText(`$m_c=${num(mass, 3)}$ kg，$\\alpha=${this.case.rake_deg}^\\circ$，挂孔到传感器原点 $l=${num(hole, 0)}$ mm，板厚 $t=${num(thick, 0)}$ mm。`)));
     body.append(this.roomy ? h("div.dock-split.is-check", h("div", { style: { position: "relative" } }, result), formulas) : h("div.dock-scroll", check ? result : null, formulas));
@@ -946,7 +947,11 @@ class CompareView extends CompareBase {
   }
 
   get intro() {
-    return "以实测值为准，看理论和仿真相差多少，分析误差的来源。";
+    return "以实验测量值为准，看理论计算值和仿真计算值相差多少。";
+  }
+
+  get questions() {
+    return ["阻力随推进距离怎样变化，原因是什么？", "两个工况的阻力为什么不同？", "3 次测量的差别有多大，主要来自哪里？"];
   }
 
   get cases() {
@@ -994,7 +999,7 @@ class CompareView extends CompareBase {
     destroyCharts(this.prefix);
     clear(this.plots);
     if (!this.snap.compare) {
-      this.plots.append(h("div.chart-empty", "没有可以对照的实测数据"));
+      this.plots.append(h("div.chart-empty", "没有可以对照的测量数据"));
       return;
     }
     if (!this.series) {
@@ -1012,20 +1017,22 @@ class CompareView extends CompareBase {
     const [wanted, computed] = [theory, simulation].map((curve) => onGrid(curve.stroke_mm, curve[key], GRID));
     const each = runs.map((run) => onGrid(run.stroke_mm, run[key], GRID));
     const measured = meanOf(each);
-    const main = [{ label: "理论", values: wanted, style: "theory", unit }, { label: "仿真", values: computed, style: "simulation", unit },
-      { label: "实测", values: measured, style: "measured", unit }];
-    const top = h("div.cmp-top");
-    const bottom = h("div.cmp-bottom");
+    const main = [{ label: SOURCES.theory, values: wanted, style: "theory", unit }, { label: SOURCES.simulation, values: computed, style: "simulation", unit },
+      { label: SOURCES.measured, values: measured, style: "measured", unit }];
+    const less = (values) => values.map((v, i) => (v == null || measured[i] == null ? null : v - measured[i]));
+    const apart = [{ label: "理论计算值与测量值之差", short: "理论计算", values: less(wanted), style: "theory", unit },
+      { label: "仿真计算值与测量值之差", short: "仿真计算", values: less(computed), style: "simulation", unit }];
     const parts = [];
-    const list = dataList(GRID, main, { ...item, ...strokeAxis, onPick: (s) => parts.forEach((part) => part.setMarker(s)) });
-    this.plots.append(h("div.cmp-charts", top, bottom), list.node);
-    parts.push(list, lineChart(`${this.prefix}main`, top, {
+    const onPick = (s) => parts.forEach((part) => part.setMarker(s));
+    const list = dataList(GRID, main, { ...item, ...strokeAxis, onPick });
+    const differences = dataList(GRID, apart, { ...item, ...strokeAxis, onPick, title: "与测量值之差" });
+    const [top, bottom] = this.grid(list, differences);
+    parts.push(list, differences, lineChart(`${this.prefix}main`, top, {
       x: GRID, series: [...main, ...each.map((values, i) => ({ label: `第 ${runs[i].number} 次`, values, style: "other", unit }))],
       yLabel: `${item.name} ${key} (${unit})`, ...item, ...strokeAxis, xLabel: "", sync: "cmp", yWidth: Y_WIDTH, marks: list.marks,
     }));
-    const less = (values) => values.map((v, i) => (v == null || measured[i] == null ? null : v - measured[i]));
     parts.push(lineChart(`${this.prefix}error`, bottom, {
-      x: GRID, series: [{ label: "理论与实测之差", values: less(wanted), style: "theory", unit }, { label: "仿真与实测之差", values: less(computed), style: "simulation", unit }],
+      x: GRID, series: apart,
       yLabel: `差值 (${unit})`, ...item, ...strokeAxis, sync: "cmp", yWidth: Y_WIDTH,
     }));
   }
@@ -1034,26 +1041,27 @@ class CompareView extends CompareBase {
     const mine = this.cases.map((item) => item.key);
     const rows = this.series.class;
     this.plots.append(h("div.cmp-class", section("水平阻力的平均值", {},
-      table(["深度 (mm)", "倾角 (°)", "速度 (mm/s)", { label: "理论 (N)", num: true }, { label: "仿真 (N)", num: true }, { label: "实测 (N)", num: true }, { label: "已测的组数", num: true }, ""],
+      groupBars(rows.map((row) => ({ label: [`深 ${row.depth_mm}，${row.rake_deg}°`, `${row.speed_mm_s} mm/s`], on: mine.includes(row.key), values: row })),
+        { names: SOURCES, yLabel: "水平阻力 H 的平均值 (N)" }),
+      table(["深度 (mm)", "倾角 (°)", "速度 (mm/s)", { label: "理论计算值 (N)", num: true }, { label: "仿真计算值 (N)", num: true }, { label: "实验测量值 (N)", num: true }, { label: "已测的组数", num: true }, ""],
         rows.map((row) => [String(row.depth_mm), String(row.rake_deg), String(row.speed_mm_s), fixed(row.theory, 2), fixed(row.simulation, 2), fixed(row.measured, 2),
           String(row.groups || "—"), mine.includes(row.key) ? "本组" : ""]), { rowClass: (row, i) => (mine.includes(rows[i].key) ? "is-hl" : "") }),
-      h("p.note", "实测是在这台电脑上做过的各组的平均值。其他电脑上的结果由全班汇总。"))));
+      h("p.note", "实验测量值是在这台电脑上做过的各组的平均值。其他电脑上的结果由全班汇总。"))));
   }
 
   renderSide(node, cmp) {
     if (!cmp) return;
-    if (this.overtaken(cmp)) node.append(section(null, {}, banner("info", "实测数据换过了", "请检查下面的误差分析是否仍然合适，然后重新保存。")));
     if (this.series?.simulated === false) node.append(section(null, {}, banner("warn", "没有读到仿真曲线", "请告诉老师。")));
     const found = cmp.cases[this.chosen === "class" ? 0 : this.chosen];
     const index = cmp.cases.indexOf(found) + 1;
     const measured = (row, digits) => h("span", fixed(row.measured, digits), h("span.spread", `± ${fixed(row.spread, digits)}`));
     const error = (value, passed) => (value == null ? "—" : h("div.err", { dataset: { state: passed === false ? "over" : "ok" } }, h("span.err-value", value < -100 ? "方向相反" : `${value > 0 ? "+" : ""}${num(value, 0)}%`)));
-    node.append(section(`工况 ${index} 的结果`, {}, table(["", { label: "理论", num: true }, { label: "仿真", num: true }, { label: "实测", num: true }],
+    node.append(section(`工况 ${index} 的结果`, {}, table(["", { label: "理论计算", num: true }, { label: "仿真计算", num: true }, { label: "实验测量", num: true }],
       found.rows.map((row) => {
         const { digits } = quantity(row.key);
         return [symbolOf(row), fixed(row.theory, digits), fixed(row.simulation, digits), measured(row, digits)];
-      }), { cls: "dtable-triple" }), h("p.note", `实测是 3 次的平均值，± 后是最大与最小之差的一半。`)),
-    section("与实测相差", {}, table(["", { label: "理论", num: true }, { label: "仿真", num: true }, ""], found.rows.map((row) => [
+      }), { cls: "dtable-triple" }), h("p.note", `实验测量值是 3 次的平均值，± 后是最大与最小之差的一半。`)),
+    section("与实验测量值相差", {}, table(["", { label: "理论计算", num: true }, { label: "仿真计算", num: true }, ""], found.rows.map((row) => [
       h("span", `${row.name} `, tex(row.key)), error(row.theory_error), error(row.simulation_error, row.passed), verdict(row.passed)]), { cls: "dtable-triple" }),
     h("p.note", `仿真的水平阻力允许相差 ${cmp.limits.simulation}%。理论只要求量级一致，${found.same_order ? "这一工况符合" : "这一工况相差较大，请分析原因"}。`),
     cmp.notes.map((text) => h("p.note", text))));

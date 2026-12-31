@@ -55,6 +55,10 @@ AXIS_EDGE_PAD = 0.06
 Y_LOWER_PAD = 0.05
 NUMERIC_FLOOR = 1e-9   # relative spread below which a curve counts as constant
 FLAT_BAND = 1.0        # y range (data units) drawn around a constant curve
+# The three results as every legend and table head names them.
+THEORY_NAME = "理论计算值"
+SIMULATION_NAME = "仿真计算值"
+MEASUREMENT_NAME = "实验测量值"
 COLORS = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#7F3C8D", "#11A579", "#666666"]
 MARKERS = ["o", "s", "^", "D", "v", "P", "X", "h", "*"]
 LINESTYLES = ["-", "--", "-.", ":", (0, (5, 2)), (0, (3, 1, 1, 1)), (0, (1, 1)), (0, (5, 1, 1, 1))]

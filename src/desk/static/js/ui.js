@@ -312,7 +312,8 @@ export function toast(level, text, { title, timeout } = {}) {
  * modal({title, body: Node, actions: [{label, kind, value, submit, start}], dismissable})
  * Resolves with the value of the chosen action (null when dismissed). An action with
  * `submit` runs it first; if it throws, the dialog stays open and shows the error.
- * Enter takes the last action, or the one with `start`: 「取消」 where the other cannot be undone.
+ * Enter takes the last action, or the one with `start`: 「取消」 where the other cannot be undone. In a
+ * one-line field it takes the last action.
  */
 export function modal({ title, body, actions = [], dismissable = true, width, onOpen }) {
   const root = document.getElementById("modal-root");
@@ -358,6 +359,9 @@ export function modal({ title, body, actions = [], dismissable = true, width, on
       footer.append(btn);
     }
     document.addEventListener("keydown", onKey);
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing && event.target.matches("input")) footer.lastChild.click();
+    });
     root.append(backdrop);
     onOpen?.(close);
     const first = dialog.querySelector("input, textarea, select") || start || footer.lastChild;
@@ -454,6 +458,9 @@ function isNumericColumn(col) {
 }
 
 export const JOINTS = ["J1", "J2", "J3", "J4", "J5", "J6"];
+
+/** The three results as every legend and table head names them (`fr5lab.plotting.style` has the same names). */
+export const SOURCES = { theory: "理论计算值", simulation: "仿真计算值", measured: "实验测量值" };
 
 // ---------------------------------------------------------------- panel scaffolding
 /** Right panel frame: title, one line on what to do, scrolling body and a fixed footer. */

@@ -2,16 +2,18 @@
 
 Layout (UI spec §8)::
 
-    work/desk/sessions/<YYYYMMDD>/<HHMMSS>_<station>_<group>_<experiment>/
+    work/desk/sessions/<YYYYMMDD>/<HHMMSS>_<station>_<experiment>/
         session.json
         conditions/<fingerprint>/{condition.json, theory/, simulation/, real/<n>/, compare/}
         calibration/        (experiment 1: the readings of the students' sensor calibration)
         report/
 
-Every student action is appended to ``events`` with a timestamp; nothing is deleted when the
-condition changes (the old fingerprint's folder stays and the steps are marked for redo).
-A session the software left unfinished can be opened again (:meth:`Session.load`,
-:func:`unfinished`): ``session.json`` always holds everything up to the last action.
+A session starts as a draft in memory (:meth:`Session.draft`); the first thing the student does begins it
+(:meth:`Session.begin`), named after that time. Every student action is appended to ``events`` with a
+timestamp; nothing is deleted when the condition changes (the old fingerprint's folder stays and the steps
+are marked for redo). What one group does in the three experiments has the same ``visit``. Sessions the
+software left unfinished can be opened again (:meth:`Session.load`, :func:`last_visit`): ``session.json``
+always holds everything up to the last action.
 """
 from __future__ import annotations
 
@@ -47,32 +49,27 @@ def write_json(path: Path, data: object) -> None:
 
 
 class Session:
-    """The open session. ``data`` mirrors session.json; ``progress`` holds step results per fingerprint."""
+    """One group in one experiment. ``data`` mirrors session.json; ``progress`` holds step results per fingerprint."""
 
-    def __init__(self, directory: Path, data: Dict[str, object]):
-        self.directory = directory
+    def __init__(self, directory: Optional[Path], data: Dict[str, object], sessions_root: Optional[Path] = None):
+        self.directory = directory      # None while it is a draft
         self.data = data
+        self._sessions_root = sessions_root
         self._lock = threading.Lock()
 
     @classmethod
-    def create(cls, sessions_root: Path, *, station_id: str, station_sha256: Optional[str], group: str,
-               students: Sequence[str], experiment: str, commit: str) -> "Session":
-        now = datetime.now()
-        name = f"{now:%H%M%S}_{_safe(station_id)}_{_safe(group)}_{experiment}"
-        directory = sessions_root / f"{now:%Y%m%d}" / name
-        suffix = 1
-        while directory.exists():
-            suffix += 1
-            directory = sessions_root / f"{now:%Y%m%d}" / f"{name}-{suffix}"
-        directory.mkdir(parents=True)
+    def draft(cls, sessions_root: Path, *, station_id: str, station_sha256: Optional[str], experiment: str, commit: str,
+              visit: str = "", students: Sequence[str] = (), seed: str = "") -> "Session":
+        """A session in which nothing was done yet; it leaves no trace on the disk until :meth:`begin`."""
         data = {
             "schema": SCHEMA,
             "station": station_id,
             "station_config_sha256": station_sha256,
-            "group": str(group),
+            "visit": visit,
+            "seed": seed or f"{datetime.now():%Y%m%d%H%M%S%f}",
             "students": [str(item) for item in students],
             "experiment": experiment,
-            "started_at": now.isoformat(timespec="seconds"),
+            "started_at": None,
             "software_commit": commit,
             "steps": {key: {"state": "pending", "completed_at": None} for key in config.STEP_KEYS[experiment]},
             "conditions": [],
@@ -82,9 +79,38 @@ class Session:
         }
         if config.demo():
             data["demo"] = True
-        session = cls(directory, data)
-        session.event("session_started", group=str(group), students=len(students))
+        return cls(None, data, Path(sessions_root))
+
+    @classmethod
+    def create(cls, sessions_root: Path, **values: object) -> "Session":
+        """A draft that has begun."""
+        session = cls.draft(sessions_root, **values)
+        session.begin()
         return session
+
+    def begin(self) -> None:
+        """From here on everything is on the disk; OSError when it cannot be written, and it stays a draft."""
+        if self.directory is not None:
+            return
+        now = datetime.now()
+        day = self._sessions_root / f"{now:%Y%m%d}"
+        name = f"{now:%H%M%S}_{_safe(str(self.data['station']))}_{self.experiment}"
+        directory, suffix = day / name, 1
+        while directory.exists():
+            suffix += 1
+            directory = day / f"{name}-{suffix}"
+        self.data["started_at"] = now.isoformat(timespec="seconds")
+        try:
+            directory.mkdir(parents=True)
+            self.directory = directory
+            self.event("session_started")
+        except OSError:
+            self.directory, self.data["started_at"], self.data["events"] = None, None, []
+            raise
+
+    @property
+    def begun(self) -> bool:
+        return self.directory is not None
 
     @classmethod
     def load(cls, directory: Path) -> "Session":
@@ -93,7 +119,7 @@ class Session:
             data = json.loads((directory / "session.json").read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
             raise ValueError(f"{directory.name}/session.json 读不出来：{error}")
-        kinds = {"group": str, "students": list, "started_at": str, "steps": dict, "conditions": list,
+        kinds = {"students": list, "started_at": str, "steps": dict, "conditions": list,
                  "progress": dict, "events": list}
         if not isinstance(data, dict) or data.get("schema") != SCHEMA or data.get("experiment") not in config.STEPS \
                 or not all(isinstance(data.get(key), kind) for key, kind in kinds.items()) \
@@ -102,8 +128,8 @@ class Session:
         return cls(directory, data)
 
     @property
-    def id(self) -> str:
-        return f"{self.directory.parent.name}/{self.directory.name}"
+    def id(self) -> Optional[str]:
+        return f"{self.directory.parent.name}/{self.directory.name}" if self.begun else None
 
     @property
     def experiment(self) -> str:
@@ -115,10 +141,14 @@ class Session:
         return bool(self.data.get("demo"))
 
     @property
-    def group(self) -> str:
-        return str(self.data["group"])
+    def seed(self) -> str:
+        """Chooses the instant of the hand calculation, so that not every group has the same one."""
+        return str(self.data.get("seed") or self.data.get("group", ""))     # "group": sessions before 2026-12-31
 
     def event(self, kind: str, **content: object) -> None:
+        """Note something that happened, once the session has begun."""
+        if not self.begun:
+            return
         with self._lock:
             self.data["events"].append({"time": _now(), "type": kind, **content})
             self._save()
@@ -128,7 +158,8 @@ class Session:
             self._save()
 
     def _save(self) -> None:
-        write_json(self.directory / "session.json", self.data)
+        if self.begun:
+            write_json(self.directory / "session.json", self.data)
 
     def enter_step(self, key: str) -> None:
         self.event("step", step=key)
@@ -212,7 +243,6 @@ class Session:
     def summary(self) -> Dict[str, object]:
         return {
             "id": self.id,
-            "group": self.data["group"],
             "students": list(self.data["students"]),
             "experiment": self.data["experiment"],
             "started_at": self.data["started_at"].replace("T", " "),
@@ -221,20 +251,27 @@ class Session:
         }
 
 
-def unfinished(sessions_root: Path) -> Optional[Session]:
-    """The latest session anything was done in, when it has no report for its condition yet.
+def last_visit(sessions_root: Path) -> List[Session]:
+    """What was done last on this computer, the latest first, when not all of it was exported.
 
-    One without quiz answers is passed over: somebody typed the numbers after a crash and holds nothing.
-    An earlier one than that is never offered; it would not be 「上次」.
+    The sessions of one ``visit``, one of each experiment at most. A session without quiz answers is passed
+    over: it holds nothing. An earlier visit is never offered; it would not be 「上次」.
     """
+    found: List[Session] = []
+    unfinished = False
     for directory in sorted((path.parent for path in Path(sessions_root).glob("*/*/session.json")), reverse=True):
         try:
             session = Session.load(directory)
-            if session.demo != config.demo():
+            if session.demo != config.demo() or not session.data.get("quiz"):
                 continue
-            if session.data.get("quiz"):
-                return None if session.progress().get("report") else session
+            done = bool(session.progress().get("report"))
         except Exception as error:      # whatever is wrong with the file, the software has to start
             log.warning("上次的实验不能继续：%s", error)
-            return None
-    return None
+            break
+        visit = session.data.get("visit")
+        if found and (not visit or visit != found[0].data.get("visit")):
+            break
+        if session.experiment not in {item.experiment for item in found}:       # one of them may have been started over
+            found.append(session)
+            unfinished = unfinished or not done
+    return found if unfinished else []

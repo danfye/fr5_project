@@ -1,10 +1,10 @@
-// Experiment 2 (kinematics), steps 1–6: 准备与概念, 选工况, 手算录入, 理论计算, 仿真, 实机.
+// Experiment 2 (kinematics), steps 1–6: 准备与概念, 选工况, 手算录入, 理论计算, 仿真计算, 实验测量.
 // Every view only shows what the backend says; gating and judgements come from the snapshot.
 
 import uPlot from "uplot";
 import {
   h, icon, clear, Region, button, busy, banner, chip, parseNumber, segmented, table,
-  num, vec, section, progressBar, mathText, tex, measure, limit, JOINTS, toast, isUserStop,
+  num, vec, section, progressBar, mathText, tex, measure, limit, JOINTS, toast, isUserStop, SOURCES,
 } from "./ui.js";
 import { lineChart, listedChart, jointColor } from "./charts.js";
 import { StepView, PrepareBase, Dock, Timeline, verdict } from "./step_view.js";
@@ -15,7 +15,7 @@ import { HoldButton } from "./hold.js";
 // Decimals per quantity, the same in cards, readouts, legends and tables.
 const DIGITS = { position: 2, velocity: 2, acceleration: 1, angle: 3 };
 const QUANTITIES = [
-  { key: "position", tab: "位置", digits: DIGITS.position },
+  { key: "position", tab: "位移", digits: DIGITS.position },
   { key: "velocity", tab: "速度", digits: DIGITS.velocity },
   { key: "acceleration", tab: "加速度", digits: DIGITS.acceleration },
 ];
@@ -546,7 +546,7 @@ class TheoryView extends StepView {
     if (!!snap.theory?.done !== this.loadedFor) this.load();
     this.body.render([snap.theory, snap.handcalc?.unlocked, this.app.moving], (node) => this.renderBody(node));
     clear(this.f.foot);
-    if (snap.theory?.done) this.f.foot.append(this.nextButton("下一步：仿真", "simulation"));
+    if (snap.theory?.done) this.f.foot.append(this.nextButton("下一步：仿真计算", "simulation"));
     else {
       this.f.foot.append(this.actionButton("开始计算", "正在计算…", {
         busyKey: "理论计算", onClick: () => this.post("/theory"),
@@ -598,7 +598,7 @@ class TheoryView extends StepView {
       const curve = s.curves?.[key];
       chart = listedChart(`${this.prefix}${key}`, body, {
         x: s.time_s,
-        series: [{ label: "理论", values: curve?.theory, style: "theory", unit: curve?.unit }],
+        series: [{ label: SOURCES.theory, values: curve?.theory, style: "theory", unit: curve?.unit }],
         yLabel: curveLabel(curve, q.tab), unit: curve?.unit, digits: q.digits, sync: "e2",
         onPick: (t) => this.timeline?.setTime(t),
       });
@@ -633,12 +633,12 @@ class TheoryView extends StepView {
   }
 }
 
-// ================================================================== 5 仿真
+// ================================================================== 5 仿真计算
 class SimulationView extends StepView {
   mount() {
     this.app.layout("split");
     this.app.scene.clearTraces();
-    this.f = this.frame("让机械臂的三维模型按同样的关节运动转动，把得到的 J4 运动与理论结果比较。");
+    this.f = this.frame("让机械臂的三维模型按同样的关节运动转动，把得到的 J4 运动与理论计算值比较。");
     this.body = new Region(h("div"));
     this.f.body.append(this.body.node);
     this.charts = [];
@@ -672,10 +672,10 @@ class SimulationView extends StepView {
     const sim = snap.simulation || { state: "idle" };
     const start = () => this.post("/simulation");
     if (sim.state === "done") {
-      this.f.foot.append(this.nextButton("下一步：实机", "real"));
+      this.f.foot.append(this.nextButton("下一步：实验测量", "real"));
     } else {
       this.f.foot.append(this.actionButton(sim.state === "failed" ? "重新仿真" : "开始仿真", "正在仿真…", {
-        busyKey: "仿真", working: sim.state === "running", onClick: start,
+        busyKey: "仿真计算", working: sim.state === "running", onClick: start,
       }));
     }
   }
@@ -692,15 +692,15 @@ class SimulationView extends StepView {
       return;
     }
     if (sim.state === "failed") {
-      node.append(section(null, {}, banner("warn", "仿真没有完成", "请再试一次。仍不成功时告诉老师，仿真完成后才能做实机。")));
+      node.append(section(null, {}, banner("warn", "仿真没有完成", "请再试一次。仍不成功时告诉老师，仿真完成后才能测量。")));
       return;
     }
     const judgements = sim.judgements || [];
     if (judgements.length) {
-      node.append(section("与理论的最大误差", {},
+      node.append(section("与理论计算值的最大误差", {},
         table(["J4", { label: "误差", num: true }, { label: "允许", num: true }, ""],
           judgements.map((j) => [String(j.label).replace("仿真", ""), measure(j.value, j.unit), limit(j.threshold, j.unit), verdict(j.passed)])),
-        h("p.note", "误差以理论最大值的百分比表示。")));
+        h("p.note", "误差以理论计算值的最大值的百分比表示。")));
     }
     if (sim.collision && !sim.collision.ok) node.append(section(null, {}, banner("warn", "机械臂会发生碰撞", sim.collision.message)));
   }
@@ -714,8 +714,8 @@ class SimulationView extends StepView {
       return;
     }
     const curve = (sim || theory).curves?.[key];
-    const series = [{ label: "理论", values: (curve || theory.curves?.[key])?.theory, style: "theory", unit: curve?.unit }];
-    if (sim && curve?.simulation) series.push({ label: "仿真", values: curve.simulation, style: "simulation", unit: curve.unit });
+    const series = [{ label: SOURCES.theory, values: (curve || theory.curves?.[key])?.theory, style: "theory", unit: curve?.unit }];
+    if (sim && curve?.simulation) series.push({ label: SOURCES.simulation, values: curve.simulation, style: "simulation", unit: curve.unit });
     const chart = listedChart(`${this.prefix}${key}`, body, {
       x: (sim || theory).time_s, series, yLabel: curveLabel(curve, q.tab), unit: curve?.unit, digits: q.digits, sync: "e2",
       onPick: (t) => this.timeline?.setTime(t),
@@ -725,7 +725,7 @@ class SimulationView extends StepView {
   }
 }
 
-// ================================================================== 6 实机
+// ================================================================== 6 实验测量
 const MOTION_PHASES = ["moving_to_start", "running", "stopping"];
 
 const PHASE_LABEL = { start: "移到起点", trajectory: "执行轨迹" };
@@ -909,8 +909,8 @@ class RealView extends StepView {
     if (key === "speed") {
       const data = this.chartData("speed");
       const series = [];
-      if (this.theory?.curves?.velocity?.theory) series.push({ label: "理论", values: data.values[0], style: "theory", unit: "mm/s" });
-      series.push({ label: "实测", values: data.values[data.values.length - 1], style: "live", unit: "mm/s" });
+      if (this.theory?.curves?.velocity?.theory) series.push({ label: SOURCES.theory, values: data.values[0], style: "theory", unit: "mm/s" });
+      series.push({ label: SOURCES.measured, values: data.values[data.values.length - 1], style: "live", unit: "mm/s" });
       this.chart = lineChart(`${this.prefix}speed`, body, {
         x: data.x, series, yLabel: "J4 速度 |v| (mm/s)", unit: "mm/s", digits: DIGITS.velocity,
       });

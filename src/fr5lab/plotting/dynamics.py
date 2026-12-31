@@ -21,9 +21,9 @@ from fr5lab.plotting import style
 STROKE_LABEL = "推进位移 s (mm)"
 PLANE = dict(style.THEORY)
 EXTENDED = {**style.THEORY, "linestyle": (0, (6.0, 2.0, 1.2, 2.0))}
-PLANE_LABEL = "理论（平面楔体）"
-EXTENDED_LABEL = "理论（修正后）"
-SIMULATION_LABEL = "仿真（SPH）"
+PLANE_LABEL = f"{style.THEORY_NAME}（平面楔体）"
+EXTENDED_LABEL = f"{style.THEORY_NAME}（修正后）"
+SIMULATION_LABEL = style.SIMULATION_NAME
 
 
 @dataclass(frozen=True)
@@ -82,25 +82,25 @@ def measured_figure(name: str, unit: str, theory: Tuple[np.ndarray, np.ndarray],
     if len(runs) > 1:
         curves.fill_between(s, measured.min(axis=0), measured.max(axis=0), color=style.MEASUREMENT["color"],
                             alpha=style.BAND_ALPHA, linewidth=0, zorder=1)
-    curves.plot(*theory, label="理论", zorder=5, **EXTENDED)
-    curves.plot(*simulation, label="仿真", zorder=4, markevery=style.markevery(len(simulation[0]), 1), **style.SIMULATION)
-    curves.plot(s, mean, label="实测" if len(runs) == 1 else f"实测（{len(runs)} 次均值）", zorder=3,
+    curves.plot(*theory, label=style.THEORY_NAME, zorder=5, **EXTENDED)
+    curves.plot(*simulation, label=style.SIMULATION_NAME, zorder=4, markevery=style.markevery(len(simulation[0]), 1), **style.SIMULATION)
+    curves.plot(s, mean, label=style.MEASUREMENT_NAME if len(runs) == 1 else f"{style.MEASUREMENT_NAME}（{len(runs)} 次均值）", zorder=3,
                 markevery=style.markevery(len(s), 2), **style.MEASUREMENT)
     scale = abs(float(mean[(s >= steady_mm[0]) & (s <= steady_mm[1])].mean()))
     errors.axhline(0.0, color="black", linewidth=1.2, zorder=1)
     differences = []
-    for (x, values), look, label in ((theory, EXTENDED, "理论"), (simulation, style.SIMULATION, "仿真")):
+    for (x, values), look, label in ((theory, EXTENDED, style.THEORY_NAME), (simulation, style.SIMULATION, style.SIMULATION_NAME)):
         difference = 100.0 * (np.interp(s, x, values) - mean) / scale
         marks = {"markevery": every} if "marker" in look else {}
         errors.plot(s, difference, label=label, zorder=3, **marks, **look)
         differences.append(difference)
     if limit_percent is not None:
         for sign in (-1.0, 1.0):
-            errors.axhline(sign * limit_percent, zorder=2, label=f"仿真允许 ±{limit_percent:.0f}%" if sign > 0 else None,
+            errors.axhline(sign * limit_percent, zorder=2, label=f"仿真计算允许 ±{limit_percent:.0f}%" if sign > 0 else None,
                            **style.SIMULATION_THRESHOLD)
         differences.append(np.array([-limit_percent, limit_percent]))
     style.label_axes(curves, None, f"{name} ({unit})")
-    style.label_axes(errors, STROKE_LABEL, "与实测之差 (%)")
+    style.label_axes(errors, STROKE_LABEL, "与测量值之差 (%)")
     style.set_padded_limits(curves, s, np.concatenate([measured.ravel(), theory[1], simulation[1]]), y_zero=True, y_headroom=0.5)
     style.set_padded_limits(errors, s, np.concatenate(differences), y_zero=True, y_headroom=0.6)
     fig.align_ylabels([curves, errors])

@@ -1,5 +1,5 @@
-// 历史数据 in maintenance mode, for the teacher: the experiments recorded on this computer, their reports, a zip of
-// the reports or of all data to take away, and deletion.
+// 历史数据 in maintenance mode, for the teacher: the experiments recorded on this computer, their results, a zip of
+// the results or of all data to take away, and deletion.
 
 import { h, clear, button, busy, chip, modal, section, segmented, table, toast } from "./ui.js";
 import * as link from "./link.js";
@@ -86,10 +86,10 @@ export class HistoryPage {
     const box = (checked, label, ids) => h("input.pick", { type: "checkbox", checked, "aria-label": label, on: { change: (event) => pick(ids, event.target.checked) } });
     const all = shown.length > 0 && shown.every((item) => this.chosen.has(item.id));
     const rows = shown.map((item) => [box(this.chosen.has(item.id), `选择 ${item.started}`, [item.id]), item.started, NAMES[item.experiment] || "—",
-      h("span.cell-wrap", item.students.join("、") || "—"), item.id === this.data.open ? chip("info", "正在做") : item.state, size(item.bytes),
-      item.reports.length ? button("查看", { kind: "ghost", onClick: () => this.view(item) }) : ""]);
+      h("span.cell-wrap", item.students.join("、") || "—"), this.data.open.includes(item.id) ? chip("info", "正在做") : item.state, size(item.bytes),
+      item.results.length ? button("查看", { kind: "ghost", onClick: () => this.view(item) }) : ""]);
     clear(this.list).append(section(null, {}, shown.length
-      ? table([box(all, "全部选择", shown.map((item) => item.id)), "开始时间", "实验", "学号", "完成情况", { label: "数据量", num: true }, "报告"], rows,
+      ? table([box(all, "全部选择", shown.map((item) => item.id)), "开始时间", "实验", "学号", "完成情况", { label: "数据量", num: true }, "结果"], rows,
         { cls: "dtable-history", rowClass: (row, i) => (this.chosen.has(shown[i].id) ? "is-hl" : "") })
       : h("p.note", "没有符合条件的实验")));
     this.renderActions();
@@ -104,7 +104,7 @@ export class HistoryPage {
     };
     clear(this.actions).append(picked.length ? h("span.note", `已选 ${picked.length} 次`) : "",
       button("删除", { kind: "ghost", disabled: !picked.length, onClick: () => this.askToDelete() }),
-      pack("data", "导出全部数据", "secondary", picked.length), pack("reports", "导出报告", "primary", picked.some((item) => item.reports.length)));
+      pack("data", "导出全部数据", "secondary", picked.length), pack("results", "导出实验结果", "primary", picked.some((item) => item.results.length)));
   }
 
   /** The window asks where to save it, for example on a USB stick. */
@@ -122,13 +122,13 @@ export class HistoryPage {
 
   askToDelete() {
     const picked = this.picked();
-    if (picked.some((item) => item.id === this.data.open)) {
+    if (picked.some((item) => this.data.open.includes(item.id))) {
       toast("warn", "正在做的实验不能删除");
       return;
     }
     modal({
       title: `删除 ${picked.length} 次实验`,
-      body: h("div", h("p", "这些实验的数据和报告都会删除，不能恢复。需要保留的请先导出。"),
+      body: h("div", h("p", "这些实验的数据和结果都会删除，不能恢复。需要保留的请先导出。"),
         h("ul.mdelete", picked.slice(0, 6).map((item) => h("li", [item.started, NAMES[item.experiment], item.students.join("、")].filter(Boolean).join("　"))),
           picked.length > 6 ? h("li", `……共 ${picked.length} 次`) : null),
         picked.some((item) => item.experiment === "e3") ? h("p", "删除后，实验三「8 个工况」的平均值不再包括这些结果。") : null),
@@ -146,10 +146,10 @@ export class HistoryPage {
   }
 
   view(item, index = 0) {
-    const src = `${BASE}/report/${item.id.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(item.reports[index])}`;
-    clear(this.root).append(h("div.mpage-head", h("div", h("h2", "实验报告"), h("p.note", `${NAMES[item.experiment] || ""}　${item.students.join("、")}　${item.started}`)),
-      h("div.mpage-actions", item.reports.length > 1 ? segmented(item.reports.map((name, i) => ({ value: i, label: `第 ${i + 1} 份` })), index, (i) => this.view(item, i)) : "",
+    const src = `${BASE}/results/${item.id.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(item.results[index])}`;
+    clear(this.root).append(h("div.mpage-head", h("div", h("h2", "实验结果"), h("p.note", `${NAMES[item.experiment] || ""}　${item.students.join("、")}　${item.started}`)),
+      h("div.mpage-actions", item.results.length > 1 ? segmented(item.results.map((name, i) => ({ value: i, label: `第 ${i + 1} 份` })), index, (i) => this.view(item, i)) : "",
         button("返回", { kind: "secondary", onClick: () => this.render() }))),
-      h("iframe.mreport", { src, title: "实验报告" }));
+      h("iframe.mreport", { src, title: "实验结果" }));
   }
 }

@@ -12,7 +12,7 @@ Shell channel (``--shell-pipe``):
   ``{"type": "saved", "name": "...", "ok": true}`` when a download has ended. End of file means the
   shell is gone: the motion stops and the backend exits.
 - stdout, lines ``FR5DESK-SHELL {json}`` to the shell: ``ready`` (port) once the site listens,
-  ``print_pdf`` (url, path) when a report is exported, ``arm`` (state ``disconnected``, ``stopped``,
+  ``print_pdf`` (url, path) when results are exported, ``arm`` (state ``disconnected``, ``stopped``,
   ``moving`` or ``unconfirmed``) whenever that changes, ``alert`` when the call for the
   emergency stop is not on the screen. Logs go to stderr.
 
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import fcntl
 import json
 import logging
@@ -35,8 +36,9 @@ from typing import Dict, Optional
 
 from aiohttp import web
 
-from fr5desk import api, config, report, station as station_module
+from fr5desk import api, config, results, station as station_module
 from fr5desk.motion import SHELL_EVENTS, Motion, MotionSettings
+from fr5desk.records import Session
 from fr5desk.station import Station
 
 SHELL_PREFIX = "FR5DESK-SHELL "
@@ -100,14 +102,23 @@ def _read_shell(desk: api.DeskApp, loop: asyncio.AbstractEventLoop, stop: asynci
 
 
 async def _pdf_done(desk: api.DeskApp, message: Dict[str, object]) -> None:
-    if desk.session is None:
-        return
-    if message.get("ok"):
-        report.pdf_written(desk.session, Path(str(message.get("path"))))
-        desk.note("PDF 报告已生成")
-    else:
-        desk.note(f"PDF 报告没有生成：{message.get('error') or '未知原因'}", "warn")
-        await desk.push("toast", {"level": "warn", "text": "PDF 报告没有生成，请重新导出。"})
+    """The window has printed the results of a session, or could not."""
+    path = Path(str(message.get("path")))
+    sessions = [session for session in desk.sessions.values() if session.begun]
+    if not any(path.parent.parent == session.directory for session in sessions):       # started over meanwhile
+        with contextlib.suppress(ValueError):
+            sessions = [Session.load(path.parent.parent)]
+    try:
+        if not message.get("ok"):
+            raise OSError(message.get("error") or "未知原因")
+        await asyncio.to_thread(results.pdf_written, sessions, path)
+        desk.note("PDF 已生成")
+    except OSError as error:
+        log.warning("PDF 没有生成：%s", error)
+        with contextlib.suppress(OSError):
+            await asyncio.to_thread(results.pdf_failed, sessions, path)
+        desk.note(f"PDF 没有生成：{error}", "warn")
+        await desk.push("toast", {"level": "warn", "text": "PDF 没有生成，请重新导出。"})
     await desk.push_state()
 
 

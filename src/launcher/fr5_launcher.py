@@ -127,7 +127,7 @@ def command_check(_: argparse.Namespace) -> int:
     report(vendored, "akai_fr_xmlrpc " + (sdk or "not importable (scripts/install_robot_sdk.sh)")
            + ("" if vendored or not sdk else " (expected the vendored install, not src/sim)"))
 
-    desk = probe("import PySide6, aiohttp, tomli_w; import PySide6.QtWebEngineWidgets; "
+    desk = probe("import PySide6, aiohttp, tomli_w, openpyxl; import PySide6.QtWebEngineWidgets; "
                  "print(PySide6.__version__, aiohttp.__version__)")
     report(bool(desk), "desktop software: PySide6/QtWebEngine, aiohttp " + (desk or "not importable (src/sim/environment.yml)"))
     if desk:

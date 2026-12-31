@@ -111,7 +111,7 @@ export function pointLegend(limit) {
     return svg;
   };
   return h("div.lg-items.plan-legend",
-    h("span.lg-item.lg-static", mark("plan-theory", "M-3 -3L3 3M3 -3L-3 3"), "理论作用点"),
-    h("span.lg-item.lg-static", mark("plan-measured", "M-4 0H4M0 -4V4"), "实测作用点"),
+    h("span.lg-item.lg-static", mark("plan-theory", "M-3 -3L3 3M3 -3L-3 3"), "理论计算的作用点"),
+    h("span.lg-item.lg-static", mark("plan-measured", "M-4 0H4M0 -4V4"), "实验测量的作用点"),
     limit == null ? null : h("span.lg-item.lg-static", mark("plan-limit"), `允许偏差 ${num(limit, 0)} mm`));
 }

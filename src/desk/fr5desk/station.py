@@ -42,7 +42,7 @@ class Field:
 
 FIELDS: Tuple[Field, ...] = (
     Field("station.id", "实验台编号", "text", "", help="实验数据文件夹的名称，只用字母、数字和连字符"),
-    Field("station.institution", "单位名称", "text", "", help="印在报告标题下方，留空则不印"),
+    Field("station.institution", "单位名称", "text", "", help="印在实验结果的标题下方，留空则不印"),
     Field("robot.enabled", "连接机械臂", "bool", False, help="没有机械臂的电脑不要启用"),
     Field("robot.ip", "控制器地址", "text", "", help="启用机械臂时必填"),
     Field("robot.global_speed", "全局速度", "number", 30, "%", minimum=1, maximum=100),

@@ -1,7 +1,7 @@
 """Experiment 1 (statics): what each step does, in terms of fr5lab calls.
 
 Like :mod:`fr5desk.kinematics` for experiment 2. Results of a plan (hand calculation, theory,
-simulation, readings, analysis) are in the session's per-condition progress. The students' part of the
+simulation, readings) are in the session's per-condition progress. The students' part of the
 sensor calibration belongs to the session, whatever the plan: ``session.data["calibration"]``. Every
 reading keeps the raw values, ``wrench``, the same in the sensor frame S, and ``origin``, the teacher's
 calibration behind it; loads are differences of readings with the same origin, so they can be computed
@@ -711,30 +711,10 @@ def compare_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
     for case in cases:
         case["point"] = {**case["point"], "theory": _point(case["point"]["theory"]), "measured": _point(case["point"]["measured"])}
     centres = compare.compare_centres(plan, measured_load(session, "s2"))
-    stored = session.progress().get("compare") or {}
     return {"cases": cases,
             "centres": [{**centre, "name": CENTRE_NAMES[centre["key"]], "point_mm": _list(centre["point_mm"], 2)} for centre in centres],
             "drift": _drift(_measure(session)["readings"]), "corrected": _measure(session)["scale"] != [1.0, 1.0, 1.0],
-            "passed": all(item["passed"] for item in (*cases, *centres)),
-            "analysis": stored.get("analysis", ""), "analysis_done": analysis_done(session)}
-
-
-def set_analysis(session: Session, text: str) -> None:
-    if not measured(session):
-        raise ValueError("请先测完全部工况")
-    text = text.strip()
-    if text != (session.progress().get("compare") or {}).get("analysis"):
-        session.update_progress(report=None)
-    session.update_progress(compare={"analysis": text, "analysis_of": _measure(session)["changed_at"]})
-    session.event("analysis", characters=len(text))
-    if text:
-        session.complete_step("compare")
-
-
-def analysis_done(session: Session) -> bool:
-    """An analysis is saved, and nothing was measured again since."""
-    stored = session.progress().get("compare") or {}
-    return bool(stored.get("analysis")) and measured(session) and stored.get("analysis_of") == _measure(session).get("changed_at")
+            "passed": all(item["passed"] for item in (*cases, *centres))}
 
 
 # --- for the teacher -------------------------------------------------------------------------------

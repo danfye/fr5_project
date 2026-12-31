@@ -1,6 +1,7 @@
 // Maintenance mode (spec §9), for the teacher: 参数设置 (station.toml, with the place of the sand box read off the arm),
 // 传感器标定 (maintenance_sensor.js), 历史数据 (maintenance_history.js) and 诊断. The steps are hidden and an amber bar marks the
-// mode; leaving it reloads the station file on the backend.
+// mode; leaving it reloads the station file on the backend. Without the password only the way to lift the push plate out
+// of the sand is open (`lift_only`).
 
 import { h, clear, button, busy, banner, chip, parseNumber, table, toast, section } from "./ui.js";
 import * as link from "./link.js";
@@ -21,7 +22,8 @@ const GROUPS = [
 export class MaintenanceView {
   constructor(app) {
     this.app = app;
-    this.page = "station";
+    this.pages = app.snapshot.lift_only ? [["sensor", "抬出推板"]] : PAGES;
+    this.page = this.pages[0][0];
     this.values = null;
   }
 
@@ -67,7 +69,7 @@ export class MaintenanceView {
     const key = `${this.page} ${fixed}`;
     if (key === this.navKey) return;
     this.navKey = key;
-    clear(this.nav).append(...PAGES.map(([key, label]) => h("button.mnav-item", {
+    clear(this.nav).append(...this.pages.map(([key, label]) => h("button.mnav-item", {
       type: "button", class: this.page === key ? "is-on" : "", "aria-current": this.page === key ? "page" : undefined, disabled: fixed && this.page !== key,
       on: { click: () => this.open(key) },
     }, label)));
@@ -128,6 +130,28 @@ export class MaintenanceView {
         push ? h("div.mplace", taught, h("p.note", "把推板移到推沙的起点：板面竖直，前表面朝推进方向，板尖刚好接触沙面。起点、沙面高度和推进方向由机械臂的位置算出，保存后生效。")) : null, found));
       if (push) this.showPush(found, values);
     }
+    shell.append(this.passwordSection(data.password_set ?? this.passwordSet));
+  }
+
+  // ------------------------------------------------------------------ 教师密码
+  passwordSection(set) {
+    this.passwordSet = set;
+    const input = (label) => {
+      const node = h("input.input", { type: "password", autocomplete: "new-password" });
+      return { node, field: h("label.field", h("span.field-label", label), node) };
+    };
+    const [first, second] = [input("新密码"), input("再输入一次")];
+    const save = button(set ? "修改密码" : "设置密码", { kind: "secondary" });
+    const section_ = section("教师密码", {},
+      h("p.note", set ? "进入教师维护时要输入这个密码。" : "还没有设置密码，任何人都可以进入教师维护。"),
+      h("div.mfields", first.field, second.field, h("div.mpassword", save)));
+    save.addEventListener("click", () => busy(save, async () => {
+      if (first.node.value !== second.node.value) throw new Error("两次输入的密码不一样");
+      const { password_set: done } = await link.post("/api/maintenance/password", { password: first.node.value });
+      toast("ok", "密码已保存");
+      section_.replaceWith(this.passwordSection(done));
+    }));
+    return section_;
   }
 
   // ------------------------------------------------------------------ 推板、沙与沙箱

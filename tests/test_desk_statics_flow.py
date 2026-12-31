@@ -9,6 +9,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -42,7 +43,7 @@ class StaticsFlowCase(unittest.TestCase):
 
 
 class StudentsTest(StaticsFlowCase):
-    def test_from_the_first_step_to_the_report(self):
+    def test_from_the_first_step_to_the_results(self):
         harness = self.harness
         state = harness.walk("handcalc")
         self.assertEqual((state["experiment"], [case["key"] for case in state["condition"]["cases"]]),
@@ -65,14 +66,19 @@ class StudentsTest(StaticsFlowCase):
 
         state = harness.walk_on("compare")
         self.assertTrue(state["compare"]["passed"], show(state, "compare", "cases"))
-        self.assertEqual(self.step(state, "report"), ("locked", "请填写误差分析"))
+        self.assertEqual(self.step(state, "report"), ("available", ""))
         state = harness.walk_on("end")
-        self.assertTrue(state["report"]["ready"], show(state, "report"))
+        self.assertTrue(state["report"]["files"]["zip"], show(state, "report"))
 
         directory = harness.desk.session.directory
         html = next((directory / "report").glob("实验一_*.html")).read_text(encoding="utf-8")
-        for text in ("实验一（静力学）实验报告", "6 传感器标定", "7 三方对照", "2026101、2026102"):
+        for text in ("实验一（静力学）实验结果汇总", "1 实验条件", "2 传感器标定", "3 三种结果的比较", "2026101、2026102"):
             self.assertTrue(text in html, text)
+        with zipfile.ZipFile(next((directory / "report").glob("*.zip"))) as packed:
+            names = packed.namelist()
+        self.assertEqual([Path(name).suffix for name in names if "/" not in name], [".xlsx", ".html"])
+        self.assertEqual(sorted(name for name in names if "/" in name), [
+            "曲线图/图1 力的标定 Fz.png", "曲线图/图2 力矩的标定 Mx.png", "曲线图/图3 力矩的标定 My.png", "曲线图/图4 合力作用点.png"])
         self.assertEqual(len(list((directory / "calibration" / "readings").glob("*.csv"))), len(state["calibration"]["steps"]))
         self.assertEqual(len(list(directory.rglob("real/*.csv"))), len(state["measure"]["steps"]))
 
@@ -94,7 +100,7 @@ class StudentsTest(StaticsFlowCase):
         harness.walk("simulation")
         self.assertIn("请先完成仿真", self.refused("/api/e1/reading", {"key": "zero"}))
         harness.walk_on("calibration")
-        self.assertIn("请先回到「传感器标定」或「实机」", self.refused_at_step("simulation", "/api/e1/reading", {"key": "zero"}))
+        self.assertIn("请先回到「传感器标定」或「实验测量」", self.refused_at_step("simulation", "/api/e1/reading", {"key": "zero"}))
         self.assertIn("未连接", self.refused("/api/e1/real/arm"))
         self.assertIsNone(harness.get("/api/state")["status"]["sensor"]["reading"])
         self.assertIn("移到测量位形", self.refused("/api/e1/reading", {"key": "zero"}))
@@ -259,7 +265,7 @@ class StudentsTest(StaticsFlowCase):
         harness.close()
         again = StaticsHarness(root, calibrated=False)
         self.addCleanup(again.close)
-        self.assertEqual(again.get("/api/state")["resume"]["experiment"], "e1")
+        self.assertEqual(again.get("/api/state")["resume"]["experiments"], ["e1"])
         state = again.post("/api/session/resume")
         self.assertEqual((state["experiment"], state["current_step"], state["calibration"]["next"]), ("e1", "calibration", "force_0"))
         self.assertTrue(state["calibration"]["checked"])
@@ -269,10 +275,10 @@ class StudentsTest(StaticsFlowCase):
         harness = self.harness
         harness.walk("condition")
         for path in ("/api/e2/condition", "/api/e2/real/arm"):
-            self.assertIn("现在做的是", self.refused(path, {"phase": "start"}))
-        harness.post("/api/session", {"students": ["1"], "experiment": "e2"})
-        self.assertIn("现在做的是", self.refused("/api/e1/reading", {"key": "zero"}))
-        self.assertIn("现在做的是", self.refused("/api/e1/condition", {}))
+            self.assertIn("现在打开的是实验一", self.refused(path, {"phase": "start"}))
+        harness.post("/api/experiment", {"experiment": "e2"})
+        self.assertIn("现在打开的是实验二", self.refused("/api/e1/reading", {"key": "zero"}))
+        self.assertIn("现在打开的是实验二", self.refused("/api/e1/condition", {}))
 
 
 class WithoutCalibrationTest(StaticsFlowCase):
@@ -283,7 +289,7 @@ class WithoutCalibrationTest(StaticsFlowCase):
         harness.walk("simulation")
         state = harness._simulation()
         self.assertEqual(self.step(state, "calibration"), ("locked", "传感器还没有标定，请联系教师"))
-        self.assertIn("请先进入维护模式", self.refused("/api/maintenance/calibration/begin"))
+        self.assertIn("请先进入教师维护", self.refused("/api/maintenance/calibration/begin"))
 
         state = harness.teach()
         procedure = state["procedure"]
@@ -300,7 +306,7 @@ class WithoutCalibrationTest(StaticsFlowCase):
         state = harness.post("/api/maintenance/exit")
         # The load cases were made without knowing how the plate is turned, which moves J4 in the sensor frame.
         self.assertIn("请重新确定工况", state["condition"]["problems"][0])
-        self.assertEqual(self.step(state, "calibration"), ("locked", "请先完成：仿真"))
+        self.assertEqual(self.step(state, "calibration"), ("locked", "请先完成：仿真计算"))
         state = harness.walk_on("calibration")
         self.assertEqual(self.step(state, "calibration")[0], "active")
         stored = json.loads(next(harness.desk.calibration_root(HOLES).glob("*/calibration.json")).read_text(encoding="utf-8"))
@@ -315,6 +321,7 @@ class WithoutCalibrationTest(StaticsFlowCase):
             harness.desk.use_calibration()
         harness.walk("simulation")
         self.assertEqual(self.step(harness._simulation(), "calibration"), ("locked", "传感器的标定文件不能用，请联系教师"))
+        harness.post("/api/maintenance/enter")
         self.assertIn("读不出来", harness.get("/api/maintenance/calibration")["plates"][0]["error"])
 
 

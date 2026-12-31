@@ -1,7 +1,7 @@
 // Fields for values the student has calculated: every item may be submitted three times. The backend judges;
 // here the numbers typed are kept, checked for being numbers and collected.
 
-import { h, chip, parseNumber, mathText, measure, limit } from "./ui.js";
+import { h, chip, parseNumber, mathText, measure, limit, SOURCES } from "./ui.js";
 
 /** passed, exhausted (no try left), failed (may try again) or pending. */
 export function itemState(item) {
@@ -18,7 +18,7 @@ export class AnswerSheet {
   }
 
   /** One item: `names` in front of its fields, `answer` (called `answerName`) once it may be shown, `note` below a wrong value. */
-  row(item, { label, names = [""], unit = item.unit, answer, answerName = "理论值", note, disabled = false }) {
+  row(item, { label, names = [""], unit = item.unit, answer, answerName = SOURCES.theory, note, disabled = false }) {
     const state = itemState(item);
     const locked = state === "passed" || state === "exhausted" || disabled;
     const typed = this.store[item.key] ||= names.map((_, i) => (item.last ? String(item.last[i]) : ""));

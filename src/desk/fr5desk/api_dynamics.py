@@ -115,8 +115,9 @@ async def lift(request: web.Request) -> web.Response:
     if request.match_info["who"] == "e3":
         session = working_on(desk, "e3")
         folder = session.condition_dir() / "lift"
+    elif not desk.maintenance:
+        raise ValueError("请先进入教师维护")
     else:
-        teacher(request)
         session, folder = None, desk.calibration_root(PUSH) / "lift"
     at_arm_step(desk)
     not_moving(desk)
@@ -197,7 +198,7 @@ async def sand(request: web.Request) -> web.StreamResponse:
 @routes.get("/api/maintenance/dynamics")
 async def overview(request: web.Request) -> web.Response:
     """What experiment 3 rests on: the simulations, and whether the arm reaches every push where the box stands."""
-    desk = desk_of(request)
+    desk = teacher(request)
     station = load_station(desk.station.path)
     place = pushing.place_of(station, desk.calibrations[PUSH.key])
     library = await asyncio.to_thread(dynamics.library_summary, station)

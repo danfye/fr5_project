@@ -15,7 +15,7 @@ START = ROOT / "scripts" / "start_desk.sh"
 
 
 def has_desktop_modules():
-    code = "import PySide6.QtWebEngineWidgets, aiohttp, tomli_w, akai_fr_xmlrpc, fr5lab"
+    code = "import PySide6.QtWebEngineWidgets, aiohttp, tomli_w, openpyxl, akai_fr_xmlrpc, fr5lab"
     return subprocess.run([sys.executable, "-c", code], capture_output=True).returncode == 0
 
 

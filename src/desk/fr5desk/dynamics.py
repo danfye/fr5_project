@@ -693,15 +693,13 @@ def compare_payload(session: Optional[Session]) -> Optional[Dict[str, object]]:
         size = rows[0]["theory_error"]
         shown.append({**_case_payload(case), "rows": rows, "inertia": theory["inertia"], "same_order": size is not None and abs(size) <= THEORY_LIMIT_PERCENT})
     judged = [row["passed"] for case in shown for row in case["rows"] if row["passed"] is not None]
-    stored = session.progress().get("compare") or {}
-    notes = [] if fits else ["仿真用的是另一组沙的参数，与实测的差别不作判定。"]
+    notes = [] if fits else ["仿真用的是另一组沙的参数，与实验测量值的差别不作判定。"]
     if any(case.speed <= SLOW_M_S for case in pair):
-        notes.append("推进速度为 10 mm/s 时，仿真值因计算误差偏低 5%～14%，不是速度的影响。")
+        notes.append("推进速度为 10 mm/s 时，仿真计算值因计算误差偏低 5%～14%，不是速度的影响。")
     return {"cases": shown, "factor": session.progress()["condition"]["factor"], "fits": fits, "notes": notes,
             "limits": {"simulation": SIMULATION_LIMIT_PERCENT, "theory": THEORY_LIMIT_PERCENT},
             "window_mm": [1e3 * value for value in STEADY_WINDOW_M],
-            "passed": all(judged) if judged else None,
-            "analysis": stored.get("analysis", ""), "analysis_done": analysis_done(session)}
+            "passed": all(judged) if judged else None}
 
 
 def _error(value: Optional[float], reference: float) -> Optional[float]:
@@ -756,25 +754,6 @@ def class_table(session: Session, station: Station) -> List[Dict[str, object]]:
              "simulation": round(simulated.push(name).means["H"], 3) if simulated is not None and name in simulated.names else None,
              "measured": round(float(np.mean(values[name])), 3) if values[name] else None, "groups": len(values[name])}
             for name, case in CASES.items()]
-
-
-def set_analysis(session: Session, text: str) -> None:
-    if not complete(session):
-        raise ValueError("请先测完两个工况")
-    text = text.strip()
-    if text != (session.progress().get("compare") or {}).get("analysis"):
-        session.update_progress(report=None)
-    session.update_progress(compare={"analysis": text, "analysis_of": session.progress()["measure"]["changed_at"]})
-    session.event("analysis", characters=len(text))
-    if text:
-        session.complete_step("compare")
-
-
-def analysis_done(session: Session) -> bool:
-    """An analysis is saved, and nothing was measured again since."""
-    stored = session.progress().get("compare") or {}
-    return bool(stored.get("analysis")) and complete(session) \
-        and stored.get("analysis_of") == session.progress()["measure"].get("changed_at")
 
 
 # --- the arm, for the status bar and for arming ----------------------------------------------------

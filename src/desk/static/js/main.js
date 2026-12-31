@@ -1,9 +1,9 @@
-// Application shell: header with the steps and the help menu, arm status bar, 3D view, step routing,
-// session, safety and maintenance dialogs, session log, WS wiring, test hooks.
+// Application shell: header with the choice of the experiment, its steps and the help menu, arm status bar,
+// 3D view, step routing, the dialogs, session log, WS wiring, test hooks.
 
 import * as link from "./link.js";
 import { Link, sent, hasToken } from "./link.js";
-import { h, icon, mark, clear, toast, modal, busy, button, segmented, isUserStop } from "./ui.js";
+import { h, icon, mark, clear, toast, modal, busy, button, isUserStop } from "./ui.js";
 import { StatusBar } from "./statusbar.js";
 import { Steps } from "./steps.js";
 import { Layout } from "./layout.js";
@@ -44,7 +44,7 @@ class App {
   constructor() {
     const $ = (id) => document.getElementById(id);
     this.dom = {
-      app: $("app"), hdr: $("hdr"), maint: $("maint-bar"), status: $("statusbar"), workspace: $("workspace"),
+      app: $("app"), hdr: $("hdr"), maint: $("maint-bar"), resume: $("resume-bar"), status: $("statusbar"), workspace: $("workspace"),
       center: $("center"), viewport: $("viewport"), dock: $("dock"), page: $("page"),
       panel: $("panel"), boot: $("boot"),
     };
@@ -59,8 +59,8 @@ class App {
     this.live = { t: [], speed: [], q: [], j4: [] };
     this.seriesCache = new Map();
     this.handcalcInputs = {};       // per session and condition
-    this.sessionPrompted = false;
-    this.menuOpen = false;
+    this.menuOpen = null;           // "experiment" or "help"
+    this.resumeClosed = false;
 
     this.statusbar = new StatusBar(this.dom.status);
     this.dom.steps = h("nav.steps", { "aria-label": "实验步骤" });
@@ -77,7 +77,7 @@ class App {
       this.dom.steps, h("div.hdr-spacer"), this.dom.demo = h("span.link-flag", { hidden: true }, "演示数据"), this.statusbar.flag, this.dom.menus);
     this.renderHeader();
     document.addEventListener("click", (e) => {
-      if (this.menuOpen && !e.target.closest(".menu-wrap")) this.closeMenu();
+      if (!e.target.closest(".menu-wrap")) this.closeMenu();
     });
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") this.closeMenu();
@@ -216,6 +216,11 @@ class App {
     const rev = typeof snap.revision === "number" ? snap.revision : null;
     if (rev !== null && this.revisionFloor != null && rev < this.revisionFloor) return;
     if (rev !== null) this.revisionFloor = rev;
+    // Started over on the first step, where the page stays the same: what was chosen on it must go.
+    if (this.snapshot?.session && !snap.session && snap.experiment === this.snapshot.experiment) {
+      this.viewKey = null;
+      this.resetLive();
+    }
     this.snapshot = snap;
     hooks.snapshot = snap;
     this.moving = !!snap.status?.moving;
@@ -223,16 +228,14 @@ class App {
     this.renderStatus();
     this.renderHeader();
     this.renderMaintenanceBar();
+    this.renderResumeBar();
     this.renderSteps();
-    this.dom.exp.textContent = this.experimentName(snap.experiment);
     this.dom.demo.hidden = !snap.app.demo;
     const c = snap.condition;
     this.scene.setExperiment(snap.experiment);
     this.scene.setEnvelope(c && Array.isArray(c.start_deg) && Array.isArray(c.end_deg) ? [c.start_deg, c.end_deg] : []);
     this.placePlate(snap.plate);
     this.route();
-    if (snap.session || this.readOnly) this.closeStart?.();
-    this.maybePromptSession();
   }
 
   /** Another experiment with another plate, or the teacher calibrated the sensor or moved the sand box. */
@@ -382,7 +385,7 @@ class App {
     this.dom.app.toggleAttribute("data-holding", down);
   }
 
-  /** GET /api/<experiment>/series/<kind>, cached per condition fingerprint and result state. */
+  /** GET /api/<experiment>/series/<kind>, cached per session, condition fingerprint and result state. */
   series(kind) {
     const s = this.snapshot || {};
     const fp = s.condition?.fingerprint || "";
@@ -394,7 +397,7 @@ class App {
       measure: [fp, pushes],
       compare: [fp, s.compare?.run, (s.real?.runs || []).length, pushes],
     };
-    const key = `${kind}|${JSON.stringify(versions[kind] || [])}`;
+    const key = JSON.stringify([kind, s.session?.id, ...(versions[kind] || [])]);
     if (!this.seriesCache.has(key)) {
       const promise = link.get(route(this, `/series/${kind}`)).catch(() => null);
       this.seriesCache.set(key, promise);
@@ -409,49 +412,54 @@ class App {
   // ------------------------------------------------------------------ header
   renderHeader() {
     const snap = this.snapshot;
-    const locked = this.moving || this.readOnly || !!snap?.maintenance;
+    clear(this.dom.exp);
     clear(this.dom.menus);
+    const locked = this.moving || this.readOnly || !!snap?.maintenance;
     if (snap) {
-      this.dom.menus.append(h("button.menu-btn", {
-        type: "button", disabled: locked, on: { click: () => this.sessionDialog(!!snap.session) },
-      }, snap.session ? "开始新实验" : "开始实验"));
+      this.dom.exp.append(this.menu("experiment", this.experimentName(snap.experiment), snap.app.experiments.map(({ key }) => ({
+        label: this.experimentName(key),
+        note: key === snap.experiment ? "当前" : snap.begun.includes(key) ? "已开始" : "",
+        action: () => key !== snap.experiment && this.post("/api/experiment", { experiment: key }).catch((e) => toast("warn", e.message)),
+      })), { disabled: locked, title: "点击切换实验" }));
+      this.dom.menus.append(h("button.menu-btn.is-framed", {
+        type: "button", disabled: locked || !(snap.begun.length || snap.students.length), on: { click: () => this.startOver() },
+      }, "重新开始"));
     }
-    this.dom.menus.append(this.helpMenu(locked));
+    this.dom.menus.append(this.menu("help", "帮助", [
+      { label: "安全须知", action: () => this.safetyDialog() },
+      { label: "运行日志", action: () => this.logDialog() },
+      { label: "教师维护", action: () => this.enterMaintenance(), disabled: locked },
+      { label: "关于", action: () => this.aboutDialog() },
+    ]));
   }
 
-  helpMenu(locked) {
-    const items = [
-      ["安全须知", () => this.safetyDialog()],
-      ["运行日志", () => this.logDialog()],
-      ["教师维护", () => this.enterMaintenance(), locked],
-      ["关于", () => this.aboutDialog()],
-    ];
-    const open = this.menuOpen;
+  /** A button of the header with its menu; one menu is open at a time. */
+  menu(key, label, items, { disabled = false, title } = {}) {
+    const open = this.menuOpen === key && !disabled;
     return h("div.menu-wrap",
       h("button.menu-btn", {
-        type: "button", "aria-haspopup": "menu", "aria-expanded": String(open), class: open ? "is-open" : "",
+        type: "button", "aria-haspopup": "menu", "aria-expanded": String(open), class: open ? "is-open" : "", disabled, title,
         on: {
-          click: (e) => {
-            e.stopPropagation();
-            this.menuOpen = !open;
+          click: () => {
+            this.menuOpen = open ? null : key;
             this.renderHeader();
           },
         },
-      }, "帮助", icon("chevronDown", 14)),
-      open ? h("div.menu-pop", { role: "menu" }, items.map(([label, action, disabled]) => h("button.menu-item", {
-        type: "button", role: "menuitem", disabled: !!disabled,
+      }, h("span", label), icon("chevronDown", 14)),
+      open ? h("div.menu-pop", { role: "menu" }, items.map((item) => h("button.menu-item", {
+        type: "button", role: "menuitem", disabled: !!item.disabled,
         on: {
           click: () => {
             this.closeMenu();
-            action();
+            item.action();
           },
         },
-      }, label))) : null);
+      }, h("span", item.label), item.note ? h("span.menu-note", item.note) : null))) : null);
   }
 
   closeMenu() {
     if (!this.menuOpen) return;
-    this.menuOpen = false;
+    this.menuOpen = null;
     this.renderHeader();
   }
 
@@ -459,6 +467,7 @@ class App {
     const bar = this.dom.maint;
     const on = !!this.snapshot?.maintenance;
     this.dom.app.toggleAttribute("data-maintenance", on);
+    this.dom.app.toggleAttribute("data-lift", on && !!this.snapshot.lift_only);
     bar.hidden = !on;
     clear(bar);
     if (!on) return;
@@ -472,87 +481,74 @@ class App {
         exit.disabled = false;
       }
     });
-    bar.append(h("div.maint-inner", h("strong", "教师维护"), h("span.hdr-spacer"), exit));
+    bar.append(h("div.maint-inner", h("strong", this.snapshot.lift_only ? "抬出推板" : "教师维护"), h("span.hdr-spacer"), exit));
+  }
+
+  /** What the software was closed in the middle of, until something new is begun or the bar is closed. */
+  renderResumeBar() {
+    const { resume, maintenance } = this.snapshot;
+    const on = !!resume && !maintenance && !this.readOnly && !this.resumeClosed;
+    this.dom.resume.hidden = !on;
+    clear(this.dom.resume);
+    if (!on) return;
+    const [, month, day, time] = /^\d+-(\d+)-(\d+)[T ](\d+:\d+)/.exec(resume.started_at) || [];
+    const again = button("继续上次实验", { kind: "secondary" });
+    again.addEventListener("click", () => busy(again, () => this.post("/api/session/resume", {})));
+    this.dom.resume.append(
+      h("span", `上次的实验没有做完（${resume.experiments.map((key) => this.experimentName(key, "")).join("、")}，${Number(month)} 月 ${Number(day)} 日 ${time} 开始）`),
+      again,
+      h("button.icon-btn", { type: "button", "aria-label": "关闭", on: { click: () => {
+        this.resumeClosed = true;
+        this.renderResumeBar();
+      } } }, icon("close", 16)));
   }
 
   /** 实验一　静力学 */
-  experimentName(key) {
+  experimentName(key, subject) {
     const found = this.snapshot.app.experiments.find((item) => item.key === key);
-    return `${found.name}　${found.subject}`;
+    return `${found.name}${subject ?? `　${found.subject}`}`;
   }
 
   // ------------------------------------------------------------------ dialogs
-  maybePromptSession() {
-    const snap = this.snapshot;
-    if (!snap || snap.maintenance || snap.session || this.readOnly || this.sessionPrompted) return;
-    this.sessionPrompted = true;
-    setTimeout(() => {
-      if (!this.snapshot.session && !this.readOnly) this.sessionDialog(false);
-    }, 150);
-  }
-
-  sessionDialog(replacing) {
-    const snap = this.snapshot || {};
-    const students = h("textarea.textarea", { rows: 3, spellcheck: "false" });
-    let experiment = snap.experiment;
-    const choice = h("div.start-exp");
-    const choose = (key) => {
-      experiment = key;
-      clear(choice).append(segmented(snap.app.experiments.map((item) => ({ value: item.key, label: this.experimentName(item.key) })),
-        experiment, choose, { size: "lg" }));
-    };
-    choose(experiment);
-    // The first dialog is also the software's title page, so it carries the name.
-    const body = h("div.start",
-      replacing ? null : h("div.start-brand", mark(44), h("div", h("div.start-name", snap.app?.name), h("div.start-sub", snap.app?.subtitle))),
-      choice,
-      h("label.field", h("span.field-label", "学号"), students, h("span.field-hint", "多人一组时每行填一个")),
-      replacing ? h("p.note", "当前实验会结束，已完成的数据会保留。") : null,
-      !replacing && snap.resume ? this.resumeRow(snap.resume) : null);
+  /** The experiment on the page from its first step, or all of them for another group. */
+  startOver() {
+    const { begun, experiment } = this.snapshot;
+    const action = (label, all, kind) => ({ label, kind, submit: async () => {
+      await this.post("/api/session", { all });
+      return true;
+    } });
+    const mine = begun.includes(experiment);
+    const others = begun.some((key) => key !== experiment);
     return modal({
-      title: replacing ? "开始新实验" : "",
-      body,
-      width: 440,
-      dismissable: replacing,
-      // The first dialog cannot be dismissed; it goes when a session starts or this window may only watch.
-      onOpen: (close) => {
-        if (!replacing) this.closeStart = () => {
-          this.closeStart = null;
-          close(null);
-        };
-      },
+      title: "重新开始",
+      width: 500,
+      body: h("div.prose", h("p", others ? "可以只重做当前的实验，也可以换一组，三个实验都从第一步开始。" : "从第一步重新开始实验。"),
+        h("p.note", "已完成的数据会保留在这台电脑上。")),
       actions: [
-        ...(replacing ? [{ label: "取消", kind: "ghost", value: null }] : []),
-        {
-          label: "开始实验", kind: "primary",
-          submit: async () => {
-            const list = students.value.split(/[\s,，、;；]+/).map((s) => s.trim()).filter(Boolean);
-            if (!list.length) throw new Error("请填写学号");
-            await this.post("/api/session", { students: list, experiment });
-            return true;
-          },
-        },
+        { label: "取消", kind: "ghost", start: true, value: null },
+        ...(mine && others ? [action(`重做${this.experimentName(experiment, "")}`, false, "secondary")] : []),
+        action(others ? "换一组" : "重新开始", true, "primary"),
       ],
     });
   }
 
-  /** In the first dialog: the experiment the software was closed in the middle of. */
-  resumeRow(resume) {
-    const [, month, day, time] = /^\d+-(\d+)-(\d+)T(\d+:\d+)/.exec(resume.started_at) || [];
-    const name = this.experimentName(resume.experiment).split("　")[0];
-    const again = button("继续上次实验", { kind: "secondary" });
-    again.addEventListener("click", () => busy(again, () => this.post("/api/session/resume", {})));
-    return h("div.start-resume", h("span", `上次的${name}没有做完（${Number(month)} 月 ${Number(day)} 日 ${time} 开始）`), again);
-  }
-
   enterMaintenance() {
+    const { password, lift } = this.snapshot.entry;
+    const input = h("input.input", { type: "password", autocomplete: "off", "aria-label": "密码" });
+    const enter = (label, kind, body) => ({ label, kind, submit: async () => {
+      await this.post("/api/maintenance/enter", body());
+      return true;
+    } });
     return modal({
       title: "进入教师维护",
-      body: h("p", "这里可以修改机械臂的连接和运动参数，供老师使用。"),
-      width: 420,
+      width: 440,
+      body: h("div.prose", h("p", "这里可以修改机械臂的连接和运动参数，供老师使用。"),
+        lift ? h("p", "推板还停在沙箱里。只把它抬出来时不用输入密码。") : null,
+        password ? h("label.field", h("span.field-label", "密码"), input) : null),
       actions: [
         { label: "取消", kind: "ghost", value: false },
-        { label: "进入", kind: "primary", submit: async () => { await this.post("/api/maintenance/enter", {}); return true; } },
+        ...(lift ? [enter("抬出推板", "secondary", () => ({ lift: true }))] : []),
+        enter("进入", "primary", () => ({ password: input.value })),
       ],
     });
   }

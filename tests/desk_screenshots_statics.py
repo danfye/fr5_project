@@ -60,13 +60,15 @@ def teacher(shots: Grabber, harness: StaticsHarness) -> None:
     page = shots.page
     harness.post("/api/maintenance/enter")
     page.load(harness.page_url)
-    page.wait("document.querySelectorAll('.mnav-item').length === 3")
+    page.wait("document.querySelectorAll('.mnav-item').length === 4")
     page.js("[...document.querySelectorAll('.mnav-item')].find((item) => item.textContent === '传感器标定').click()")
     page.wait("!!document.querySelector('.dtable-pairs')")
     shots.grab("10_teacher", SIZES[1:])
     page.click(".arm-link .btn")
     page.wait("window.fr5desk.snapshot.real.connected")
     page.js("[...document.querySelectorAll('.page .btn-primary')].find((item) => item.textContent === '开始标定').click()")
+    page.wait("!!document.querySelector('.modal-actions .btn-primary')")
+    page.click(".modal-actions .btn-primary")
     page.wait("!!window.fr5desk.snapshot.procedure")
     while (key := harness.get("/api/state")["procedure"]["next"]) is not None:
         harness.sensor.hang(*([(1000, (0, 0))] if key == "weight" else []))
@@ -155,7 +157,7 @@ def main() -> int:
         harness.walk_on("report")
         if shots.wants("report"):
             shots.open(harness, "report")
-            shots.grab("09_report", SIZES[1:])
+            shots.grab("09_results", SIZES[1:])
             page.unload()
         if shots.wants("teacher"):
             teacher(shots, harness)

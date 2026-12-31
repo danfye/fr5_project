@@ -6,8 +6,7 @@ kept (a second one is refused). Connections without the token are read-only: the
 state but their ``hold``/``beat`` messages are ignored. Step availability comes from
 :mod:`fr5desk.gating` only; every action checks it again here.
 
-Routes under ``/api/e1``, ``/api/e2`` and ``/api/e3`` belong to the experiment of the open session and are refused
-for the others. What only experiment 1 has is in :mod:`fr5desk.api_statics`, for experiment 3 in
+Routes under ``/api/e1``, ``/api/e2`` and ``/api/e3`` are refused unless that experiment is on the page. What only experiment 1 has is in :mod:`fr5desk.api_statics`, for experiment 3 in
 :mod:`fr5desk.api_dynamics`; the recorded sessions for the teacher are in :mod:`fr5desk.api_history`.
 """
 from __future__ import annotations
@@ -25,14 +24,15 @@ from typing import Dict, Tuple
 import numpy as np
 from aiohttp import WSMsgType, web
 
-from fr5desk import (api_dynamics, api_history, api_statics, compare, config, gating, kinematics, pushing,
-                     station as station_module, statics, words)
+from fr5desk import (api_dynamics, api_history, api_statics, compare, config, gating, kinematics, password, pushing,
+                     results, station as station_module, statics, words)
 from fr5desk.calibration import PUSH
 from fr5desk.desk import (DESK_KEY, REAL_IDLE, DeskApp, at_arm_step, body_of, desk_of, json_error, need_session, not_busy,
                           not_moving, ok, reply, teacher, working_on)
 from fr5desk.records import Session
 
 AUTH_TIMEOUT_S = 5.0
+WRONG_PASSWORD_S = 1.0
 REJECTED_CODE = 4001
 STL_NAMES = {"base", *(f"child{i}" for i in range(1, 8))}
 EXPERIMENT = "/api/{experiment:e1|e2|e3}"
@@ -68,7 +68,7 @@ async def guard(request: web.Request, handler):
 
 
 def working(request: web.Request, experiment: str = "") -> Tuple[DeskApp, Session]:
-    """The open session, which has to be of the experiment in the path (or the one given)."""
+    """The session on the page, which has to be of the experiment in the path (or the one given)."""
     desk = desk_of(request)
     return desk, working_on(desk, experiment or request.match_info["experiment"])
 
@@ -93,14 +93,15 @@ async def stl(request: web.Request) -> web.StreamResponse:
 
 @routes.get("/files/{path:.+}")
 async def session_file(request: web.Request) -> web.StreamResponse:
+    """A file of the experiment on the page, or of another one of the group that is being printed."""
     desk = desk_of(request)
-    if desk.session is None:
-        raise web.HTTPNotFound()
-    root = desk.session.directory.resolve()
-    path = (root / request.match_info["path"]).resolve()
-    if root not in path.parents or not path.is_file():
-        raise web.HTTPNotFound()
-    return web.FileResponse(path)
+    for session in sorted(desk.sessions.values(), key=lambda session: session is not desk.session):
+        if session.begun:
+            root = session.directory.resolve()
+            path = (root / request.match_info["path"]).resolve()
+            if root in path.parents and path.is_file():
+                return web.FileResponse(path)
+    raise web.HTTPNotFound()
 
 
 @routes.get("/api/state")
@@ -145,63 +146,106 @@ def _layout(sizes: Dict[str, object]) -> Dict[str, float]:
             if sizes.get(key) is not None and np.isfinite(float(sizes[key]))}
 
 
-@routes.post("/api/session")
-async def start_session(request: web.Request) -> web.Response:
-    desk = desk_of(request)
+async def _leave_page(desk: DeskApp) -> None:
+    """Another experiment or a new session comes on the page: no reading goes on, and the arm is released."""
+    need_session(desk)
     not_moving(desk)
-    if desk.maintenance:
-        raise ValueError("维护模式中，不能开始实验")
-    body = await body_of(request)
-    experiment = str(body.get("experiment") or "e2")
-    if experiment not in config.STEPS:
-        raise ValueError(f"没有实验 {experiment}")
-    students = [str(item).strip() for item in body.get("students", []) if str(item).strip()]
-    if not students:
-        raise ValueError("请至少填写一个学号")
-    group = str(body.get("group", "")).strip() or "-".join(students)    # optional; seeds the hand-calc instant
+    await desk.stop_reading()
     not_busy(desk)
-    await desk.release_arm()
-    desk.session = Session.create(desk.sessions_root, station_id=desk.station.id, station_sha256=desk.station.sha256,
-                                  group=group, students=students, experiment=experiment, commit=desk.commit)
-    desk.current_step = "prepare"
-    desk.note(f"{config.EXPERIMENT_NAMES[experiment]}开始")
+    if desk.current_step in gating.ARM_STEPS:
+        await desk.release_arm()
+
+
+async def _open_page(desk: DeskApp) -> None:
+    """The step the experiment is at, as far as it is open under the rules of now."""
+    step = desk.last_open_step(desk.current_step)
+    if step in gating.COMPARED:
+        try:
+            await desk.refresh_compare()
+        except (ValueError, OSError):       # its data are gone; the student can run again
+            log.exception("对照没有更新")
+            step = desk.last_open_step("real")
+    desk.current_step = step
+
+
+@routes.post("/api/experiment")
+async def open_experiment(request: web.Request) -> web.Response:
+    """Another experiment on the page; each keeps what was done in it."""
+    desk = desk_of(request)
+    key = str((await body_of(request)).get("experiment", ""))
+    if key not in config.STEPS:
+        raise ValueError(f"没有实验 {key}")
+    if key != desk.opened:
+        await _leave_page(desk)
+        desk.opened = key
+        await _open_page(desk)
+    return ok(desk)
+
+
+@routes.post("/api/session")
+async def start_over(request: web.Request) -> web.Response:
+    """「重新开始」: this experiment, or with ``all`` every one of them for another group."""
+    desk = desk_of(request)
+    everything = bool((await body_of(request)).get("all"))
+    await _leave_page(desk)
+    desk.start_over(config.STEPS if everything else [desk.opened])
+    desk.last_visit = []
+    desk.note("三个实验重新开始" if everything else f"{config.EXPERIMENT_NAMES[desk.opened]}重新开始")
     return ok(desk)
 
 
 @routes.post("/api/session/resume")
 async def resume_session(request: web.Request) -> web.Response:
-    """Go on with the last session after the software ended in the middle of it."""
+    """Go on with what was done last after the software ended in the middle of it."""
     desk = desk_of(request)
-    not_moving(desk)
-    if desk.maintenance:
-        raise ValueError("维护模式中，不能开始实验")
+    need_session(desk)
     not_busy(desk)
-    session = desk.last_session
-    if session is None or desk.session is not None:
+    if not desk.last_visit or desk.begun:
         raise ValueError("没有可以继续的实验")
     async with desk.busy_with("打开上次的实验"):
-        await desk.release_arm()
-        try:
-            await asyncio.to_thread(desk.experiments[session.experiment].reopen, session)
-            desk.session = session
-            session.event("session_resumed")
-            step = desk.last_open_step(session.last_step())
-            desk.snapshot()                 # the page can show all of it
-        except OSError:                     # the disk, not the file: worth another try
-            desk.session = None
-            raise
-        except Exception as error:
-            log.exception("上次的实验不能继续")
-            desk.session = desk.last_session = None
-            raise ValueError("上次的实验不能继续，请开始新实验") from error
-    if step == "compare":
-        try:
-            await desk.refresh_compare()
-        except (ValueError, OSError):       # its data are gone; the student can run again
-            log.exception("上次的对照没有更新")
-            step = desk.last_open_step("real")
-    desk.current_step = step
+        usable = []
+        for session in desk.last_visit:
+            try:
+                await asyncio.to_thread(desk.experiments[session.experiment].reopen, session)
+                await asyncio.to_thread(results.settle, session)
+                usable.append(session)
+            except OSError:                 # the disk, not the file: worth another try
+                raise
+            except Exception:
+                log.exception("上次的实验不能继续")
+        opened = desk.opened
+        for session in reversed(usable):    # the latest is opened last; no page sees what is in between
+            try:
+                desk.take_up(session)
+            except OSError:
+                desk.start_over(config.STEPS)
+                desk.opened = opened
+                raise
+            except Exception:
+                log.exception("上次的实验不能继续")
+                desk.start_over([session.experiment])
+        if not desk.begun:
+            desk.last_visit, desk.opened = [], opened
+            raise ValueError("上次的实验不能继续，请重新做")
+        if not desk.session.begun:
+            desk.opened = desk.begun[-1]
+    await _open_page(desk)
     desk.note("继续上次的实验")
+    return ok(desk)
+
+
+@routes.post("/api/students")
+async def set_students(request: web.Request) -> web.Response:
+    """The student numbers, if they want them on the results; the same in all three experiments."""
+    desk = desk_of(request)
+    need_session(desk)
+    given = (await body_of(request)).get("students")
+    if not isinstance(given, list):
+        raise ValueError("学号应为列表")
+    desk.students = list(dict.fromkeys(str(item).strip()[:32] for item in given if str(item).strip()))[:12]
+    for session in desk.sessions.values():
+        session.data["students"] = list(desk.students)
+        session.save()
     return ok(desk)
 
 
@@ -214,7 +258,7 @@ async def set_step(request: web.Request) -> web.Response:
     if key not in config.STEP_KEYS[session.experiment]:
         raise ValueError(f"没有步骤 {key}")
     desk.require(key)
-    if key == "compare":
+    if key in gating.COMPARED:
         await desk.refresh_compare()        # takes seconds, in which the page of the real step still works
     await desk.stop_reading()
     if desk.current_step in gating.ARM_STEPS and key not in gating.ARM_STEPS:
@@ -223,6 +267,9 @@ async def set_step(request: web.Request) -> web.Response:
     desk.current_step = key
     session.enter_step(key)
     if key == "compare":
+        session.update_progress(compared=True)
+        session.complete_step("compare")
+    if key in gating.COMPARED:
         await desk.follow_runs()            # a run can have ended while the arm was released
     return ok(desk)
 
@@ -231,7 +278,12 @@ async def set_step(request: web.Request) -> web.Response:
 async def quiz(request: web.Request) -> web.Response:
     desk, session = working(request)
     desk.require("prepare")
-    desk.experiment.submit_quiz(session, dict((await body_of(request)).get("answers") or {}))
+    try:
+        desk.experiment.submit_quiz(session, dict((await body_of(request)).get("answers") or {}))
+    except OSError as error:
+        log.exception("记录写不进磁盘")
+        raise ValueError("记录写不进磁盘，请告诉老师") from error
+    desk.last_visit = []
     return ok(desk)
 
 
@@ -275,7 +327,7 @@ async def simulation(request: web.Request) -> web.Response:
     not_busy(desk)
     fingerprint, solver = session.fingerprint, desk.experiment
     session.update_progress(fingerprint=fingerprint, simulation={"state": "running", "progress": None})   # an earlier result is void
-    desk.busy = "仿真"
+    desk.busy = "仿真计算"
 
     async def solve() -> None:
         try:
@@ -307,8 +359,7 @@ async def real_prepare(request: web.Request) -> web.Response:
         desk.real.update(result)
         if result.get("connected"):
             await desk.ask_sensor()
-    if desk.session is not None:
-        desk.session.event("real_prepare", connected=result.get("connected"), reasons=result.get("reasons"))
+    desk.session.event("real_prepare", connected=result.get("connected"), reasons=result.get("reasons"))
     return ok(desk)
 
 
@@ -319,8 +370,7 @@ async def real_enable(request: web.Request) -> web.Response:
         at_arm_step(desk)
         result = await asyncio.to_thread(desk.motion.enable_auto)
         desk.real.update(result)
-    if desk.session is not None:
-        desk.session.event("real_enable", reasons=result.get("reasons"))
+    desk.session.event("real_enable", reasons=result.get("reasons"))
     return ok(desk)
 
 
@@ -348,8 +398,7 @@ async def real_arm(request: web.Request) -> web.Response:
 async def real_disarm(request: web.Request) -> web.Response:
     desk = desk_of(request)
     await asyncio.to_thread(desk.motion.disarm)
-    if desk.session is not None:
-        desk.session.event("disarmed")
+    desk.session.event("disarmed")
     return ok(desk)
 
 
@@ -359,8 +408,7 @@ async def real_confirm_stopped(request: web.Request) -> web.Response:
     desk = desk_of(request)
     await asyncio.to_thread(desk.motion.confirm_stopped)
     desk.note("老师确认机械臂已停止", "warn")
-    if desk.session is not None:
-        desk.session.event("stop_confirmed_by_teacher")
+    desk.session.event("stop_confirmed_by_teacher")
     return ok(desk)
 
 
@@ -374,34 +422,25 @@ async def compare_select(request: web.Request) -> web.Response:
     return ok(desk)
 
 
-@routes.post(EXPERIMENT + "/compare/analysis")
-async def compare_analysis(request: web.Request) -> web.Response:
-    desk, session = working(request)
-    desk.require("compare")
-    desk.experiment.set_analysis(session, str((await body_of(request)).get("text", "")))
-    return ok(desk)
-
-
-@routes.get(EXPERIMENT + "/report/preview")
-async def report_preview(request: web.Request) -> web.Response:
-    """The report as an export would write it now, for the report step."""
+@routes.get(EXPERIMENT + "/results/page")
+async def results_page(request: web.Request) -> web.Response:
+    """The results as an export would write them now, for the last step."""
     desk, session = working(request)
     desk.require("report")
     page = await asyncio.to_thread(desk.experiment.render, session)
     return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
 
 
-@routes.post(EXPERIMENT + "/report/export")
-async def report_export(request: web.Request) -> web.Response:
+@routes.post(EXPERIMENT + "/results/export")
+async def results_export(request: web.Request) -> web.Response:
     desk, session = working(request)
     desk.require("report")
-    async with desk.busy_with("导出报告"):
-        stored = await asyncio.to_thread(desk.experiment.export, session)
-    if desk.shell_send is not None:
+    printed = desk.shell_send is not None       # only the software's window can print
+    async with desk.busy_with("导出数据"):
+        stored = await asyncio.to_thread(desk.experiment.export, session, printed)
+    if printed:
         desk.shell_send({"type": "print_pdf", "url": stored["files"]["html"], "path": stored["pdf_path"]})
-        desk.note("报告已导出")
-    else:
-        desk.note("报告已导出，没有软件窗口时不生成 PDF", "warn")
+    desk.note("实验结果已导出" if printed else "实验结果已导出，没有软件窗口时不生成 PDF", "info" if printed else "warn")
     return ok(desk)
 
 
@@ -418,15 +457,42 @@ async def series(request: web.Request) -> web.Response:
 
 @routes.post("/api/maintenance/enter")
 async def maintenance_enter(request: web.Request) -> web.Response:
+    """With the teacher's password, or without one (``lift``) only to lift out a push plate that is in the sand."""
     desk = desk_of(request)
     not_moving(desk)
     not_busy(desk)
+    body = await body_of(request)
+    lift_only = bool(body.get("lift")) and desk.plate_left_down()
+    if not lift_only:
+        await _check_password(desk, str(body.get("password", "")))
+        not_moving(desk)
+        not_busy(desk)
     await desk.release_arm()
-    desk.maintenance = True
-    if desk.session is not None:
-        desk.session.event("maintenance_enter")
-    desk.note("进入维护模式", "warn")
+    desk.maintenance, desk.lift_only = True, lift_only
+    desk.session.event("maintenance_enter", lift_only=lift_only)
+    desk.note("进入教师维护" + ("，只能抬出推板" if lift_only else ""), "warn")
     return ok(desk)
+
+
+async def _check_password(desk: DeskApp, given: str) -> None:
+    kept = password.path_beside(desk.station.path)
+    if not password.is_set(kept):
+        return
+    if not await asyncio.to_thread(password.matches, kept, given):
+        await asyncio.sleep(WRONG_PASSWORD_S)
+        raise ValueError("密码不对")
+
+
+@routes.post("/api/maintenance/password")
+async def maintenance_password(request: web.Request) -> web.Response:
+    desk = teacher(request)
+    new = str((await body_of(request)).get("password", ""))
+    try:
+        await asyncio.to_thread(password.store, password.path_beside(desk.station.path), new)
+    except OSError as error:
+        raise ValueError("密码没有保存，请检查磁盘") from error
+    desk.note("教师密码已修改", "warn")
+    return reply({"password_set": True})
 
 
 def _arm_settings(station: station_module.Station) -> Tuple[object, ...]:
@@ -448,33 +514,33 @@ async def _take_over(desk: DeskApp, station: station_module.Station) -> None:
         desk.motion = desk.motion_factory(station)
         desk.motion.start()
         desk.real = dict(REAL_IDLE)
-    if desk.session is not None and desk.session.fingerprint:
-        await asyncio.to_thread(desk.experiment.recheck_condition, desk.session)
+    await asyncio.to_thread(desk.recheck_conditions)
 
 
 @routes.post("/api/maintenance/exit")
 async def maintenance_exit(request: web.Request) -> web.Response:
     desk = desk_of(request)
     if not desk.maintenance:
-        raise ValueError("不在维护模式")
+        raise ValueError("不在教师维护中")
     not_moving(desk)
     not_busy(desk)              # an export would lose its zip
     await desk.stop_reading()
     await desk.release_arm()
     await _take_over(desk, station_module.load(desk.station.path))
-    desk.maintenance, desk.procedure = False, None
+    desk.maintenance = desk.lift_only = False
+    desk.procedure = None
     await api_history.clear_zip(desk)
     desk.current_step = desk.last_open_step(desk.current_step)
-    if desk.session is not None:
-        desk.session.event("maintenance_exit")
-    desk.note("退出维护模式")
+    desk.session.event("maintenance_exit")
+    desk.note("退出教师维护")
     return ok(desk)
 
 
 @routes.get("/api/maintenance/station")
 async def maintenance_station(request: web.Request) -> web.Response:
-    desk = desk_of(request)
-    return web.json_response(station_module.form(station_module.load(desk.station.path)))
+    desk = teacher(request)
+    return web.json_response({**station_module.form(station_module.load(desk.station.path)),
+                              "password_set": password.is_set(password.path_beside(desk.station.path))})
 
 
 @routes.post("/api/maintenance/station")
@@ -495,7 +561,7 @@ async def maintenance_station_save(request: web.Request) -> web.Response:
 
 @routes.post("/api/maintenance/station/test")
 async def maintenance_station_test(request: web.Request) -> web.Response:
-    desk = desk_of(request)
+    desk = teacher(request)
     await asyncio.sleep(2.0)
     raw = desk.raw_status()
     reader = raw.get("reader") or {}
@@ -530,7 +596,7 @@ def _version(package: str) -> str:
 
 @routes.get("/api/maintenance/diagnostics")
 async def maintenance_diagnostics(request: web.Request) -> web.Response:
-    desk = desk_of(request)
+    desk = teacher(request)
     font = await asyncio.to_thread(_fonts)
     rows = [
         {"label": "软件版本", "value": desk.commit},
@@ -546,7 +612,7 @@ async def maintenance_diagnostics(request: web.Request) -> web.Response:
         {"label": "中文字体", "ok": bool(font), "detail": font or "未找到（fc-list :lang=zh）"},
         {"label": "仿真计算", "ok": desk.chrono and not desk.simulation_error,
          "detail": f"上次仿真失败：{desk.simulation_error}" if desk.simulation_error
-         else "Chrono 8 可用" if desk.chrono else "Chrono 8 不可用，仿真和后面的实机步骤做不了"},
+         else "Chrono 8 可用" if desk.chrono else "Chrono 8 不可用，仿真计算和后面的实验测量做不了"},
         {"label": "三维模型", "ok": all((config.STL_DIR / f"{name}.stl").is_file() for name in STL_NAMES),
          "detail": str(config.STL_DIR)},
         {"label": "参数设置", "ok": not desk.station.problems, "detail": "；".join(desk.station.problems) or "完整"},
@@ -601,8 +667,7 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
             elif kind == "hold":
                 down = bool((message.get("data") or message).get("down"))
                 desk.motion.hold(down)
-                if desk.session is not None:
-                    desk.session.event("hold", down=down)
+                desk.session.event("hold", down=down)
     finally:
         desk._transports.pop(ws, None)
         if control:

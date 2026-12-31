@@ -15,12 +15,10 @@ import numpy as np
 
 from _virtual_sensor import PLATE_KG, SCALE, VirtualSensor, taught
 
-from fr5desk import calibration, config, gating, statics, station as station_module
+from fr5desk import calibration, config, gating, results, statics, statics_results, station as station_module
 from fr5desk.records import Session
 from fr5lab.experiments.statics import calibration as sensor
 from fr5lab.experiments.statics import handcalc, presets
-
-ANALYSIS = "作用点的偏差主要来自挂孔间隙。"
 
 
 class Bench:
@@ -34,8 +32,7 @@ class Bench:
         assert not self.station.problems, self.station.problems
         self.sensor = VirtualSensor(hook_g=hook_g)
         self.calibration = taught(self.station, self.sensor).store(self.root / "calibration")
-        self.session = Session.create(self.root / "sessions", station_id="1", station_sha256=None, group="1",
-                                      students=["1"], experiment="e1", commit="test")
+        self.session = Session.create(self.root / "sessions", station_id="1", station_sha256=None, seed="1", experiment="e1", commit="test")
 
     def plan(self, **changed):
         form = {**statics.form(self.station)["default"], **changed}
@@ -219,9 +216,9 @@ class MeasurementTest(BenchTest):
         with self.assertRaisesRegex(ValueError, "请先清零"):
             bench.take("measure", "s1_1")
         bench.take_all("measure", until="zero_3")
-        with self.assertRaisesRegex(ValueError, "请先测完全部工况"):
-            statics.set_analysis(self.session, ANALYSIS)
         self.assertIsNone(statics.compare_payload(self.session))
+        with self.assertRaisesRegex(ValueError, "请先完成三方对照"):
+            statics_results.parts(self.session, bench.station)
         bench.take("measure", "zero_3")
         self.assertTrue(bench.payload("measure")["complete"])
         self.assertEqual([row["passed"] for row in bench.payload("measure")["drift"]], [True, True])
@@ -235,15 +232,31 @@ class MeasurementTest(BenchTest):
         self.assertEqual([round(value, 2) for value in several["point"]], [6.67, 26.67])
         self.assertLess(np.hypot(*np.subtract(payload["cases"][-1]["point"]["measured"], several["point"])), 2.0)
 
-    def test_an_analysis_belongs_to_its_readings(self):
+    def test_an_export_belongs_to_its_readings(self):
         bench = self.bench
         bench.take_all("measure")
-        statics.set_analysis(self.session, "  " + ANALYSIS + "\n")
-        self.assertTrue(statics.analysis_done(self.session))
+        statics.run_theory(self.session)
+        self.session.update_progress(report={"base_name": "x"})
         bench.take("measure", "s2")
+        self.assertIsNone(self.session.progress()["report"])
+
+    def test_the_results_have_every_number_of_the_comparison(self):
+        bench = self.bench
         bench.take_all("measure")
-        self.assertFalse(statics.analysis_done(self.session))
-        self.assertEqual(statics.compare_payload(self.session)["analysis"], ANALYSIS)      # kept, to be checked again
+        statics.run_theory(self.session)
+        condition, compared = statics_results.parts(self.session, bench.station)     # the calibration was not finished
+        self.assertEqual([part.title for part in (condition, compared)], ["实验条件", "三种结果的比较"])
+        payload = statics.compare_payload(self.session)
+        for case, table in zip(payload["cases"], compared.tables):
+            self.assertEqual(table.title, case["title"])
+            for row, cells in zip(case["rows"], table.rows):
+                self.assertEqual([cell.value for cell in cells[2:7]],
+                                 [row[key] for key in ("theory", "simulation", "measured", "error", "threshold")])
+        self.assertEqual(len(compared.tables[len(payload["cases"])].rows), len(payload["cases"]))       # the points
+        self.assertTrue(compared.figures[0].path.is_file())
+        page = results.render(self.session, bench.station, [condition, compared])
+        self.assertEqual(page.count("<img "), 1)
+        self.assertIn("F<sub>z</sub>", page)
 
     def test_a_new_zero_undoes_its_cases(self):
         bench = self.bench
@@ -425,6 +438,7 @@ class LoadNowTest(BenchTest):
 class TeacherListTest(BenchTest):
     def test_finished_calibrations_are_listed(self):
         bench, root = self.bench, self.bench.root / "sessions"
+        self.session.data["students"] = ["1"]
         self.assertEqual(statics.student_results(root, self.station), [])
         bench.take_all("calibration")
         self.assertEqual(statics.student_results(root, self.station), [])       # measured, but nothing computed
@@ -444,7 +458,7 @@ class TeacherListTest(BenchTest):
 class StaticsGateTest(unittest.TestCase):
     """The rules of fr5desk.gating that only experiment 1 has."""
 
-    BEFORE = dict(experiment="e1", has_session=True, quiz_done=True, condition_ok=True, handcalc_remaining=0, theory_done=True,
+    BEFORE = dict(experiment="e1", quiz_done=True, condition_ok=True, handcalc_remaining=0, theory_done=True,
                   simulation_done=True)
 
     def states(self, current=None, **changed):
@@ -468,12 +482,12 @@ class StaticsGateTest(unittest.TestCase):
     def test_after_the_simulation_only(self):
         self.assertEqual(self.states(simulation_done=False)["calibration"], ("locked", "请先完成仿真"))
 
-    def test_comparison_and_report(self):
+    def test_comparison_and_results(self):
         self.assertEqual(self.states(sensor_checked=True)["compare"], ("locked", "请先测完全部工况"))
         done = dict(sensor_checked=True, completed_runs=1)
         self.assertEqual(self.states(**done)["compare"], ("available", ""))
-        self.assertEqual(self.states(**done)["report"], ("locked", "请填写误差分析"))
-        self.assertEqual(self.states(**done, analysis_done=True)["report"], ("available", ""))
+        self.assertEqual(self.states(**done)["report"], ("locked", "请先完成：三方对照"))
+        self.assertEqual(self.states(**done, compared=True)["report"], ("available", ""))
 
 
 if __name__ == "__main__":

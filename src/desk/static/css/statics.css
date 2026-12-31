@@ -92,11 +92,15 @@ select.input { padding: 0 6px; }
 .listed-readings .dtable-list tbody tr { cursor: default; }
 
 /* ============================================================ comparison */
-.cmp-case { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 28px; width: 100%; height: 100%; min-height: 0; }
-.cmp-left { min-height: 0; overflow: auto; }
-.cmp-plan { display: flex; flex-direction: column; align-items: center; gap: 8px; min-height: 0; }
-.cmp-plan .plan-box { flex: 0 1 auto; height: auto; width: min(100%, 560px); aspect-ratio: 1; }
-.cmp-centres { display: flex; flex-direction: column; width: 100%; height: 100%; overflow: auto; }
+/* The table and the errors under each other, the plate at the right over the whole height. */
+.cmp-case { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 6fr); grid-template-rows: auto minmax(0, 1fr); gap: 18px 24px; height: 100%; }
+.cmp-case > .cmp-plan { grid-column: 2; grid-row: 1 / 3; }
+.cmp-case > .psec, .cmp-centres > .psec, .cmp-class > .psec { display: flex; flex-direction: column; min-height: 0; padding: 0; }
+:is(.cmp-case, .cmp-centres, .cmp-class) > .psec > .psec-body { flex: 1; min-height: 0; }
+.cmp-plan .plan-box { flex: 1; height: auto; min-height: 0; }
+.cmp-plan .plan-box .plan { max-height: 100%; }
+.cmp-centres { display: grid; gap: 18px; height: 100%; min-height: 0; overflow: auto; }
+.cmp-centres .dtable { height: 100%; table-layout: fixed; }
 .dtable-cmp td:last-child { width: 56px; color: var(--text-2); }
 .dtable-sum .num { white-space: normal; }
 
